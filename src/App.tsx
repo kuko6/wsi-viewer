@@ -6,7 +6,6 @@ import {
   getDefaultInitialViewState,
   loadMultiTiff,
   loadOmeTiff,
-  loadOmeZarr,
   VivViewer,
 } from '@hms-dbmi/viv'
 
@@ -27,16 +26,12 @@ function LowDprViewer(props: {
   selections: any[]
   height: number
   width: number
+  initialViewState: any
+  viewState: any | null
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
 }) {
-  const { loader, height, width, onViewStateChange } = props
-  const initialViewState = useMemo(
-    () => getDefaultInitialViewState(loader, { height, width }, 0.5),
-    // recompute only on a new loader; resizing should not recenter
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [loader],
-  )
+  const { height, width, initialViewState, viewState, onViewStateChange } = props
   const detailView = useMemo(
     () => new DetailView({ id: DETAIL_VIEW_ID, height, width }),
     [height, width],
@@ -51,11 +46,12 @@ function LowDprViewer(props: {
     onViewportLoad: props.onViewportLoad,
     extensions,
   }
+  const effective = viewState ?? initialViewState
   return (
     <VivViewer
       layerProps={[layerConfig]}
       views={[detailView]}
-      viewStates={[{ ...(initialViewState as object), id: DETAIL_VIEW_ID }]}
+      viewStates={[{ ...(effective as object), id: DETAIL_VIEW_ID }]}
       onViewStateChange={onViewStateChange}
       // @ts-expect-error VivViewer accepts useDevicePixels but isn't in its .d.ts
       useDevicePixels={false}
@@ -93,7 +89,6 @@ async function loadOmeTiffStripNs(file: File) {
 }
 
 // Try OME-TIFF first; fall back to single-channel plain-TIFF via loadMultiTiff.
-// Returns the Viv loader+metadata shape, same as loadOmeTiff.
 async function loadAnyTiff(file: File) {
   try {
     return await loadOmeTiffStripNs(file)
@@ -135,8 +130,6 @@ function rgbToHex([r, g, b]: [number, number, number]): string {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
-// Sample a typed array and return [low, high] percentile values.
-// Sub-samples for speed on large rasters.
 function percentileRange(
   data: ArrayLike<number>,
   loPct: number,
@@ -154,7 +147,6 @@ function percentileRange(
   return [lo, Math.max(hi, lo + 1)]
 }
 
-// Pull a low-res raster for each channel and derive a usable contrast window.
 async function estimateContrastLimits(
   loader: any[],
   sizeC: number,
@@ -181,174 +173,136 @@ function getDomainMax(pixelType: string): number {
   return 65535
 }
 
-export default function App() {
-  const [loader, setLoader] = useState<any[] | null>(null)
-  const [metadata, setMetadata] = useState<any | null>(null)
+// A loaded image, shareable between panes (mirror = same loader reference).
+type ImageData = {
+  loader: any[]
+  metadata: any
+  fileName: string
+  loadTime: number
+}
+
+function Pane(props: {
+  image: ImageData | null
+  setImage: (img: ImageData | null) => void
+  otherPanes: { label: string; image: ImageData }[]
+  paneLabel: string | null
+  viewState: any | null
+  onViewStateChange: (vs: any) => void
+  onComputedViewState: (vs: any) => void
+  onSplit?: () => void
+  onClosePane?: () => void
+}) {
+  const { image, setImage, otherPanes, paneLabel, viewState, onViewStateChange, onComputedViewState, onSplit, onClosePane } = props
+
   const [selections, setSelections] = useState<any[]>([])
   const [colors, setColors] = useState<[number, number, number][]>([])
   const [contrastLimits, setContrastLimits] = useState<[number, number][]>([])
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
-  const [loadTime, setLoadTime] = useState<number | null>(null)
   const [renderTime, setRenderTime] = useState<number | null>(null)
-  const [viewState, setViewState] = useState<{ zoom: number; target: [number, number] } | null>(null)
-  const [fileName, setFileName] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
-  const [dims, setDims] = useState({ width: window.innerWidth, height: window.innerHeight })
-  const loadStartRef = useRef(0)
+  const [dims, setDims] = useState({ width: 0, height: 0 })
+  const [controlsOpen, setControlsOpen] = useState(true)
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const renderStartRef = useRef(0)
 
   useEffect(() => {
-    const onResize = () => setDims({ width: window.innerWidth, height: window.innerHeight })
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    const el = containerRef.current
+    if (!el) return
+    const obs = new ResizeObserver(([entry]) => {
+      setDims({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    obs.observe(el)
+    return () => obs.disconnect()
   }, [])
 
+  // Compute initial view state (used by viewer and reported to App so
+  // delta-sync has a baseline before the user has interacted).
+  const initialViewState = useMemo(() => {
+    if (!image || dims.width === 0 || dims.height === 0) return null
+    return getDefaultInitialViewState(
+      image.loader,
+      { height: dims.height, width: dims.width },
+      0.5,
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image, dims.width, dims.height])
+
   useEffect(() => {
-    const onDragOver = (e: DragEvent) => {
-      e.preventDefault()
-      setDragOver(true)
+    if (initialViewState && viewState === null) {
+      onComputedViewState(initialViewState)
     }
-    const onDragLeave = (e: DragEvent) => {
-      e.preventDefault()
-      setDragOver(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialViewState])
+
+  // Initialize per-pane channel state whenever the image identity changes.
+  useEffect(() => {
+    if (!image) {
+      setSelections([])
+      setColors([])
+      setContrastLimits([])
+      setChannelsVisible([])
+      setRenderTime(null)
+      return
     }
-    const onDrop = (e: DragEvent) => {
-      e.preventDefault()
-      setDragOver(false)
-      const files = e.dataTransfer?.files
-      if (files && files.length === 1) {
-        loadFile(files[0])
-      } else if (files && files.length > 1) {
-        setError('Please drop a single file. For OME-Zarr directories, use the URL input below.')
+    const meta = image.metadata
+    const sizeC = meta?.Pixels?.SizeC ?? 1
+    const pixelType = meta?.Pixels?.Type ?? 'uint16'
+    const domainMax = getDomainMax(pixelType)
+
+    const newSelections: any[] = []
+    const newColors: [number, number, number][] = []
+    const newContrastLimits: [number, number][] = []
+
+    for (let c = 0; c < sizeC; c++) {
+      newSelections.push({ t: 0, c, z: 0 })
+      const omeCh = meta?.Pixels?.Channels?.[c] as { Color?: [number, number, number, number?] } | undefined
+      if (omeCh?.Color) {
+        newColors.push([omeCh.Color[0], omeCh.Color[1], omeCh.Color[2]])
+      } else {
+        newColors.push(COLOR_PALETTE[c % COLOR_PALETTE.length] as [number, number, number])
       }
+      newContrastLimits.push([0, domainMax])
     }
-    document.addEventListener('dragover', onDragOver)
-    document.addEventListener('dragleave', onDragLeave)
-    document.addEventListener('drop', onDrop)
-    return () => {
-      document.removeEventListener('dragover', onDragOver)
-      document.removeEventListener('dragleave', onDragLeave)
-      document.removeEventListener('drop', onDrop)
-    }
-  }, [])
+
+    setSelections(newSelections)
+    setColors(newColors)
+    setContrastLimits(newContrastLimits)
+    setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
+    setRenderTime(null)
+    renderStartRef.current = performance.now()
+
+    estimateContrastLimits(image.loader, sizeC, domainMax)
+      .then((auto) => setContrastLimits(auto))
+      .catch((e) => console.warn('auto-contrast failed:', e))
+  }, [image])
 
   const onViewportLoad = useCallback(() => {
-    if (renderTime === null && loadStartRef.current > 0) {
-      const t = performance.now() - loadStartRef.current
+    if (renderTime === null && renderStartRef.current > 0) {
+      const t = performance.now() - renderStartRef.current
       setRenderTime(t)
-      console.log(`Time to first render: ${t.toFixed(0)} ms`)
     }
   }, [renderTime])
 
   const loadFile = async (file: File) => {
     setIsLoading(true)
     setError(null)
-    setLoadTime(null)
-    setRenderTime(null)
-    setFileName(file.name)
-    loadStartRef.current = performance.now()
-
+    const start = performance.now()
     try {
       const result = await loadAnyTiff(file)
-      const t1 = performance.now()
-      setLoadTime(t1 - loadStartRef.current)
-      console.log(`loadOmeTiff completed in ${(t1 - loadStartRef.current).toFixed(0)} ms`)
-
-      const { data, metadata: meta } = result
-      setLoader(data)
-      setMetadata(meta)
-
-      const sizeC = meta.Pixels.SizeC
-      const pixelType = meta.Pixels.Type
-      const domainMax = getDomainMax(pixelType)
-
-      const newSelections = []
-      const newColors: [number, number, number][] = []
-      const newContrastLimits: [number, number][] = []
-
-      for (let c = 0; c < sizeC; c++) {
-        newSelections.push({ t: 0, c, z: 0 })
-        const ch = meta.Pixels.Channels[c] as { Color?: [number, number, number, number?] }
-        if (ch?.Color) {
-          newColors.push([ch.Color[0], ch.Color[1], ch.Color[2]])
-        } else {
-          newColors.push(COLOR_PALETTE[c % COLOR_PALETTE.length] as [number, number, number])
-        }
-        newContrastLimits.push([0, domainMax])
-      }
-
-      setSelections(newSelections)
-      setColors(newColors)
-      setContrastLimits(newContrastLimits)
-      setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
-
-      estimateContrastLimits(data, sizeC, domainMax)
-        .then((auto) => setContrastLimits(auto))
-        .catch((e) => console.warn('auto-contrast failed:', e))
+      const t = performance.now() - start
+      setImage({
+        loader: result.data,
+        metadata: result.metadata,
+        fileName: file.name,
+        loadTime: t,
+      })
     } catch (err) {
       console.error(err)
       setError(err instanceof Error ? err.message : 'Failed to load image')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const loadZarr = async (url: string) => {
-    setIsLoading(true)
-    setError(null)
-    setLoadTime(null)
-    setRenderTime(null)
-    setFileName(url.split('/').pop() || url)
-    loadStartRef.current = performance.now()
-
-    try {
-      const result = await loadOmeZarr(url, { type: 'multiscales' })
-      const t1 = performance.now()
-      setLoadTime(t1 - loadStartRef.current)
-      console.log(`loadOmeZarr completed in ${(t1 - loadStartRef.current).toFixed(0)} ms`)
-
-      const { data, metadata: meta } = result
-      setLoader(data)
-      setMetadata(meta)
-
-      const channels = meta.omero?.channels ?? [{ label: 'image' }]
-      const sizeC = channels.length
-      const newSelections = []
-      const newColors: [number, number, number][] = []
-      const newContrastLimits: [number, number][] = []
-
-      for (let c = 0; c < sizeC; c++) {
-        newSelections.push({ t: 0, c, z: 0 })
-        const color = channels[c]?.color
-        if (color) {
-          const hex = color as string
-          newColors.push(hexToRgb(hex))
-        } else {
-          newColors.push(COLOR_PALETTE[c % COLOR_PALETTE.length] as [number, number, number])
-        }
-        const win = channels[c]?.window
-        if (win) {
-          newContrastLimits.push([win.start ?? 0, win.end ?? 65535])
-        } else {
-          newContrastLimits.push([0, 65535])
-        }
-      }
-
-      setSelections(newSelections)
-      setColors(newColors)
-      setContrastLimits(newContrastLimits)
-      setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
-
-      const hasWindowMeta = channels.some((ch: any) => ch?.window)
-      if (!hasWindowMeta) {
-        estimateContrastLimits(data, sizeC, 65535)
-          .then((auto) => setContrastLimits(auto))
-          .catch((e) => console.warn('auto-contrast failed:', e))
-      }
-    } catch (err) {
-      console.error(err)
-      setError(err instanceof Error ? err.message : 'Failed to load OME-Zarr')
     } finally {
       setIsLoading(false)
     }
@@ -382,9 +336,6 @@ export default function App() {
     })
   }
 
-  const hasImage = loader !== null
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
   // Viv caps at 10 channels per render; pass only the visible subset.
   const active = useMemo(() => {
     const sel: any[] = []
@@ -401,17 +352,57 @@ export default function App() {
   }, [selections, colors, contrastLimits, channelsVisible])
 
   const activeCount = active.selections.length
+  const hasImage = image !== null
+
+  const onDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragOver(true)
+  }
+  const onDragLeave = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragOver(false)
+  }
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragOver(false)
+    const files = e.dataTransfer?.files
+    if (files && files.length === 1) {
+      loadFile(files[0])
+    } else if (files && files.length > 1) {
+      setError('Please drop a single file.')
+    }
+  }
 
   return (
-    <>
+    <div
+      ref={containerRef}
+      className="pane"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {paneLabel && (
+        <div className="pane-label">
+          <span>{paneLabel}</span>
+          <div style={{ flex: 1 }} />
+          {onSplit && (
+            <button className="btn-icon" onClick={onSplit} title="Split right">
+              ⊞
+            </button>
+          )}
+          {onClosePane && (
+            <button className="btn-icon" onClick={onClosePane} title="Close pane">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+
       {!hasImage && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>Viv Local Perf Test</h1>
           <p>Drag and drop an OME-TIFF or plain TIFF here</p>
-          <button
-            className="btn"
-            onClick={() => fileInputRef.current?.click()}
-          >
+          <button className="btn" onClick={() => fileInputRef.current?.click()}>
             Or choose a file
           </button>
           <input
@@ -424,61 +415,63 @@ export default function App() {
               if (file) loadFile(file)
             }}
           />
-          <div style={{ marginTop: 12, textAlign: 'center' }}>
-            <p style={{ color: '#888', fontSize: '0.8rem' }}>Or enter an OME-Zarr URL:</p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const form = e.currentTarget
-                const input = form.elements.namedItem('zarrUrl') as HTMLInputElement
-                if (input.value) loadZarr(input.value)
-              }}
-              style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 6 }}
-            >
-              <input
-                name="zarrUrl"
-                type="text"
-                placeholder="https://.../data.zarr"
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: 6,
-                  border: '1px solid #444',
-                  background: '#222',
-                  color: '#eee',
-                  width: 280,
-                  fontSize: '0.85rem',
-                }}
-              />
-              <button className="btn" type="submit">Load Zarr</button>
-            </form>
-          </div>
+          {otherPanes.length > 0 && (
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
+              <p style={{ color: '#888', fontSize: '0.8rem', margin: 0 }}>Or mirror another pane:</p>
+              {otherPanes.map((p, i) => (
+                <button
+                  key={i}
+                  className="btn"
+                  onClick={() => setImage(p.image)}
+                >
+                  Mirror {p.label} ({p.image.fileName})
+                </button>
+              ))}
+            </div>
+          )}
           {isLoading && <div className="loading">Loading...</div>}
           {error && <div className="error">{error}</div>}
         </div>
       )}
 
-      {hasImage && (
+      {hasImage && dims.width > 0 && dims.height > 0 && initialViewState && (
         <LowDprViewer
-          loader={loader!}
+          loader={image!.loader}
           contrastLimits={active.contrastLimits}
           colors={active.colors}
           channelsVisible={active.visible}
           selections={active.selections}
           height={dims.height}
           width={dims.width}
+          initialViewState={initialViewState}
+          viewState={viewState}
           onViewportLoad={onViewportLoad}
-          onViewStateChange={({ viewState: vs }) => {
-            const v = vs as { zoom: number; target: number[] }
-            setViewState({ zoom: v.zoom, target: [v.target[0], v.target[1]] })
-          }}
+          onViewStateChange={({ viewState: vs }) => onViewStateChange(vs)}
         />
       )}
 
-      {hasImage && (
+      {hasImage && !controlsOpen && (
+        <button
+          className="controls-toggle"
+          onClick={() => setControlsOpen(true)}
+          title="Show controls"
+        >
+          ◀
+        </button>
+      )}
+
+      {hasImage && controlsOpen && (
         <div className="controls">
-          {fileName && (
+          <button
+            className="controls-toggle controls-toggle-inside"
+            onClick={() => setControlsOpen(false)}
+            title="Hide controls"
+          >
+            ▶
+          </button>
+          {image && (
             <div
-              title={fileName}
+              title={image.fileName}
               style={{
                 marginBottom: 10,
                 paddingBottom: 8,
@@ -491,14 +484,19 @@ export default function App() {
                 whiteSpace: 'nowrap',
               }}
             >
-              {fileName}
+              {image.fileName}
             </div>
           )}
-          <h3>Channels <span style={{ fontWeight: 400, color: '#888', fontSize: '0.8rem' }}>({activeCount}/{MAX_VIV_CHANNELS} active)</span></h3>
+          <h3>
+            Channels{' '}
+            <span style={{ fontWeight: 400, color: '#888', fontSize: '0.8rem' }}>
+              ({activeCount}/{MAX_VIV_CHANNELS} active)
+            </span>
+          </h3>
           <div className="timing">
-            {loadTime !== null && (
+            {image && (
               <div>
-                Load: <span>{loadTime.toFixed(0)} ms</span>
+                Load: <span>{image.loadTime.toFixed(0)} ms</span>
               </div>
             )}
             {renderTime !== null && (
@@ -507,20 +505,20 @@ export default function App() {
               </div>
             )}
           </div>
-          {metadata && (
+          {image?.metadata && (
             <div style={{ marginBottom: 10, color: '#aaa', fontSize: '0.75rem' }}>
-              {metadata.Pixels?.SizeX} x {metadata.Pixels?.SizeY} | {metadata.Pixels?.SizeC} channels | {metadata.Pixels?.Type}
+              {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} | {image.metadata.Pixels?.SizeC} channels | {image.metadata.Pixels?.Type}
             </div>
           )}
-          {loader && (
+          {image && (
             <div style={{ marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid #333', color: '#aaa', fontSize: '0.75rem', fontVariantNumeric: 'tabular-nums' }}>
               {(() => {
-                const levels = loader.length
+                const levels = image.loader.length
                 const zoom = viewState?.zoom ?? 0
                 const scale = Math.pow(2, zoom)
                 const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)))
-                const baseW = (loader[0] as any)?.shape?.[(loader[0] as any).labels?.indexOf('x')] ?? metadata?.Pixels?.SizeX
-                const lvlW = (loader[level] as any)?.shape?.[(loader[level] as any).labels?.indexOf('x')] ?? baseW
+                const baseW = (image.loader[0] as any)?.shape?.[(image.loader[0] as any).labels?.indexOf('x')] ?? image.metadata?.Pixels?.SizeX
+                const lvlW = (image.loader[level] as any)?.shape?.[(image.loader[level] as any).labels?.indexOf('x')] ?? baseW
                 return (
                   <>
                     <div>Zoom: <span style={{ color: '#eee' }}>{zoom.toFixed(2)}</span> ({scale >= 1 ? `${scale.toFixed(2)}x` : `1/${(1 / scale).toFixed(1)}x`})</div>
@@ -535,8 +533,8 @@ export default function App() {
           )}
           {colors.map((color, i) => {
             const [min, max] = contrastLimits[i] ?? [0, 65535]
-            const name = metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`
-            const domainMax = getDomainMax(metadata?.Pixels?.Type ?? 'uint16')
+            const name = image?.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`
+            const domainMax = getDomainMax(image?.metadata?.Pixels?.Type ?? 'uint16')
             const visible = channelsVisible[i] ?? false
             const atCap = !visible && activeCount >= MAX_VIV_CHANNELS
             return (
@@ -599,19 +597,137 @@ export default function App() {
           <button
             className="btn"
             style={{ width: '100%', marginTop: 8 }}
-            onClick={() => {
-              setLoader(null)
-              setMetadata(null)
-              setLoadTime(null)
-              setRenderTime(null)
-              setViewState(null)
-              setFileName(null)
-            }}
+            onClick={() => setImage(null)}
           >
             Close image
           </button>
         </div>
       )}
-    </>
+    </div>
+  )
+}
+
+export default function App() {
+  const [paneImages, setPaneImages] = useState<(ImageData | null)[]>([null])
+  const [paneViewStates, setPaneViewStates] = useState<(any | null)[]>([null])
+  const [synchronized, setSynchronized] = useState(false)
+
+  const setPaneImage = (i: number, img: ImageData | null) => {
+    setPaneImages((prev) => {
+      const next = [...prev]
+      next[i] = img
+      return next
+    })
+    setPaneViewStates((prev) => {
+      const next = [...prev]
+      next[i] = null
+      return next
+    })
+  }
+
+  const splitRight = () => {
+    setPaneImages((prev) => (prev.length === 1 ? [...prev, null] : prev))
+    setPaneViewStates((prev) => (prev.length === 1 ? [...prev, null] : prev))
+  }
+
+  const closePane = (i: number) => {
+    setPaneImages((prev) => prev.filter((_, j) => j !== i))
+    setPaneViewStates((prev) => prev.filter((_, j) => j !== i))
+    if (paneImages.length <= 2) setSynchronized(false)
+  }
+
+  const handleViewStateChange = (i: number, vs: any) => {
+    setPaneViewStates((prev) => {
+      const next = [...prev]
+      const prevForThis = prev[i]
+      next[i] = vs
+      if (synchronized && prevForThis) {
+        const t0 = prevForThis.target ?? [0, 0, 0]
+        const t1 = vs.target ?? [0, 0, 0]
+        const dx = (t1[0] ?? 0) - (t0[0] ?? 0)
+        const dy = (t1[1] ?? 0) - (t0[1] ?? 0)
+        const dz = (vs.zoom ?? 0) - (prevForThis.zoom ?? 0)
+        for (let j = 0; j < next.length; j++) {
+          if (j === i) continue
+          const cur = next[j]
+          if (!cur) continue
+          const t = cur.target ?? [0, 0, 0]
+          next[j] = {
+            ...cur,
+            target: [t[0] + dx, t[1] + dy, t[2] ?? 0],
+            zoom: (cur.zoom ?? 0) + dz,
+          }
+        }
+      }
+      return next
+    })
+  }
+
+  const handleComputedViewState = (i: number, vs: any) => {
+    setPaneViewStates((prev) => {
+      if (prev[i] !== null) return prev
+      const next = [...prev]
+      next[i] = vs
+      return next
+    })
+  }
+
+  const matchToPane1 = () => {
+    setPaneViewStates((prev) => {
+      const source = prev[0]
+      if (!source) return prev
+      return prev.map(() => source)
+    })
+  }
+
+  const showLabels = paneImages.length > 1
+  const canLink = paneImages.length > 1 && paneImages.every((p) => p !== null)
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'row' }}>
+      {paneImages.map((img, i) => {
+        const others = paneImages
+          .map((other, j) => ({ image: other, idx: j }))
+          .filter((o) => o.idx !== i && o.image !== null)
+          .map((o) => ({ label: `Pane ${o.idx + 1}`, image: o.image as ImageData }))
+        return (
+          <Pane
+            key={i}
+            paneLabel={showLabels ? `Pane ${i + 1}` : null}
+            image={img}
+            setImage={(next) => setPaneImage(i, next)}
+            otherPanes={others}
+            viewState={paneViewStates[i]}
+            onViewStateChange={(vs) => handleViewStateChange(i, vs)}
+            onComputedViewState={(vs) => handleComputedViewState(i, vs)}
+            onSplit={!showLabels && i === paneImages.length - 1 ? splitRight : undefined}
+            onClosePane={showLabels ? () => closePane(i) : undefined}
+          />
+        )
+      })}
+      {!showLabels && paneImages[0] !== null && (
+        <button className="split-fab" onClick={splitRight} title="Split right">
+          Split
+        </button>
+      )}
+      {canLink && (
+        <>
+          <button
+            className="split-fab match-fab"
+            onClick={matchToPane1}
+            title="Snap all panes to Pane 1's current view"
+          >
+            Match to Pane 1
+          </button>
+          <button
+            className={`split-fab link-fab${synchronized ? ' active' : ''}`}
+            onClick={() => setSynchronized((p) => !p)}
+            title={synchronized ? 'Unlink pane movement' : 'Mirror pan/zoom across panes (deltas)'}
+          >
+            {synchronized ? 'Synchronized' : 'Synchronize movement'}
+          </button>
+        </>
+      )}
+    </div>
   )
 }

@@ -13,6 +13,88 @@ html, body, #root {
   color: #eee;
 }
 
+.pane {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid #222;
+}
+
+.pane:last-child {
+  border-right: none;
+}
+
+.pane-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid #333;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: #ddd;
+  min-width: 120px;
+}
+
+.btn-icon {
+  background: transparent;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #ddd;
+  cursor: pointer;
+  padding: 0 6px;
+  height: 20px;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.btn-icon:hover {
+  background: #333;
+}
+
+.split-fab {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 25;
+  padding: 6px 10px;
+  border: 1px solid #444;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #eee;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.split-fab:hover {
+  background: #333;
+}
+
+.link-fab {
+  left: auto;
+  right: 12px;
+  bottom: 12px;
+}
+
+.link-fab.active {
+  background: rgba(74, 222, 128, 0.2);
+  border-color: #4ade80;
+  color: #4ade80;
+}
+
+.match-fab {
+  left: auto;
+  right: 12px;
+  bottom: 52px;
+}
+
 .dropzone {
   position: absolute;
   inset: 0;
@@ -56,6 +138,35 @@ html, body, #root {
 
 .btn:hover {
   background: #333;
+}
+
+.controls-toggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 30;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #333;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #ddd;
+  cursor: pointer;
+  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.controls-toggle:hover {
+  background: #333;
+}
+
+.controls-toggle-inside {
+  top: 6px;
+  right: 6px;
+  background: transparent;
+  border-color: #333;
 }
 
 .controls {
