@@ -26,6 +26,11 @@ html, body, #root {
   border-right: none;
 }
 
+.pane.reorder-target {
+  outline: 2px dashed #4ade80;
+  outline-offset: -4px;
+}
+
 .pane-label {
   position: absolute;
   top: 8px;
@@ -40,7 +45,25 @@ html, body, #root {
   border-radius: 6px;
   font-size: 0.75rem;
   color: #ddd;
-  min-width: 120px;
+  cursor: grab;
+  user-select: none;
+  max-width: calc(100% - 16px);
+}
+
+.pane-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 260px;
+}
+
+.pane-label:active {
+  cursor: grabbing;
+}
+
+.pane-label.dragging {
+  opacity: 0.4;
 }
 
 .btn-icon {

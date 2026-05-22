@@ -1,21 +1,21 @@
-import { MAX_VIV_CHANNELS } from '../constants'
-import type { LoadedImage } from '../types'
-import { rgbToHex } from '../lib/color'
-import { getDomainMax } from '../lib/contrast'
+import { MAX_VIV_CHANNELS } from "../constants";
+import type { LoadedImage } from "../types";
+import { rgbToHex } from "../lib/color";
+import { getDomainMax } from "../lib/contrast";
 
 export function ControlsPanel(props: {
-  image: LoadedImage
-  viewState: any | null
-  renderTime: number | null
-  colors: [number, number, number][]
-  contrastLimits: [number, number][]
-  channelsVisible: boolean[]
-  activeCount: number
-  onToggleChannel: (i: number) => void
-  onSetChannelColor: (i: number, hex: string) => void
-  onSetChannelContrast: (i: number, min: number, max: number) => void
-  onHide: () => void
-  onClose: () => void
+  image: LoadedImage;
+  viewState: any | null;
+  renderTime: number | null;
+  colors: [number, number, number][];
+  contrastLimits: [number, number][];
+  channelsVisible: boolean[];
+  activeCount: number;
+  onToggleChannel: (i: number) => void;
+  onSetChannelColor: (i: number, hex: string) => void;
+  onSetChannelContrast: (i: number, min: number, max: number) => void;
+  onHide: () => void;
+  onClose: () => void;
 }) {
   const {
     image,
@@ -30,8 +30,8 @@ export function ControlsPanel(props: {
     onSetChannelContrast,
     onHide,
     onClose,
-  } = props
-  const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? 'uint16')
+  } = props;
+  const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? "uint16");
 
   return (
     <div className="controls">
@@ -43,6 +43,8 @@ export function ControlsPanel(props: {
         ▶
       </button>
 
+      {
+        /*
       <div
         title={image.fileName}
         style={{
@@ -59,10 +61,12 @@ export function ControlsPanel(props: {
       >
         {image.fileName}
       </div>
+      */
+      }
 
       <h3>
-        Channels{' '}
-        <span style={{ fontWeight: 400, color: '#888', fontSize: '0.8rem' }}>
+        Channels{" "}
+        <span style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}>
           ({activeCount}/{MAX_VIV_CHANNELS} active)
         </span>
       </h3>
@@ -79,8 +83,10 @@ export function ControlsPanel(props: {
       </div>
 
       {image.metadata && (
-        <div style={{ marginBottom: 10, color: '#aaa', fontSize: '0.75rem' }}>
-          {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} | {image.metadata.Pixels?.SizeC} channels | {image.metadata.Pixels?.Type}
+        <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
+          {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |{" "}
+          {image.metadata.Pixels?.SizeC} channels |{" "}
+          {image.metadata.Pixels?.Type}
         </div>
       )}
 
@@ -88,52 +94,65 @@ export function ControlsPanel(props: {
         style={{
           marginBottom: 12,
           paddingBottom: 10,
-          borderBottom: '1px solid #333',
-          color: '#aaa',
-          fontSize: '0.75rem',
-          fontVariantNumeric: 'tabular-nums',
+          borderBottom: "1px solid #333",
+          color: "#aaa",
+          fontSize: "0.75rem",
+          fontVariantNumeric: "tabular-nums",
         }}
       >
         {(() => {
-          const levels = image.loader.length
-          const zoom = viewState?.zoom ?? 0
-          const scale = Math.pow(2, zoom)
-          const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)))
-          const baseW =
-            (image.loader[0] as any)?.shape?.[(image.loader[0] as any).labels?.indexOf('x')] ??
-            image.metadata?.Pixels?.SizeX
-          const lvlW =
-            (image.loader[level] as any)?.shape?.[(image.loader[level] as any).labels?.indexOf('x')] ??
-            baseW
+          const levels = image.loader.length;
+          const zoom = viewState?.zoom ?? 0;
+          const scale = Math.pow(2, zoom);
+          const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)));
+          const baseW = (image.loader[0] as any)?.shape
+            ?.[(image.loader[0] as any).labels?.indexOf("x")] ??
+            image.metadata?.Pixels?.SizeX;
+          const lvlW = (image.loader[level] as any)?.shape
+            ?.[(image.loader[level] as any).labels?.indexOf("x")] ??
+            baseW;
           return (
             <>
               <div>
-                Zoom: <span style={{ color: '#eee' }}>{zoom.toFixed(2)}</span>{' '}
-                ({scale >= 1 ? `${scale.toFixed(2)}x` : `1/${(1 / scale).toFixed(1)}x`})
+                Zoom: <span style={{ color: "#eee" }}>{zoom.toFixed(2)}</span>
+                {" "}
+                ({scale >= 1
+                  ? `${scale.toFixed(2)}x`
+                  : `1/${(1 / scale).toFixed(1)}x`})
               </div>
               <div>
-                Pyramid level: <span style={{ color: '#eee' }}>{level} / {levels - 1}</span>{' '}
+                Pyramid level:{" "}
+                <span style={{ color: "#eee" }}>{level} / {levels - 1}</span>
+                {" "}
                 ({lvlW} px wide)
               </div>
               {viewState && (
                 <div>
-                  Center: <span style={{ color: '#eee' }}>
-                    {viewState.target[0].toFixed(0)}, {viewState.target[1].toFixed(0)}
+                  Center:{" "}
+                  <span style={{ color: "#eee" }}>
+                    {viewState.target[0].toFixed(0)},{" "}
+                    {viewState.target[1].toFixed(0)}
                   </span>
                 </div>
               )}
             </>
-          )
+          );
         })()}
       </div>
 
       {colors.map((color, i) => {
-        const [min, max] = contrastLimits[i] ?? [0, 65535]
-        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`
-        const visible = channelsVisible[i] ?? false
-        const atCap = !visible && activeCount >= MAX_VIV_CHANNELS
+        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ??
+          `Channel ${i}`;
+        const visible = channelsVisible[i] ?? false;
+        const atCap = !visible && activeCount >= MAX_VIV_CHANNELS;
+        const [min, max] = contrastLimits[i] ?? [0, 65535];
+
         return (
-          <div key={i} className="channel" style={{ opacity: atCap ? 0.45 : 1 }}>
+          <div
+            key={i}
+            className="channel"
+            style={{ opacity: atCap ? 0.45 : 1 }}
+          >
             <div className="channel-header">
               <label>
                 <input
@@ -142,7 +161,13 @@ export function ControlsPanel(props: {
                   disabled={atCap}
                   onChange={() => onToggleChannel(i)}
                 />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   {name}
                 </span>
               </label>
@@ -158,7 +183,8 @@ export function ControlsPanel(props: {
                 type="number"
                 value={min}
                 step={1}
-                onChange={(e) => onSetChannelContrast(i, Number(e.target.value), max)}
+                onChange={(e) =>
+                  onSetChannelContrast(i, Number(e.target.value), max)}
               />
               <input
                 type="range"
@@ -166,7 +192,8 @@ export function ControlsPanel(props: {
                 max={domainMax}
                 step={1}
                 value={Math.max(0, Math.min(domainMax, min))}
-                onChange={(e) => onSetChannelContrast(i, Number(e.target.value), max)}
+                onChange={(e) =>
+                  onSetChannelContrast(i, Number(e.target.value), max)}
               />
             </div>
             <div className="contrast-row">
@@ -175,7 +202,8 @@ export function ControlsPanel(props: {
                 type="number"
                 value={max}
                 step={1}
-                onChange={(e) => onSetChannelContrast(i, min, Number(e.target.value))}
+                onChange={(e) =>
+                  onSetChannelContrast(i, min, Number(e.target.value))}
               />
               <input
                 type="range"
@@ -183,20 +211,21 @@ export function ControlsPanel(props: {
                 max={domainMax}
                 step={1}
                 value={Math.max(0, Math.min(domainMax, max))}
-                onChange={(e) => onSetChannelContrast(i, min, Number(e.target.value))}
+                onChange={(e) =>
+                  onSetChannelContrast(i, min, Number(e.target.value))}
               />
             </div>
           </div>
-        )
+        );
       })}
 
       <button
         className="btn"
-        style={{ width: '100%', marginTop: 8 }}
+        style={{ width: "100%", marginTop: 8 }}
         onClick={onClose}
       >
         Close image
       </button>
     </div>
-  )
+  );
 }

@@ -1,25 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
-import type { LoadedImage, OtherPaneInfo } from '../types'
-import { COLOR_PALETTE, hexToRgb } from '../lib/color'
+import type { LoadedImage } from '../types'
+import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff } from '../lib/loaders'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 
+const PANE_DRAG_MIME = 'application/x-pane-id'
+
 export function Pane(props: {
+  paneId: string
   image: LoadedImage | null
   setImage: (img: LoadedImage | null) => void
-  otherPanes: OtherPaneInfo[]
+  otherPanes: LoadedImage[]
   paneLabel: string | null
   viewState: any | null
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
-  onSplit?: () => void
+  onSplit: () => void
+  onSwap: (otherId: string) => void
   onClosePane?: () => void
 }) {
   const {
+    paneId,
     image,
     setImage,
     otherPanes,
@@ -28,6 +33,7 @@ export function Pane(props: {
     onViewStateChange,
     onComputedViewState,
     onSplit,
+    onSwap,
     onClosePane,
   } = props
 
@@ -39,6 +45,8 @@ export function Pane(props: {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [reorderTarget, setReorderTarget] = useState(false)
+  const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
 
@@ -93,16 +101,25 @@ export function Pane(props: {
     const newSelections: any[] = []
     const newColors: [number, number, number][] = []
     const newContrastLimits: [number, number][] = []
+    const namedRgb: boolean[] = []
 
     for (let c = 0; c < sizeC; c++) {
       newSelections.push({ t: 0, c, z: 0 })
-      const omeCh = meta?.Pixels?.Channels?.[c] as { Color?: [number, number, number, number?] } | undefined
+      const omeCh = meta?.Pixels?.Channels?.[c] as { Color?: [number, number, number, number?]; Name?: string } | undefined
+      const namedColor = omeCh?.Name ? NAMED_CHANNEL_COLORS[omeCh.Name] : undefined
+      if (namedColor) {
+        newColors.push(namedColor)
+        newContrastLimits.push([0, 255])
+        namedRgb.push(true)
+        continue
+      }
       if (omeCh?.Color) {
         newColors.push([omeCh.Color[0], omeCh.Color[1], omeCh.Color[2]])
       } else {
         newColors.push(COLOR_PALETTE[c % COLOR_PALETTE.length] as [number, number, number])
       }
       newContrastLimits.push([0, domainMax])
+      namedRgb.push(false)
     }
 
     setSelections(newSelections)
@@ -113,7 +130,10 @@ export function Pane(props: {
     renderStartRef.current = performance.now()
 
     estimateContrastLimits(image.loader, sizeC, domainMax)
-      .then((auto) => setContrastLimits(auto))
+      .then((auto) =>
+        // Leave RGB-named channels at [0, 255]; only update the rest.
+        setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c]))),
+      )
       .catch((e) => console.warn('auto-contrast failed:', e))
   }, [image])
 
@@ -191,17 +211,33 @@ export function Pane(props: {
   const activeCount = active.selections.length
   const hasImage = image !== null
 
+  const isPaneDrag = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer.types).includes(PANE_DRAG_MIME)
+
   const onDragOver = (e: React.DragEvent) => {
     e.preventDefault()
+    if (isPaneDrag(e)) {
+      e.dataTransfer.dropEffect = 'move'
+      if (!isDragSource) setReorderTarget(true)
+      return
+    }
     setDragOver(true)
   }
   const onDragLeave = (e: React.DragEvent) => {
-    e.preventDefault()
+    // Ignore spurious leave events when transitioning to a child element.
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return
     setDragOver(false)
+    setReorderTarget(false)
   }
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setDragOver(false)
+    setReorderTarget(false)
+    const srcId = e.dataTransfer.getData(PANE_DRAG_MIME)
+    if (srcId) {
+      if (srcId !== paneId) onSwap(srcId)
+      return
+    }
     const files = e.dataTransfer?.files
     if (files && files.length === 1) {
       loadFile(files[0])
@@ -210,30 +246,45 @@ export function Pane(props: {
     }
   }
 
+  const onLabelDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.setData(PANE_DRAG_MIME, paneId)
+    e.dataTransfer.effectAllowed = 'move'
+    setIsDragSource(true)
+  }
+  const onLabelDragEnd = () => {
+    setIsDragSource(false)
+  }
+
   return (
     <div
       ref={containerRef}
-      className="pane"
+      className={`pane${reorderTarget ? ' reorder-target' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {paneLabel && (
-        <div className="pane-label">
-          <span>{paneLabel}</span>
-          <div style={{ flex: 1 }} />
-          {onSplit && (
-            <button className="btn-icon" onClick={onSplit} title="Split right">
-              ⊞
-            </button>
-          )}
-          {onClosePane && (
-            <button className="btn-icon" onClick={onClosePane} title="Close pane">
-              ✕
-            </button>
-          )}
-        </div>
-      )}
+      <div
+        className={`pane-label${isDragSource ? ' dragging' : ''}`}
+        draggable
+        onDragStart={onLabelDragStart}
+        onDragEnd={onLabelDragEnd}
+        title="Drag to reorder"
+      >
+        {paneLabel && (
+          <>
+            <span>{paneLabel}</span>
+            <div style={{ flex: 1 }} />
+          </>
+        )}
+        <button className="btn-icon" onClick={onSplit} title="Split right">
+          |
+        </button>
+        {onClosePane && (
+          <button className="btn-icon" onClick={onClosePane} title="Close pane">
+            X
+          </button>
+        )}
+      </div>
 
       {!hasImage && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
@@ -255,9 +306,9 @@ export function Pane(props: {
           {otherPanes.length > 0 && (
             <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
               <p style={{ color: '#888', fontSize: '0.8rem', margin: 0 }}>Or mirror another pane:</p>
-              {otherPanes.map((p, i) => (
-                <button key={i} className="btn" onClick={() => setImage(p.image)}>
-                  Mirror {p.label} ({p.image.fileName})
+              {otherPanes.map((img, i) => (
+                <button key={i} className="btn" onClick={() => setImage(img)}>
+                  Mirror {img.fileName}
                 </button>
               ))}
             </div>

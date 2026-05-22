@@ -1,3 +1,13 @@
+// Channels whose `Name` matches one of these are assigned the canonical RGB
+// colour and a [0, 255] contrast range at load time. Lets plain RGB TIFFs
+// (channels named "Red"/"Green"/"Blue") come up showing the right colour
+// without the user having to set each channel by hand.
+export const NAMED_CHANNEL_COLORS: Record<string, [number, number, number]> = {
+  Red: [255, 0, 0],
+  Green: [0, 255, 0],
+  Blue: [0, 0, 255],
+}
+
 // Default channel colors used when the OME metadata doesn't specify one.
 export const COLOR_PALETTE: [number, number, number][] = [
   [0, 0, 255],
