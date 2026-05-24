@@ -36,6 +36,13 @@ export function ControlsPanel(props: {
   return (
     <div className="controls">
       <button
+        className="controls-close-image"
+        onClick={onClose}
+        title="Close image"
+      >
+        ×
+      </button>
+      <button
         className="controls-toggle controls-toggle-inside"
         onClick={onHide}
         title="Hide controls"
@@ -198,13 +205,6 @@ export function ControlsPanel(props: {
         );
       })}
 
-      <button
-        className="btn"
-        style={{ width: "100%", marginTop: 8 }}
-        onClick={onClose}
-      >
-        Close image
-      </button>
     </div>
   );
 }

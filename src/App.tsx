@@ -6,11 +6,18 @@ import type { LoadedImage } from './types'
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
 // through drag-reorders instead of staying glued to a position.
 // `flex` is the pane's share of the row's width (sum-relative).
+// `pendingFile` is a one-shot "load this file" command; the pane consumes
+// it on mount/change and clears it via `onPendingFileConsumed`.
+// `isMirror` is set when an image arrived here via the Mirror button rather
+// than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
+// stays plain.
 type PaneSlot = {
   id: string
   image: LoadedImage | null
   viewState: any | null
   flex: number
+  pendingFile?: File
+  isMirror: boolean
 }
 
 const MIN_FLEX = 0.05
@@ -54,14 +61,34 @@ export default function App() {
   const makeId = useCallback(() => `pane-${idCounterRef.current++}`, [])
 
   const [panes, setPanes] = useState<PaneSlot[]>(() => [
-    { id: `pane-${idCounterRef.current++}`, image: null, viewState: null, flex: 1 },
+    {
+      id: `pane-${idCounterRef.current++}`,
+      image: null,
+      viewState: null,
+      flex: 1,
+      isMirror: false,
+    },
   ])
   const [synchronized, setSynchronized] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
-  const setPaneImage = (id: string, image: LoadedImage | null) => {
+  const setPaneImage = (
+    id: string,
+    image: LoadedImage | null,
+    opts?: { mirror?: boolean },
+  ) => {
     setPanes((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, image, viewState: null } : p)),
+      prev.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              image,
+              viewState: null,
+              // Mirror tag is only meaningful when there's actually an image.
+              isMirror: image ? !!opts?.mirror : false,
+            }
+          : p,
+      ),
     )
   }
 
@@ -77,6 +104,7 @@ export default function App() {
         image: null,
         viewState: null,
         flex: half,
+        isMirror: false,
       })
       return next
     })
@@ -176,6 +204,37 @@ export default function App() {
     })
   }
 
+  // Load the first file into the origin pane and create N-1 sibling panes to
+  // its right for the remaining files. The origin's flex is sliced N-ways so
+  // the affected group sits at equal widths; unrelated panes are untouched.
+  const loadFilesIntoPanes = (originId: string, files: File[]) => {
+    if (files.length === 0) return
+    setPanes((prev) => {
+      const idx = prev.findIndex((p) => p.id === originId)
+      if (idx === -1) return prev
+      const next = [...prev]
+      const slice = next[idx].flex / files.length
+      next[idx] = { ...next[idx], flex: slice, pendingFile: files[0] }
+      for (let i = 1; i < files.length; i++) {
+        next.splice(idx + i, 0, {
+          id: makeId(),
+          image: null,
+          viewState: null,
+          flex: slice,
+          pendingFile: files[i],
+          isMirror: false,
+        })
+      }
+      return next
+    })
+  }
+
+  const clearPendingFile = (id: string) => {
+    setPanes((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, pendingFile: undefined } : p)),
+    )
+  }
+
   const resetPaneSizes = () => {
     setPanes((prev) => prev.map((p) => ({ ...p, flex: 1 })))
   }
@@ -190,13 +249,11 @@ export default function App() {
 
   const canLink = panes.length > 1 && panes.every((p) => p.image !== null)
 
-  // A pane is "mirrored" if any other pane shares its loader by reference.
+  // The source pane keeps the plain file name; only panes that received the
+  // image via the Mirror button get the "(mirrored)" tag.
   const labelFor = (slot: PaneSlot): string | null => {
     if (!slot.image) return null
-    const shared = panes.some(
-      (o) => o.id !== slot.id && o.image?.loader === slot.image!.loader,
-    )
-    return shared ? `${slot.image.fileName} (mirrored)` : slot.image.fileName
+    return slot.isMirror ? `${slot.image.fileName} (mirrored)` : slot.image.fileName
   }
 
   return (
@@ -221,10 +278,13 @@ export default function App() {
               paneId={slot.id}
               paneLabel={labelFor(slot)}
               image={slot.image}
-              setImage={(img) => setPaneImage(slot.id, img)}
+              setImage={(img, opts) => setPaneImage(slot.id, img, opts)}
               otherPanes={others}
               viewState={slot.viewState}
               flex={slot.flex}
+              pendingFile={slot.pendingFile}
+              onLoadFiles={(files) => loadFilesIntoPanes(slot.id, files)}
+              onPendingFileConsumed={() => clearPendingFile(slot.id)}
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
               onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
               onSplit={() => splitRightOf(slot.id)}

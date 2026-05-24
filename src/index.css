@@ -215,6 +215,31 @@ html, body, #root {
   border-color: #333;
 }
 
+.controls-close-image {
+  position: absolute;
+  top: 6px;
+  right: 40px;
+  z-index: 30;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #333;
+  border-radius: 6px;
+  background: transparent;
+  color: #ddd;
+  cursor: pointer;
+  font-size: 1.1rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.controls-close-image:hover {
+  background: rgba(248, 113, 113, 0.15);
+  border-color: #f87171;
+  color: #f87171;
+}
+
 .controls {
   position: absolute;
   top: 12px;

@@ -13,11 +13,14 @@ const PANE_DRAG_MIME = 'application/x-pane-id'
 export function Pane(props: {
   paneId: string
   image: LoadedImage | null
-  setImage: (img: LoadedImage | null) => void
+  setImage: (img: LoadedImage | null, opts?: { mirror?: boolean }) => void
   otherPanes: LoadedImage[]
   paneLabel: string | null
   viewState: any | null
   flex: number
+  pendingFile?: File
+  onLoadFiles: (files: File[]) => void
+  onPendingFileConsumed: () => void
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
   onSplit: () => void
@@ -32,6 +35,9 @@ export function Pane(props: {
     paneLabel,
     viewState,
     flex,
+    pendingFile,
+    onLoadFiles,
+    onPendingFileConsumed,
     onViewStateChange,
     onComputedViewState,
     onSplit,
@@ -167,6 +173,16 @@ export function Pane(props: {
     }
   }
 
+  // App hands the pane a `pendingFile` when a multi-file selection routes one
+  // of the picked files here. Consume + clear in one shot.
+  useEffect(() => {
+    if (pendingFile) {
+      loadFile(pendingFile)
+      onPendingFileConsumed()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFile])
+
   const toggleChannel = (index: number) => {
     setChannelsVisible((prev) => {
       const next = [...prev]
@@ -240,12 +256,8 @@ export function Pane(props: {
       if (srcId !== paneId) onSwap(srcId)
       return
     }
-    const files = e.dataTransfer?.files
-    if (files && files.length === 1) {
-      loadFile(files[0])
-    } else if (files && files.length > 1) {
-      setError('Please drop a single file.')
-    }
+    const files = Array.from(e.dataTransfer?.files ?? [])
+    if (files.length > 0) onLoadFiles(files)
   }
 
   const onLabelDragStart = (e: React.DragEvent) => {
@@ -292,25 +304,28 @@ export function Pane(props: {
       {!hasImage && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
-          <p>Drag and drop an OME-TIFF or plain TIFF here</p>
+          <p>Drag and drop one or more OME-TIFF / plain TIFF files here</p>
           <button className="btn" onClick={() => fileInputRef.current?.click()}>
-            Or choose a file
+            Or choose files
           </button>
           <input
             ref={fileInputRef}
             className="file-input"
             type="file"
             accept=".tif,.tiff,.ome.tif,.ome.tiff"
+            multiple
             onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) loadFile(file)
+              const files = Array.from(e.target.files ?? [])
+              if (files.length > 0) onLoadFiles(files)
+              // Reset so picking the same file(s) again still fires change.
+              e.target.value = ''
             }}
           />
           {otherPanes.length > 0 && (
             <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
               <p style={{ color: '#888', fontSize: '0.8rem', margin: 0 }}>Or mirror another pane:</p>
               {otherPanes.map((img, i) => (
-                <button key={i} className="btn" onClick={() => setImage(img)}>
+                <button key={i} className="btn" onClick={() => setImage(img, { mirror: true })}>
                   Mirror {img.fileName}
                 </button>
               ))}

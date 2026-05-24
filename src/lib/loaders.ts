@@ -7,25 +7,42 @@ type ElectronFile = File & { path: string }
 // Viv 0.21's OME-XML→JSON converter keys child elements by `nodeName`, which
 // keeps namespace prefixes (`ome:Image`) — its Zod schema then can't find
 // `Image` and rejects the file. tifffile.py writes prefixed OME-XML;
-// bioformats does not. Patch DOMParser locally for the duration of the load
-// to drop namespace prefixes on element names, xmlns:* decls, and
-// prefixed attributes (e.g. xsi:schemaLocation).
+// bioformats does not. Patch DOMParser globally for as long as any OME load
+// is in flight to drop namespace prefixes on element names, xmlns:* decls,
+// and prefixed attributes (e.g. xsi:schemaLocation).
+//
+// Reference-counted because per-call install/restore races under parallel
+// loads: a second call started while the first was awaiting tile reads would
+// see the first call's patched function as the "original" and then the first
+// call's finally would restore DOMParser to the real original mid-parse of
+// the second call, dropping it into the loadMultiTiff fallback.
+let stripActive = 0
+let savedParseFromString: typeof DOMParser.prototype.parseFromString | null = null
+
 async function loadOmeTiffStripNs(file: File) {
-  const proto = DOMParser.prototype
-  const orig = proto.parseFromString
-  proto.parseFromString = function (input: string, type: DOMParserSupportedType) {
-    if (typeof input === 'string' && /<[a-zA-Z][\w-]*:[A-Z]/.test(input)) {
-      input = input
-        .replace(/<(\/?)[a-zA-Z][\w-]*:/g, '<$1')
-        .replace(/\sxmlns:[\w-]+="[^"]*"/g, '')
-        .replace(/\s[a-zA-Z][\w-]*:[a-zA-Z][\w-]*="[^"]*"/g, '')
+  if (stripActive === 0) {
+    const proto = DOMParser.prototype
+    const orig = proto.parseFromString
+    savedParseFromString = orig
+    proto.parseFromString = function (input: string, type: DOMParserSupportedType) {
+      if (typeof input === 'string' && /<[a-zA-Z][\w-]*:[A-Z]/.test(input)) {
+        input = input
+          .replace(/<(\/?)[a-zA-Z][\w-]*:/g, '<$1')
+          .replace(/\sxmlns:[\w-]+="[^"]*"/g, '')
+          .replace(/\s[a-zA-Z][\w-]*:[a-zA-Z][\w-]*="[^"]*"/g, '')
+      }
+      return orig.call(this, input, type)
     }
-    return orig.call(this, input, type)
   }
+  stripActive++
   try {
     return await loadOmeTiff(file, { images: 'first' })
   } finally {
-    proto.parseFromString = orig
+    stripActive--
+    if (stripActive === 0 && savedParseFromString) {
+      DOMParser.prototype.parseFromString = savedParseFromString
+      savedParseFromString = null
+    }
   }
 }
 
