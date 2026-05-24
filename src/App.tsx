@@ -1,14 +1,52 @@
-import { useCallback, useRef, useState } from 'react'
+import { Fragment, useCallback, useRef, useState } from 'react'
 import { Pane } from './components/Pane'
 import type { LoadedImage } from './types'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
 // through drag-reorders instead of staying glued to a position.
+// `flex` is the pane's share of the row's width (sum-relative).
 type PaneSlot = {
   id: string
   image: LoadedImage | null
   viewState: any | null
+  flex: number
+}
+
+const MIN_FLEX = 0.05
+
+function Divider({
+  onResize,
+  onReset,
+}: {
+  onResize: (deltaPx: number) => void
+  onReset: () => void
+}) {
+  const onMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault()
+    let lastX = e.clientX
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - lastX
+      if (dx !== 0) {
+        lastX = ev.clientX
+        onResize(dx)
+      }
+    }
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+  return (
+    <div
+      className="pane-divider"
+      title="Drag to resize · double-click to reset all panes to equal width"
+      onMouseDown={onMouseDown}
+      onDoubleClick={onReset}
+    />
+  )
 }
 
 export default function App() {
@@ -16,9 +54,10 @@ export default function App() {
   const makeId = useCallback(() => `pane-${idCounterRef.current++}`, [])
 
   const [panes, setPanes] = useState<PaneSlot[]>(() => [
-    { id: `pane-${idCounterRef.current++}`, image: null, viewState: null },
+    { id: `pane-${idCounterRef.current++}`, image: null, viewState: null, flex: 1 },
   ])
   const [synchronized, setSynchronized] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
 
   const setPaneImage = (id: string, image: LoadedImage | null) => {
     setPanes((prev) =>
@@ -31,7 +70,37 @@ export default function App() {
       const idx = prev.findIndex((p) => p.id === id)
       if (idx === -1) return prev
       const next = [...prev]
-      next.splice(idx + 1, 0, { id: makeId(), image: null, viewState: null })
+      const half = next[idx].flex / 2
+      next[idx] = { ...next[idx], flex: half }
+      next.splice(idx + 1, 0, {
+        id: makeId(),
+        image: null,
+        viewState: null,
+        flex: half,
+      })
+      return next
+    })
+  }
+
+  // Drag-resize: pull `deltaPx` from pane[i+1] into pane[i]. Other panes hold
+  // their flex (and thus their relative width) since we keep left+right sum
+  // constant. Both clamped to MIN_FLEX so neither can be squashed to 0.
+  const resizeAtDivider = (i: number, deltaPx: number) => {
+    const width = containerRef.current?.clientWidth
+    if (!width) return
+    setPanes((prev) => {
+      if (i < 0 || i >= prev.length - 1) return prev
+      const total = prev.reduce((s, p) => s + p.flex, 0)
+      const deltaFlex = (deltaPx / width) * total
+      const sumLR = prev[i].flex + prev[i + 1].flex
+      const newLeft = Math.max(
+        MIN_FLEX,
+        Math.min(sumLR - MIN_FLEX, prev[i].flex + deltaFlex),
+      )
+      const newRight = sumLR - newLeft
+      const next = [...prev]
+      next[i] = { ...next[i], flex: newLeft }
+      next[i + 1] = { ...next[i + 1], flex: newRight }
       return next
     })
   }
@@ -40,7 +109,10 @@ export default function App() {
     setPanes((prev) => {
       const next = prev.filter((p) => p.id !== id)
       if (next.length <= 1) setSynchronized(false)
-      return next
+      // Reset remaining panes to equal width — a lone pane fills, two split
+      // 50/50, etc. Without this, the closed pane's flex disappears and the
+      // surviving panes keep whatever uneven proportions they had.
+      return next.map((p) => ({ ...p, flex: 1 }))
     })
   }
 
@@ -104,6 +176,10 @@ export default function App() {
     })
   }
 
+  const resetPaneSizes = () => {
+    setPanes((prev) => prev.map((p) => ({ ...p, flex: 1 })))
+  }
+
   const matchToFirst = () => {
     setPanes((prev) => {
       const source = prev[0]?.viewState
@@ -124,8 +200,11 @@ export default function App() {
   }
 
   return (
-    <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'row' }}>
-      {panes.map((slot) => {
+    <div
+      ref={containerRef}
+      style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'row' }}
+    >
+      {panes.map((slot, i) => {
         // Deduplicate by loader so mirrored copies don't show up as separate
         // "Mirror" buttons in the dropzone.
         const seen = new Set<unknown>()
@@ -137,20 +216,28 @@ export default function App() {
           others.push(p.image)
         }
         return (
-          <Pane
-            key={slot.id}
-            paneId={slot.id}
-            paneLabel={labelFor(slot)}
-            image={slot.image}
-            setImage={(img) => setPaneImage(slot.id, img)}
-            otherPanes={others}
-            viewState={slot.viewState}
-            onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
-            onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
-            onSplit={() => splitRightOf(slot.id)}
-            onSwap={(otherId) => swapPanes(slot.id, otherId)}
-            onClosePane={panes.length > 1 ? () => closePane(slot.id) : undefined}
-          />
+          <Fragment key={slot.id}>
+            <Pane
+              paneId={slot.id}
+              paneLabel={labelFor(slot)}
+              image={slot.image}
+              setImage={(img) => setPaneImage(slot.id, img)}
+              otherPanes={others}
+              viewState={slot.viewState}
+              flex={slot.flex}
+              onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
+              onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
+              onSplit={() => splitRightOf(slot.id)}
+              onSwap={(otherId) => swapPanes(slot.id, otherId)}
+              onClosePane={panes.length > 1 ? () => closePane(slot.id) : undefined}
+            />
+            {i < panes.length - 1 && (
+              <Divider
+                onResize={(dx) => resizeAtDivider(i, dx)}
+                onReset={resetPaneSizes}
+              />
+            )}
+          </Fragment>
         )
       })}
       {canLink && (

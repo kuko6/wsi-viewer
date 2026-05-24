@@ -17,6 +17,7 @@ export function Pane(props: {
   otherPanes: LoadedImage[]
   paneLabel: string | null
   viewState: any | null
+  flex: number
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
   onSplit: () => void
@@ -30,6 +31,7 @@ export function Pane(props: {
     otherPanes,
     paneLabel,
     viewState,
+    flex,
     onViewStateChange,
     onComputedViewState,
     onSplit,
@@ -259,6 +261,7 @@ export function Pane(props: {
     <div
       ref={containerRef}
       className={`pane${reorderTarget ? ' reorder-target' : ''}`}
+      style={{ flex: `${flex} 1 0` }}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -288,7 +291,7 @@ export function Pane(props: {
 
       {!hasImage && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
-          <h1>Viv Local Perf Test</h1>
+          <h1>WSI viewer</h1>
           <p>Drag and drop an OME-TIFF or plain TIFF here</p>
           <button className="btn" onClick={() => fileInputRef.current?.click()}>
             Or choose a file
@@ -340,7 +343,7 @@ export function Pane(props: {
           onClick={() => setControlsOpen(true)}
           title="Show controls"
         >
-          ◀
+          {"<"}
         </button>
       )}
 

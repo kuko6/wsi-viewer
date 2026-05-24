@@ -40,29 +40,8 @@ export function ControlsPanel(props: {
         onClick={onHide}
         title="Hide controls"
       >
-        ▶
+        {">"}
       </button>
-
-      {
-        /*
-      <div
-        title={image.fileName}
-        style={{
-          marginBottom: 10,
-          paddingBottom: 8,
-          borderBottom: '1px solid #333',
-          color: '#eee',
-          fontSize: '0.8rem',
-          fontWeight: 500,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {image.fileName}
-      </div>
-      */
-      }
 
       <h3>
         Channels{" "}
