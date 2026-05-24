@@ -130,6 +130,15 @@ export function Pane(props: {
       namedRgb.push(false)
     }
 
+    // Single-channel images render as grayscale (white) so the value reads as
+    // intensity directly, regardless of whatever Color/Name the OME metadata
+    // happens to carry.
+    if (sizeC === 1) {
+      newColors[0] = [255, 255, 255]
+      newContrastLimits[0] = [0, domainMax]
+      namedRgb[0] = false
+    }
+
     setSelections(newSelections)
     setColors(newColors)
     setContrastLimits(newContrastLimits)
@@ -296,7 +305,7 @@ export function Pane(props: {
         </button>
         {onClosePane && (
           <button className="btn-icon" onClick={onClosePane} title="Close pane">
-            X
+            x
           </button>
         )}
       </div>

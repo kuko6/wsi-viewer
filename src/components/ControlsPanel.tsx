@@ -147,15 +147,7 @@ export function ControlsPanel(props: {
                   disabled={atCap}
                   onChange={() => onToggleChannel(i)}
                 />
-                <span
-                  style={{
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {name}
-                </span>
+                <span title={name}>{name}</span>
               </label>
               <input
                 type="color"
