@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
-import type { LoadedImage } from '../types'
+import type {
+  LoadedImage,
+  LoadedSegmentation,
+  PickedSegmentation,
+  SegmentationColorMode,
+  SegmentationFillMode,
+  SegmentationMode,
+} from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff } from '../lib/loaders'
+import {
+  DEFAULT_SEGMENTATION_COLOR,
+  enumerateSegmentationClasses,
+  loadGeoJsonSegmentation,
+} from '../lib/geojson'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
+import { SegmentationInspector } from './SegmentationInspector'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 
@@ -19,8 +32,10 @@ export function Pane(props: {
   viewState: any | null
   flex: number
   pendingFile?: File
+  pendingSegmentationFile?: File
   onLoadFiles: (files: File[]) => void
   onPendingFileConsumed: () => void
+  onPendingSegmentationFileConsumed: () => void
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
   onSplit: () => void
@@ -36,8 +51,10 @@ export function Pane(props: {
     viewState,
     flex,
     pendingFile,
+    pendingSegmentationFile,
     onLoadFiles,
     onPendingFileConsumed,
+    onPendingSegmentationFileConsumed,
     onViewStateChange,
     onComputedViewState,
     onSplit,
@@ -50,6 +67,27 @@ export function Pane(props: {
   const [contrastLimits, setContrastLimits] = useState<[number, number][]>([])
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
   const [renderTime, setRenderTime] = useState<number | null>(null)
+  const [segmentation, setSegmentation] = useState<LoadedSegmentation | null>(null)
+  const [segmentationVisible, setSegmentationVisible] = useState(true)
+  const [segmentationMode, setSegmentationMode] = useState<SegmentationMode>('cell')
+  const [segmentationColorMode, setSegmentationColorMode] = useState<SegmentationColorMode>('class')
+  const [segmentationSingleColor, setSegmentationSingleColor] =
+    useState<[number, number, number]>(DEFAULT_SEGMENTATION_COLOR)
+  const [segmentationClassOverrides, setSegmentationClassOverrides] =
+    useState<Record<string, [number, number, number]>>({})
+  const [segmentationFillMode, setSegmentationFillMode] = useState<SegmentationFillMode>('outline')
+  const [segmentationOpacity, setSegmentationOpacity] = useState(1)
+  const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
+
+  // Recomputed only when the segmentation changes; passed to the controls so
+  // the user can override individual classes. The list is sorted by count so
+  // the most common phenotypes show up first.
+  const segmentationClasses = useMemo(
+    () => (segmentation ? enumerateSegmentationClasses(segmentation.data.features) : []),
+    [segmentation],
+  )
+  const [segmentationError, setSegmentationError] = useState<string | null>(null)
+  const [segmentationLoading, setSegmentationLoading] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -81,7 +119,6 @@ export function Pane(props: {
       { height: dims.height, width: dims.width },
       0.5,
     )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, dims.width, dims.height])
 
   useEffect(() => {
@@ -99,6 +136,9 @@ export function Pane(props: {
       setContrastLimits([])
       setChannelsVisible([])
       setRenderTime(null)
+      setSegmentation(null)
+      setSegmentationError(null)
+      setPickedSegmentation(null)
       return
     }
     const meta = image.metadata
@@ -164,6 +204,8 @@ export function Pane(props: {
   const loadFile = async (file: File) => {
     setIsLoading(true)
     setError(null)
+    setSegmentation(null)
+    setSegmentationError(null)
     const start = performance.now()
     try {
       const result = await loadAnyTiff(file)
@@ -182,6 +224,30 @@ export function Pane(props: {
     }
   }
 
+  const loadSegmentationFile = async (file: File) => {
+    setSegmentationLoading(true)
+    setSegmentationError(null)
+    try {
+      const loaded = await loadGeoJsonSegmentation(file)
+      setSegmentation(loaded)
+      setSegmentationVisible(true)
+      setSegmentationMode('cell')
+      setSegmentationColorMode('class')
+      setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
+      setSegmentationClassOverrides({})
+      setSegmentationFillMode('outline')
+      setSegmentationOpacity(1)
+      setPickedSegmentation(null)
+    } catch (err) {
+      console.error(err)
+      setSegmentationError(
+        err instanceof Error ? err.message : 'Failed to load GeoJSON segmentation',
+      )
+    } finally {
+      setSegmentationLoading(false)
+    }
+  }
+
   // App hands the pane a `pendingFile` when a multi-file selection routes one
   // of the picked files here. Consume + clear in one shot.
   useEffect(() => {
@@ -192,7 +258,17 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFile])
 
-  const toggleChannel = (index: number) => {
+  useEffect(() => {
+    if (pendingSegmentationFile) {
+      loadSegmentationFile(pendingSegmentationFile)
+      onPendingSegmentationFileConsumed()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingSegmentationFile])
+
+  // These three are passed to the memoized ChannelsList — they must have
+  // stable references across renders or the memo won't skip work during pan.
+  const toggleChannel = useCallback((index: number) => {
     setChannelsVisible((prev) => {
       const next = [...prev]
       if (!prev[index]) {
@@ -202,23 +278,23 @@ export function Pane(props: {
       next[index] = !next[index]
       return next
     })
-  }
+  }, [])
 
-  const setChannelColor = (index: number, hex: string) => {
+  const setChannelColor = useCallback((index: number, hex: string) => {
     setColors((prev) => {
       const next = [...prev]
       next[index] = hexToRgb(hex)
       return next
     })
-  }
+  }, [])
 
-  const setChannelContrast = (index: number, min: number, max: number) => {
+  const setChannelContrast = useCallback((index: number, min: number, max: number) => {
     setContrastLimits((prev) => {
       const next = [...prev]
       next[index] = [min, max]
       return next
     })
-  }
+  }, [])
 
   // Viv caps at 10 channels per render; pass only the visible subset.
   const active = useMemo(() => {
@@ -313,7 +389,7 @@ export function Pane(props: {
       {!hasImage && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
-          <p>Drag and drop one or more OME-TIFF / plain TIFF files here</p>
+          <p>Drag and drop OME-TIFF / plain TIFF images, optionally with GeoJSON segmentation</p>
           <button className="btn" onClick={() => fileInputRef.current?.click()}>
             Or choose files
           </button>
@@ -321,7 +397,7 @@ export function Pane(props: {
             ref={fileInputRef}
             className="file-input"
             type="file"
-            accept=".tif,.tiff,.ome.tif,.ome.tiff"
+            accept=".tif,.tiff,.ome.tif,.ome.tiff,.geojson,.json"
             multiple
             onChange={(e) => {
               const files = Array.from(e.target.files ?? [])
@@ -342,6 +418,8 @@ export function Pane(props: {
           )}
           {isLoading && <div className="loading">Loading...</div>}
           {error && <div className="error">{error}</div>}
+          {segmentationLoading && <div className="loading">Loading segmentation...</div>}
+          {segmentationError && <div className="error">{segmentationError}</div>}
         </div>
       )}
 
@@ -356,8 +434,25 @@ export function Pane(props: {
           width={dims.width}
           initialViewState={initialViewState}
           viewState={viewState}
+          segmentation={segmentation}
+          segmentationVisible={segmentationVisible}
+          segmentationMode={segmentationMode}
+          segmentationColorMode={segmentationColorMode}
+          segmentationSingleColor={segmentationSingleColor}
+          segmentationClassOverrides={segmentationClassOverrides}
+          segmentationFillMode={segmentationFillMode}
+          segmentationOpacity={segmentationOpacity}
+          pickedSegmentation={pickedSegmentation}
           onViewportLoad={onViewportLoad}
           onViewStateChange={({ viewState: vs }) => onViewStateChange(vs)}
+          onPickFeature={setPickedSegmentation}
+        />
+      )}
+
+      {hasImage && segmentation && pickedSegmentation && (
+        <SegmentationInspector
+          picked={pickedSegmentation}
+          onClose={() => setPickedSegmentation(null)}
         />
       )}
 
@@ -380,9 +475,39 @@ export function Pane(props: {
           contrastLimits={contrastLimits}
           channelsVisible={channelsVisible}
           activeCount={activeCount}
+          segmentation={segmentation}
+          segmentationVisible={segmentationVisible}
+          segmentationMode={segmentationMode}
+          segmentationColorMode={segmentationColorMode}
+          segmentationSingleColor={segmentationSingleColor}
+          segmentationClassOverrides={segmentationClassOverrides}
+          segmentationClasses={segmentationClasses}
+          segmentationFillMode={segmentationFillMode}
+          segmentationOpacity={segmentationOpacity}
+          segmentationLoading={segmentationLoading}
+          segmentationError={segmentationError}
           onToggleChannel={toggleChannel}
           onSetChannelColor={setChannelColor}
           onSetChannelContrast={setChannelContrast}
+          onToggleSegmentation={() => setSegmentationVisible((prev) => !prev)}
+          onSetSegmentationMode={setSegmentationMode}
+          onSetSegmentationColorMode={setSegmentationColorMode}
+          onSetSegmentationSingleColor={setSegmentationSingleColor}
+          onSetSegmentationClassOverride={(key, color) =>
+            setSegmentationClassOverrides((prev) =>
+              color === null
+                ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key))
+                : { ...prev, [key]: color },
+            )
+          }
+          onSetSegmentationFillMode={setSegmentationFillMode}
+          onSetSegmentationOpacity={setSegmentationOpacity}
+          onLoadSegmentation={loadSegmentationFile}
+          onClearSegmentation={() => {
+            setSegmentation(null)
+            setSegmentationError(null)
+            setPickedSegmentation(null)
+          }}
           onHide={() => setControlsOpen(false)}
           onClose={() => setImage(null)}
         />

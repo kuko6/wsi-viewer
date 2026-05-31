@@ -1,134 +1,47 @@
+import { memo, useRef } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
-import type { LoadedImage } from "../types";
-import { rgbToHex } from "../lib/color";
+import type {
+  LoadedImage,
+  LoadedSegmentation,
+  SegmentationClass,
+  SegmentationColorMode,
+  SegmentationFillMode,
+  SegmentationMode,
+} from "../types";
+import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
 
-export function ControlsPanel(props: {
+// The channel list is the most expensive part of the controls panel
+// (~6 inputs per channel × up to 18 channels). It's isolated behind React.memo
+// so that view-state changes (which fire on every mousemove during pan) don't
+// rebuild it. For the memo to work the callbacks passed in must be stable —
+// `Pane` wraps them in `useCallback`.
+const ChannelsList = memo(function ChannelsList(props: {
   image: LoadedImage;
-  viewState: any | null;
-  renderTime: number | null;
   colors: [number, number, number][];
   contrastLimits: [number, number][];
   channelsVisible: boolean[];
   activeCount: number;
+  domainMax: number;
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
-  onHide: () => void;
-  onClose: () => void;
 }) {
   const {
     image,
-    viewState,
-    renderTime,
     colors,
     contrastLimits,
     channelsVisible,
     activeCount,
+    domainMax,
     onToggleChannel,
     onSetChannelColor,
     onSetChannelContrast,
-    onHide,
-    onClose,
   } = props;
-  const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? "uint16");
-
   return (
-    <div className="controls">
-      <button
-        className="controls-close-image"
-        onClick={onClose}
-        title="Close image"
-      >
-        ×
-      </button>
-      <button
-        className="controls-toggle controls-toggle-inside"
-        onClick={onHide}
-        title="Hide controls"
-      >
-        {">"}
-      </button>
-
-      <h3>
-        Channels{" "}
-        <span style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}>
-          ({activeCount}/{MAX_VIV_CHANNELS} active)
-        </span>
-      </h3>
-
-      <div className="timing">
-        <div>
-          Load: <span>{image.loadTime.toFixed(0)} ms</span>
-        </div>
-        {renderTime !== null && (
-          <div>
-            First render: <span>{renderTime.toFixed(0)} ms</span>
-          </div>
-        )}
-      </div>
-
-      {image.metadata && (
-        <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
-          {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |{" "}
-          {image.metadata.Pixels?.SizeC} channels |{" "}
-          {image.metadata.Pixels?.Type}
-        </div>
-      )}
-
-      <div
-        style={{
-          marginBottom: 12,
-          paddingBottom: 10,
-          borderBottom: "1px solid #333",
-          color: "#aaa",
-          fontSize: "0.75rem",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        {(() => {
-          const levels = image.loader.length;
-          const zoom = viewState?.zoom ?? 0;
-          const scale = Math.pow(2, zoom);
-          const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)));
-          const baseW = (image.loader[0] as any)?.shape
-            ?.[(image.loader[0] as any).labels?.indexOf("x")] ??
-            image.metadata?.Pixels?.SizeX;
-          const lvlW = (image.loader[level] as any)?.shape
-            ?.[(image.loader[level] as any).labels?.indexOf("x")] ??
-            baseW;
-          return (
-            <>
-              <div>
-                Zoom: <span style={{ color: "#eee" }}>{zoom.toFixed(2)}</span>
-                {" "}
-                ({scale >= 1
-                  ? `${scale.toFixed(2)}x`
-                  : `1/${(1 / scale).toFixed(1)}x`})
-              </div>
-              <div>
-                Pyramid level:{" "}
-                <span style={{ color: "#eee" }}>{level} / {levels - 1}</span>
-                {" "}
-                ({lvlW} px wide)
-              </div>
-              {viewState && (
-                <div>
-                  Center:{" "}
-                  <span style={{ color: "#eee" }}>
-                    {viewState.target[0].toFixed(0)},{" "}
-                    {viewState.target[1].toFixed(0)}
-                  </span>
-                </div>
-              )}
-            </>
-          );
-        })()}
-      </div>
-
+    <>
       {colors.map((color, i) => {
-        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ??
-          `Channel ${i}`;
+        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`;
         const visible = channelsVisible[i] ?? false;
         const atCap = !visible && activeCount >= MAX_VIV_CHANNELS;
         const [min, max] = contrastLimits[i] ?? [0, 65535];
@@ -196,7 +109,412 @@ export function ControlsPanel(props: {
           </div>
         );
       })}
+    </>
+  );
+});
 
+const MAX_CLASS_ROWS = 64;
+
+// Renders one row per unique class. Edits go through `onSet(key, color | null)`
+// so the parent can either store the override or, if the user resets to the
+// original color, drop the override entirely.
+function SegmentationClassList(props: {
+  classes: SegmentationClass[];
+  overrides: Record<string, [number, number, number]>;
+  disabled: boolean;
+  onSet: (key: string, color: [number, number, number] | null) => void;
+}) {
+  const { classes, overrides, disabled, onSet } = props;
+  const visible = classes.slice(0, MAX_CLASS_ROWS);
+  const truncated = classes.length > MAX_CLASS_ROWS;
+  return (
+    <div className="segmentation-classes">
+      <div className="segmentation-classes-title">
+        Classes{" "}
+        <span>
+          {truncated
+            ? `${visible.length} of ${classes.length}`
+            : `${classes.length}`}
+        </span>
+      </div>
+      {visible.map((cls) => {
+        const override = overrides[cls.key];
+        const current = override ?? cls.color;
+        return (
+          <div key={cls.key} className="segmentation-class-row">
+            <label
+              className="color-swatch"
+              style={{ background: `rgb(${current[0]}, ${current[1]}, ${current[2]})` }}
+            >
+              <input
+                type="color"
+                value={rgbToHex(current)}
+                disabled={disabled}
+                onChange={(e) => onSet(cls.key, hexToRgb(e.target.value))}
+                aria-label={`Color for ${cls.name}`}
+              />
+            </label>
+            <div className="segmentation-class-meta">
+              <span className="segmentation-class-name" title={cls.name}>
+                {cls.name}
+              </span>
+              <span className="segmentation-class-count">
+                {cls.count.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+      {truncated && (
+        <div className="segmentation-classes-note">
+          {classes.length - MAX_CLASS_ROWS} more classes hidden (long-tail).
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ControlsPanel(props: {
+  image: LoadedImage;
+  viewState: any | null;
+  renderTime: number | null;
+  colors: [number, number, number][];
+  contrastLimits: [number, number][];
+  channelsVisible: boolean[];
+  activeCount: number;
+  segmentation: LoadedSegmentation | null;
+  segmentationVisible: boolean;
+  segmentationMode: SegmentationMode;
+  segmentationColorMode: SegmentationColorMode;
+  segmentationSingleColor: [number, number, number];
+  segmentationClassOverrides: Record<string, [number, number, number]>;
+  segmentationClasses: SegmentationClass[];
+  segmentationFillMode: SegmentationFillMode;
+  segmentationOpacity: number;
+  segmentationLoading: boolean;
+  segmentationError: string | null;
+  onToggleChannel: (i: number) => void;
+  onSetChannelColor: (i: number, hex: string) => void;
+  onSetChannelContrast: (i: number, min: number, max: number) => void;
+  onToggleSegmentation: () => void;
+  onSetSegmentationMode: (mode: SegmentationMode) => void;
+  onSetSegmentationColorMode: (mode: SegmentationColorMode) => void;
+  onSetSegmentationSingleColor: (color: [number, number, number]) => void;
+  onSetSegmentationClassOverride: (
+    key: string,
+    color: [number, number, number] | null,
+  ) => void;
+  onSetSegmentationFillMode: (mode: SegmentationFillMode) => void;
+  onSetSegmentationOpacity: (opacity: number) => void;
+  onLoadSegmentation: (file: File) => void;
+  onClearSegmentation: () => void;
+  onHide: () => void;
+  onClose: () => void;
+}) {
+  const {
+    image,
+    viewState,
+    renderTime,
+    colors,
+    contrastLimits,
+    channelsVisible,
+    activeCount,
+    segmentation,
+    segmentationVisible,
+    segmentationMode,
+    segmentationColorMode,
+    segmentationSingleColor,
+    segmentationClassOverrides,
+    segmentationClasses,
+    segmentationFillMode,
+    segmentationOpacity,
+    segmentationLoading,
+    segmentationError,
+    onToggleChannel,
+    onSetChannelColor,
+    onSetChannelContrast,
+    onToggleSegmentation,
+    onSetSegmentationMode,
+    onSetSegmentationColorMode,
+    onSetSegmentationSingleColor,
+    onSetSegmentationClassOverride,
+    onSetSegmentationFillMode,
+    onSetSegmentationOpacity,
+    onLoadSegmentation,
+    onClearSegmentation,
+    onHide,
+    onClose,
+  } = props;
+  const segmentationInputRef = useRef<HTMLInputElement>(null);
+  const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? "uint16");
+
+  return (
+    <div className="controls">
+      <button
+        className="controls-close-image"
+        onClick={onClose}
+        title="Close image"
+      >
+        ×
+      </button>
+      <button
+        className="controls-toggle controls-toggle-inside"
+        onClick={onHide}
+        title="Hide controls"
+      >
+        {">"}
+      </button>
+
+      <h3>
+        Channels{" "}
+        <span style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}>
+          ({activeCount}/{MAX_VIV_CHANNELS} active)
+        </span>
+      </h3>
+
+      <div className="timing">
+        <div>
+          Load: <span>{image.loadTime.toFixed(0)} ms</span>
+        </div>
+        {renderTime !== null && (
+          <div>
+            First render: <span>{renderTime.toFixed(0)} ms</span>
+          </div>
+        )}
+      </div>
+
+      {image.metadata && (
+        <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
+          {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |{" "}
+          {image.metadata.Pixels?.SizeC} channels |{" "}
+          {image.metadata.Pixels?.Type}
+        </div>
+      )}
+
+      <div className="segmentation-panel">
+        <div className="segmentation-header">
+          <h3>Segmentation</h3>
+          {segmentation && (
+            <label className="segmentation-toggle">
+              <input
+                type="checkbox"
+                checked={segmentationVisible}
+                onChange={onToggleSegmentation}
+              />
+              Show
+            </label>
+          )}
+        </div>
+        {segmentation ? (
+          <>
+            <div className="segmentation-meta" title={segmentation.fileName}>
+              <strong>{segmentation.fileName}</strong>
+              <span>
+                {segmentation.featureCount.toLocaleString()} features
+                {segmentation.nucleusCount > 0 && (
+                  <>
+                    {" "}
+                    | {segmentation.nucleusCount.toLocaleString()} with nuclei
+                  </>
+                )}
+                {" "}
+                | Load: {segmentation.loadTime.toFixed(0)} ms
+              </span>
+            </div>
+            {segmentation.nucleusCount > 0 && (
+              <div className="segmentation-mode" role="radiogroup" aria-label="Segmentation outlines">
+                {(["cell", "nucleus", "both"] as SegmentationMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={segmentationMode === mode}
+                    className={`segmentation-mode-btn${
+                      segmentationMode === mode ? " active" : ""
+                    }`}
+                    onClick={() => onSetSegmentationMode(mode)}
+                    disabled={!segmentationVisible}
+                  >
+                    {mode === "cell" ? "Cell" : mode === "nucleus" ? "Nuclei" : "Both"}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="segmentation-mode" role="radiogroup" aria-label="Segmentation color mode">
+              {(["single", "class", "unique"] as SegmentationColorMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={segmentationColorMode === mode}
+                  className={`segmentation-mode-btn${
+                    segmentationColorMode === mode ? " active" : ""
+                  }`}
+                  onClick={() => onSetSegmentationColorMode(mode)}
+                  disabled={!segmentationVisible}
+                >
+                  {mode === "single" ? "Single" : mode === "class" ? "Class" : "Unique"}
+                </button>
+              ))}
+            </div>
+
+            {segmentationColorMode === "single" && (
+              <div className="segmentation-color-row">
+                <label
+                  className="color-swatch"
+                  style={{
+                    background: `rgb(${segmentationSingleColor[0]}, ${segmentationSingleColor[1]}, ${segmentationSingleColor[2]})`,
+                  }}
+                >
+                  <input
+                    type="color"
+                    value={rgbToHex(segmentationSingleColor)}
+                    disabled={!segmentationVisible}
+                    onChange={(e) =>
+                      onSetSegmentationSingleColor(hexToRgb(e.target.value))}
+                    aria-label="Single outline color"
+                  />
+                </label>
+                <span>All outlines</span>
+              </div>
+            )}
+
+            {segmentationColorMode === "class" && segmentationClasses.length > 0 && (
+              <SegmentationClassList
+                classes={segmentationClasses}
+                overrides={segmentationClassOverrides}
+                disabled={!segmentationVisible}
+                onSet={onSetSegmentationClassOverride}
+              />
+            )}
+
+            <div
+              className="segmentation-mode"
+              role="radiogroup"
+              aria-label="Segmentation fill"
+            >
+              {(["outline", "filled"] as SegmentationFillMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={segmentationFillMode === mode}
+                  className={`segmentation-mode-btn${
+                    segmentationFillMode === mode ? " active" : ""
+                  }`}
+                  onClick={() => onSetSegmentationFillMode(mode)}
+                  disabled={!segmentationVisible}
+                >
+                  {mode === "outline" ? "Outline" : "Filled"}
+                </button>
+              ))}
+            </div>
+
+            <div className="segmentation-opacity">
+              <label>
+                Opacity
+                <span>{Math.round(segmentationOpacity * 100)}%</span>
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={segmentationOpacity}
+                disabled={!segmentationVisible}
+                onChange={(e) => onSetSegmentationOpacity(Number(e.target.value))}
+              />
+            </div>
+            <div className="segmentation-actions">
+              <button className="btn btn-compact" onClick={() => segmentationInputRef.current?.click()}>
+                Replace GeoJSON
+              </button>
+              <button className="btn btn-compact" onClick={onClearSegmentation}>
+                Clear
+              </button>
+            </div>
+          </>
+        ) : (
+          <button className="btn btn-compact" onClick={() => segmentationInputRef.current?.click()}>
+            Load GeoJSON
+          </button>
+        )}
+        <input
+          ref={segmentationInputRef}
+          className="file-input"
+          type="file"
+          accept=".geojson,.json,application/geo+json,application/json"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onLoadSegmentation(file);
+            e.target.value = "";
+          }}
+        />
+        {segmentationLoading && <div className="loading">Loading segmentation...</div>}
+        {segmentationError && <div className="error">{segmentationError}</div>}
+      </div>
+
+      <div
+        style={{
+          marginBottom: 12,
+          paddingBottom: 10,
+          borderBottom: "1px solid #333",
+          color: "#aaa",
+          fontSize: "0.75rem",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {(() => {
+          const levels = image.loader.length;
+          const zoom = viewState?.zoom ?? 0;
+          const scale = Math.pow(2, zoom);
+          const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)));
+          const baseW = (image.loader[0] as any)?.shape
+            ?.[(image.loader[0] as any).labels?.indexOf("x")] ??
+            image.metadata?.Pixels?.SizeX;
+          const lvlW = (image.loader[level] as any)?.shape
+            ?.[(image.loader[level] as any).labels?.indexOf("x")] ??
+            baseW;
+          return (
+            <>
+              <div>
+                Zoom: <span style={{ color: "#eee" }}>{zoom.toFixed(2)}</span>
+                {" "}
+                ({scale >= 1
+                  ? `${scale.toFixed(2)}x`
+                  : `1/${(1 / scale).toFixed(1)}x`})
+              </div>
+              <div>
+                Pyramid level:{" "}
+                <span style={{ color: "#eee" }}>{level} / {levels - 1}</span>
+                {" "}
+                ({lvlW} px wide)
+              </div>
+              {viewState && (
+                <div>
+                  Center:{" "}
+                  <span style={{ color: "#eee" }}>
+                    {viewState.target[0].toFixed(0)},{" "}
+                    {viewState.target[1].toFixed(0)}
+                  </span>
+                </div>
+              )}
+            </>
+          );
+        })()}
+      </div>
+
+      <ChannelsList
+        image={image}
+        colors={colors}
+        contrastLimits={contrastLimits}
+        channelsVisible={channelsVisible}
+        activeCount={activeCount}
+        domainMax={domainMax}
+        onToggleChannel={onToggleChannel}
+        onSetChannelColor={onSetChannelColor}
+        onSetChannelContrast={onSetChannelContrast}
+      />
     </div>
   );
 }

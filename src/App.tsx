@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useRef, useState } from 'react'
 import { Pane } from './components/Pane'
 import type { LoadedImage } from './types'
+import { isGeoJsonFile, segmentationMatchKey } from './lib/geojson'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
@@ -8,6 +9,7 @@ import type { LoadedImage } from './types'
 // `flex` is the pane's share of the row's width (sum-relative).
 // `pendingFile` is a one-shot "load this file" command; the pane consumes
 // it on mount/change and clears it via `onPendingFileConsumed`.
+// `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
 // `isMirror` is set when an image arrived here via the Mirror button rather
 // than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
 // stays plain.
@@ -17,6 +19,7 @@ type PaneSlot = {
   viewState: any | null
   flex: number
   pendingFile?: File
+  pendingSegmentationFile?: File
   isMirror: boolean
 }
 
@@ -209,19 +212,43 @@ export default function App() {
   // the affected group sits at equal widths; unrelated panes are untouched.
   const loadFilesIntoPanes = (originId: string, files: File[]) => {
     if (files.length === 0) return
+    const segmentationFiles = files.filter(isGeoJsonFile)
+    const imageFiles = files.filter((file) => !isGeoJsonFile(file))
+
     setPanes((prev) => {
       const idx = prev.findIndex((p) => p.id === originId)
       if (idx === -1) return prev
+
+      if (imageFiles.length === 0) {
+        return prev.map((p) =>
+          p.id === originId ? { ...p, pendingSegmentationFile: segmentationFiles[0] } : p,
+        )
+      }
+
+      const segmentationsByKey = new Map(
+        segmentationFiles.map((file) => [segmentationMatchKey(file.name), file]),
+      )
+      const segmentationForImage = (file: File, fileIndex: number) =>
+        segmentationsByKey.get(segmentationMatchKey(file.name)) ??
+        (imageFiles.length === segmentationFiles.length ? segmentationFiles[fileIndex] : undefined) ??
+        (imageFiles.length === 1 ? segmentationFiles[0] : undefined)
+
       const next = [...prev]
-      const slice = next[idx].flex / files.length
-      next[idx] = { ...next[idx], flex: slice, pendingFile: files[0] }
-      for (let i = 1; i < files.length; i++) {
+      const slice = next[idx].flex / imageFiles.length
+      next[idx] = {
+        ...next[idx],
+        flex: slice,
+        pendingFile: imageFiles[0],
+        pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
+      }
+      for (let i = 1; i < imageFiles.length; i++) {
         next.splice(idx + i, 0, {
           id: makeId(),
           image: null,
           viewState: null,
           flex: slice,
-          pendingFile: files[i],
+          pendingFile: imageFiles[i],
+          pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
           isMirror: false,
         })
       }
@@ -232,6 +259,14 @@ export default function App() {
   const clearPendingFile = (id: string) => {
     setPanes((prev) =>
       prev.map((p) => (p.id === id ? { ...p, pendingFile: undefined } : p)),
+    )
+  }
+
+  const clearPendingSegmentationFile = (id: string) => {
+    setPanes((prev) =>
+      prev.map((p) =>
+        p.id === id ? { ...p, pendingSegmentationFile: undefined } : p,
+      ),
     )
   }
 
@@ -283,8 +318,10 @@ export default function App() {
               viewState={slot.viewState}
               flex={slot.flex}
               pendingFile={slot.pendingFile}
+              pendingSegmentationFile={slot.pendingSegmentationFile}
               onLoadFiles={(files) => loadFilesIntoPanes(slot.id, files)}
               onPendingFileConsumed={() => clearPendingFile(slot.id)}
+              onPendingSegmentationFileConsumed={() => clearPendingSegmentationFile(slot.id)}
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
               onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
               onSplit={() => splitRightOf(slot.id)}

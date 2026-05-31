@@ -186,6 +186,11 @@ html, body, #root {
   background: #333;
 }
 
+.btn-compact {
+  padding: 5px 8px;
+  font-size: 0.75rem;
+}
+
 .controls-toggle {
   position: absolute;
   top: 12px;
@@ -272,6 +277,241 @@ html, body, #root {
 .timing span {
   color: #4ade80;
   font-weight: 600;
+}
+
+.segmentation-panel {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #333;
+}
+
+.segmentation-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.segmentation-header h3 {
+  flex: 1;
+  margin: 0;
+}
+
+.segmentation-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #bbb;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.segmentation-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin-bottom: 8px;
+  color: #aaa;
+  font-size: 0.75rem;
+}
+
+.segmentation-meta strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #eee;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmentation-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.segmentation-mode {
+  display: flex;
+  margin-bottom: 8px;
+  border: 1px solid #333;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.segmentation-mode-btn {
+  flex: 1;
+  padding: 4px 6px;
+  border: none;
+  border-right: 1px solid #333;
+  background: transparent;
+  color: #bbb;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.segmentation-mode-btn:last-child {
+  border-right: none;
+}
+
+.segmentation-mode-btn:hover:not(:disabled):not(.active) {
+  background: #2a2a2a;
+}
+
+.segmentation-mode-btn.active {
+  background: #3a3a3a;
+  color: #eee;
+}
+
+.segmentation-mode-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.segmentation-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.segmentation-color-row span {
+  color: #bbb;
+  font-size: 0.75rem;
+}
+
+/* Swatch matches the inspector's CSS-rendered swatch exactly. The native
+   <input type="color"> swatch can render differently from `background: rgb()`
+   in some browsers, so we hide the input and let the label's CSS background
+   be the visible color. */
+.color-swatch {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border: 1px solid #444;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.color-swatch input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.color-swatch input[type="color"]:disabled {
+  cursor: not-allowed;
+}
+
+.segmentation-classes {
+  margin-bottom: 8px;
+  padding: 6px;
+  background: #181818;
+  border: 1px solid #222;
+  border-radius: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.segmentation-classes-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: #aaa;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.segmentation-classes-title span {
+  color: #777;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.segmentation-class-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.segmentation-class-row .color-swatch {
+  width: 18px;
+  height: 18px;
+}
+
+.segmentation-class-meta {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.segmentation-class-name {
+  flex: 1;
+  overflow: hidden;
+  color: #ddd;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmentation-class-count {
+  color: #888;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.segmentation-class-reset {
+  padding: 0 6px;
+  height: 20px;
+  line-height: 1;
+  font-size: 0.75rem;
+}
+
+.segmentation-classes-note {
+  margin-top: 4px;
+  color: #777;
+  font-size: 0.7rem;
+}
+
+.segmentation-opacity {
+  margin-bottom: 8px;
+}
+
+.segmentation-opacity label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: #aaa;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.segmentation-opacity label span {
+  color: #ddd;
+  font-size: 0.75rem;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.segmentation-opacity input[type="range"] {
+  width: 100%;
 }
 
 .channel {
@@ -365,6 +605,115 @@ html, body, #root {
   color: #f87171;
   margin-top: 8px;
   font-size: 0.85rem;
+}
+
+.seg-inspector {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 25;
+  width: 280px;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+  border: 1px solid #333;
+  border-radius: 8px;
+  color: #eee;
+  font-size: 0.8rem;
+}
+
+.seg-inspector-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #333;
+}
+
+.seg-inspector-header strong {
+  flex: 1;
+}
+
+.seg-inspector-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: transparent;
+  color: #ddd;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.seg-inspector-close:hover {
+  background: rgba(248, 113, 113, 0.15);
+  border-color: #f87171;
+  color: #f87171;
+}
+
+.seg-inspector-section {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #222;
+}
+
+.seg-inspector-section-title {
+  margin-bottom: 4px;
+  color: #aaa;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.seg-inspector-section summary {
+  cursor: pointer;
+  margin-bottom: 4px;
+  color: #aaa;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.seg-inspector-row {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0;
+  line-height: 1.3;
+}
+
+.seg-inspector-key {
+  flex: 0 0 110px;
+  overflow: hidden;
+  color: #aaa;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seg-inspector-row > span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-inspector-class {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seg-inspector-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #444;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .loading {
