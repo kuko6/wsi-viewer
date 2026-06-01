@@ -1,5 +1,6 @@
 import { geojsonToBinary } from '@loaders.gl/gis'
 import type { BinaryFeatureCollection } from '@loaders.gl/schema'
+import { track } from './leakProbe'
 import type {
   LoadedSegmentation,
   PolygonHitIndex,
@@ -208,7 +209,7 @@ export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegment
   const nucleusCentroids = nucleusBinary ? buildCentroids(nucleusBinary) : null
   const avgCellSize = avgCellSizeFromHitIndex(cellHitIndex)
 
-  return {
+  const result: LoadedSegmentation = {
     data: parsed,
     cellBinary,
     cellHitIndex,
@@ -226,6 +227,9 @@ export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegment
     nucleusCount: nucleusFeatures.length,
     loadTime: performance.now() - start,
   }
+  track(result, 'segmentation')
+  track(parsed, 'geojson-data')
+  return result
 }
 
 // Per-feature color accessors return alpha=255; the layer-level `opacity` prop

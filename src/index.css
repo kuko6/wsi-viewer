@@ -141,6 +141,41 @@ html, body, #root {
   bottom: 52px;
 }
 
+.mem-probe {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 30;
+  padding: 4px 10px;
+  border: 1px solid #444;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #eee;
+  cursor: pointer;
+  font-family: monospace;
+  font-size: 0.75rem;
+}
+
+.mem-probe:hover {
+  background: #333;
+}
+
+.mem-report {
+  position: absolute;
+  bottom: 44px;
+  left: 12px;
+  z-index: 30;
+  padding: 6px 10px;
+  border: 1px solid #444;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.9);
+  color: #eee;
+  font-family: monospace;
+  font-size: 0.7rem;
+  max-width: 60vw;
+  word-break: break-word;
+}
+
 .dropzone {
   position: absolute;
   inset: 0;

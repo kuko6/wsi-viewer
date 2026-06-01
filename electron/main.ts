@@ -2,6 +2,11 @@ import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
+// Exposes globalThis.gc() in the renderer so the memory probe can force a GC
+// before sampling — without it FinalizationRegistry callbacks may not have
+// fired yet and the reported "alive" counts overstate retention.
+app.commandLine.appendSwitch('js-flags', '--expose-gc')
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 process.env.APP_ROOT = path.join(__dirname, '..')
@@ -41,7 +46,8 @@ function createWindow() {
 
   if (VITE_DEV_SERVER_URL) {
     win.loadURL(VITE_DEV_SERVER_URL)
-    win.webContents.openDevTools({ mode: 'detach' })
+    // Docked — detached devtools on macOS frequently swallow keyboard focus.
+    win.webContents.openDevTools()
   } else {
     win.loadFile(path.join(RENDERER_DIST, 'index.html'))
   }

@@ -1,7 +1,10 @@
-import { Fragment, useCallback, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
 import type { LoadedImage } from './types'
 import { isGeoJsonFile, segmentationMatchKey } from './lib/geojson'
+import { probe } from './lib/leakProbe'
+import { releaseLoadedImage } from './lib/imageLifecycle'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
@@ -73,7 +76,36 @@ export default function App() {
     },
   ])
   const [synchronized, setSynchronized] = useState(false)
+  const [memReport, setMemReport] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const previousImagesRef = useRef<LoadedImage[]>([])
+
+  useEffect(() => {
+    const currentLoaders = new Set<any[]>()
+    const currentImages: LoadedImage[] = []
+    for (const pane of panes) {
+      if (!pane.image) continue
+      currentLoaders.add(pane.image.loader)
+      currentImages.push(pane.image)
+    }
+
+    const releasedLoaders = new Set<any[]>()
+    for (const image of previousImagesRef.current) {
+      if (currentLoaders.has(image.loader) || releasedLoaders.has(image.loader)) continue
+      releaseLoadedImage(image)
+      releasedLoaders.add(image.loader)
+    }
+    previousImagesRef.current = currentImages
+  }, [panes])
+
+  const runProbe = async () => {
+    const r = await probe()
+    const aliveStr = Object.entries(r.alive)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' ')
+    setMemReport(`heap ${r.heapMB}MB (total ${r.heapTotalMB}MB) · ${aliveStr || 'no live trackers'}`)
+    console.log('[memprobe]', r)
+  }
 
   const setPaneImage = (
     id: string,
@@ -137,13 +169,38 @@ export default function App() {
   }
 
   const closePane = (id: string) => {
-    setPanes((prev) => {
-      const next = prev.filter((p) => p.id !== id)
-      if (next.length <= 1) setSynchronized(false)
-      // Reset remaining panes to equal width — a lone pane fills, two split
-      // 50/50, etc. Without this, the closed pane's flex disappears and the
-      // surviving panes keep whatever uneven proportions they had.
-      return next.map((p) => ({ ...p, flex: 1 }))
+    // Two-phase close so the deck.gl finalize leak doesn't fire with the
+    // image still attached. Phase 1 swaps the pane's image to null and
+    // flushSync forces React to commit + run effects — LowDprViewer rebuilds
+    // its layerConfig with BLANK_LOADER, deck.gl diffs the MultiscaleImageLayer
+    // (and any segmentation layers) and finalizes their state through the
+    // working diff path, releasing tile cache and segmentation buffers.
+    // Phase 2 (next frame, after deck.gl's animation loop has actually
+    // processed the layer update) actually removes the pane; the unmount
+    // then leaks an empty Deck instead of one full of tiles.
+    flushSync(() => {
+      setPanes((prev) =>
+        prev.map((p) =>
+          p.id === id ? { ...p, image: null, viewState: null } : p,
+        ),
+      )
+    })
+    // Two RAFs: frame 1 lets deck.gl process the layer diff (image →
+    // BLANK_LOADER, segmentation layers removed) on its own animation loop;
+    // frame 2 lets it actually finalize the layer state from that diff before
+    // we trigger unmount. One RAF is enough most of the time but the
+    // segmentation finalize occasionally lags into the second frame.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setPanes((prev) => {
+          const next = prev.filter((p) => p.id !== id)
+          if (next.length <= 1) setSynchronized(false)
+          // Reset remaining panes to equal width — a lone pane fills, two split
+          // 50/50, etc. Without this, the closed pane's flex disappears and the
+          // surviving panes keep whatever uneven proportions they had.
+          return next.map((p) => ({ ...p, flex: 1 }))
+        })
+      })
     })
   }
 
@@ -355,6 +412,14 @@ export default function App() {
           </button>
         </>
       )}
+      <button
+        className="mem-probe"
+        onClick={runProbe}
+        title="Force GC, sample heap, report alive loader/segmentation counts"
+      >
+        mem
+      </button>
+      {memReport && <div className="mem-report">{memReport}</div>}
     </div>
   )
 }
