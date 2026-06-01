@@ -1,11 +1,12 @@
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ColorPaletteExtension,
   DetailView,
   DETAIL_VIEW_ID,
   VivViewer,
 } from '@hms-dbmi/viv'
-import { COORDINATE_SYSTEM, GeoJsonLayer } from 'deck.gl'
+import { COORDINATE_SYSTEM, GeoJsonLayer, ScatterplotLayer } from 'deck.gl'
+import type { Layer } from 'deck.gl'
 import type {
   LoadedSegmentation,
   PickedSegmentation,
@@ -16,6 +17,7 @@ import type {
   SegmentationProperties,
 } from '../types'
 import {
+  buildSegmentationColorBuffer,
   hitTestPolygon,
   makeSegmentationColorAccessor,
 } from '../lib/geojson'
@@ -24,6 +26,18 @@ import {
 // alpha so the underlying image stays readable, but high enough that adjacent
 // cells of the same class still look like one connected mass.
 const FILL_ALPHA = 80
+
+// When the on-screen size of a typical cell drops below this, the polygon
+// outline is just sub-pixel noise and rendering all of them gets expensive.
+// Below the threshold we switch to a `ScatterplotLayer` of centroids: one
+// colored dot per cell. Above it, the full GeoJsonLayer renders as today.
+const LOD_PIXEL_THRESHOLD = 4
+
+// Milliseconds after the last view-state change before segmentation comes
+// back. Long enough to cover trackpad inertia on a panning gesture; short
+// enough that the layer feels "stuck to" the image when you stop moving.
+const INTERACTION_SETTLE_MS = 150
+const LOD_DOT_RADIUS_PX = 2
 
 // Stand-out highlight color for the picked cell/nucleus. Bright yellow on a
 // dark slide reads as "selection" without colliding with the typical
@@ -65,6 +79,50 @@ export function LowDprViewer(props: {
     [height, width],
   )
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
+
+  // Segmentation layers are the most expensive thing in the scene at moderate
+  // zoom. While the user is actively panning/zooming we swap polygons for the
+  // cheap dot layer and bring polygons back ~150 ms after the last view-state
+  // event. React's "same value" bailout keeps the rerender count low — two
+  // per gesture in steady state.
+  const [isInteracting, setIsInteracting] = useState(false)
+  const settleTimer = useRef<number | null>(null)
+  const startSettle = useCallback(() => {
+    setIsInteracting(true)
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current)
+    settleTimer.current = window.setTimeout(() => {
+      setIsInteracting(false)
+      settleTimer.current = null
+    }, INTERACTION_SETTLE_MS)
+  }, [])
+  useEffect(() => {
+    return () => {
+      if (settleTimer.current !== null) {
+        window.clearTimeout(settleTimer.current)
+        settleTimer.current = null
+      }
+    }
+  }, [])
+  const handleViewStateChange = useCallback(
+    (args: { viewState: object }) => {
+      startSettle()
+      onViewStateChange?.(args)
+    },
+    [onViewStateChange, startSettle],
+  )
+  // When the parent syncs viewState from a different pane the deck.gl
+  // callback above doesn't fire here — the view just gets pushed in via the
+  // `viewState` prop. Treat any change to that prop as an interaction too, so
+  // the segmentation drops to dots while the sync'd pane is being driven.
+  // The first render is skipped to avoid a 150 ms blink on mount.
+  const initialViewStateRef = useRef(true)
+  useEffect(() => {
+    if (initialViewStateRef.current) {
+      initialViewStateRef.current = false
+      return
+    }
+    startSettle()
+  }, [viewState, startSettle])
   const layerConfig = {
     loader: props.loader,
     contrastLimits: props.contrastLimits,
@@ -79,22 +137,81 @@ export function LowDprViewer(props: {
     // We don't use pixel inspection on the image, so turn picking off.
     pickable: false,
   }
+  // Reading just `zoom` (a number) instead of `viewState` itself keeps the
+  // memoized LOD decision and color buffers stable across pan events — viewer
+  // panning emits a new viewState object on every mousemove, but `zoom` only
+  // actually changes on scroll/pinch.
+  const zoom = (viewState ?? initialViewState)?.zoom ?? 0
+
+  // `useDots` is a boolean, so even continuous zoom gestures only re-trigger
+  // the layer-rebuilding useMemo when the zoom actually crosses the threshold.
+  const useDots = useMemo(() => {
+    const seg = props.segmentation
+    if (!seg || seg.avgCellSize <= 0) return false
+    const px = seg.avgCellSize * Math.pow(2, zoom)
+    return px > 0 && px < LOD_PIXEL_THRESHOLD
+  }, [props.segmentation, zoom])
+
+  // Packed RGBA buffers for the low-zoom dot rendering. Built once per
+  // segmentation load and rebuilt only when the color mode / single color /
+  // override map changes — so a zoom that crosses the LOD threshold doesn't
+  // pay the O(N) accessor walk.
+  const cellColorBuf = useMemo(() => {
+    const seg = props.segmentation
+    if (!seg) return null
+    return buildSegmentationColorBuffer(
+      seg.data.features as SegmentationFeature[],
+      props.segmentationColorMode,
+      props.segmentationSingleColor,
+      props.segmentationClassOverrides,
+    )
+  }, [
+    props.segmentation,
+    props.segmentationColorMode,
+    props.segmentationSingleColor,
+    props.segmentationClassOverrides,
+  ])
+  const nucleusColorBuf = useMemo(() => {
+    const seg = props.segmentation
+    if (!seg || !seg.nucleusFeatures) return null
+    return buildSegmentationColorBuffer(
+      seg.nucleusFeatures,
+      props.segmentationColorMode,
+      props.segmentationSingleColor,
+      props.segmentationClassOverrides,
+    )
+  }, [
+    props.segmentation,
+    props.segmentationColorMode,
+    props.segmentationSingleColor,
+    props.segmentationClassOverrides,
+  ])
+
   // Both layers stay mounted across mode/visibility toggles — flipping
   // `visible` is essentially free, while changing `data` re-uploads
   // positions/triangles to the GPU and re-runs every per-feature accessor.
   // The data is binary (Float32 positions, polygon indices, pre-computed
   // triangles from `geojsonToBinary`) so deck.gl skips JSON normalization and
   // earcut entirely. `pickable: false` drops the separate picking render pass.
-  // Fills are off — translucent polygon overdraw was the GPU bottleneck when
-  // zoomed out across all cells; outlines alone convey shape just fine.
+  // Below `LOD_PIXEL_THRESHOLD` we swap polygons for a `ScatterplotLayer` of
+  // centroids — at that zoom each cell would only span a couple of pixels
+  // anyway, so the outline carries no information and burns a lot of GPU.
   const segmentationLayers = useMemo(() => {
     const seg = props.segmentation
     if (!seg) return []
-    const showCell = props.segmentationVisible && props.segmentationMode !== 'nucleus'
-    const showNucleus =
-      props.segmentationVisible &&
-      props.segmentationMode !== 'cell' &&
-      seg.nucleusBinary !== null
+    const baseVisible = props.segmentationVisible
+    const wantsCell = baseVisible && props.segmentationMode !== 'nucleus'
+    const wantsNucleus =
+      baseVisible && props.segmentationMode !== 'cell' && seg.nucleusBinary !== null
+    // Dots replace polygons in two cases: (a) the on-screen cell size has
+    // crossed the LOD threshold, (b) the user is actively panning/zooming and
+    // we want to ditch the expensive stroke rendering for the duration of the
+    // gesture. Polygons come back when the gesture settles.
+    const dotsActive = useDots || isInteracting
+    const showCellPoly = wantsCell && !dotsActive
+    const showNucleusPoly = wantsNucleus && !dotsActive
+    const showCellDot = wantsCell && dotsActive
+    const showNucleusDot = wantsNucleus && dotsActive
     // Two accessors with identical color logic but different alpha: the line
     // accessor is fully opaque so outlines stay crisp, the fill accessor is
     // translucent so the image underneath stays readable in 'filled' mode.
@@ -120,12 +237,15 @@ export function LowDprViewer(props: {
     // Picking is handled in JS via a deck-level onClick + point-in-polygon hit
     // test (see `onDeckClick` below) so clicks inside a cell — not just on its
     // 1px outline — register. The layers themselves don't need `pickable`.
-    const layers: GeoJsonLayer<SegmentationProperties>[] = []
+    // Both polygon and dot layer pairs stay mounted; we just flip `visible`
+    // when switching between them so the GPU keeps the buffers and the
+    // transition is instant — no remount, no re-upload.
+    const layers: Layer[] = []
     layers.push(
       new GeoJsonLayer<SegmentationProperties>({
         id: `geojson-segmentation-cell-#${DETAIL_VIEW_ID}#`,
         data: seg.cellBinary as never,
-        visible: showCell,
+        visible: showCellPoly,
         coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
         pickable: false,
         stroked: true,
@@ -151,7 +271,7 @@ export function LowDprViewer(props: {
         new GeoJsonLayer<SegmentationProperties>({
           id: `geojson-segmentation-nucleus-#${DETAIL_VIEW_ID}#`,
           data: seg.nucleusBinary as never,
-          visible: showNucleus,
+          visible: showNucleusPoly,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           stroked: true,
@@ -173,18 +293,68 @@ export function LowDprViewer(props: {
         }),
       )
     }
+    if (cellColorBuf) {
+      layers.push(
+        new ScatterplotLayer({
+          id: `scatterplot-segmentation-cell-#${DETAIL_VIEW_ID}#`,
+          data: {
+            length: seg.cellCentroids.length / 2,
+            attributes: {
+              getPosition: { value: seg.cellCentroids, size: 2 },
+              getFillColor: { value: cellColorBuf, size: 4 },
+            },
+          },
+          visible: showCellDot,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          radiusUnits: 'pixels',
+          getRadius: LOD_DOT_RADIUS_PX,
+          radiusMinPixels: 1,
+          opacity: props.segmentationOpacity,
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    if (seg.nucleusCentroids && nucleusColorBuf) {
+      layers.push(
+        new ScatterplotLayer({
+          id: `scatterplot-segmentation-nucleus-#${DETAIL_VIEW_ID}#`,
+          data: {
+            length: seg.nucleusCentroids.length / 2,
+            attributes: {
+              getPosition: { value: seg.nucleusCentroids, size: 2 },
+              getFillColor: { value: nucleusColorBuf, size: 4 },
+            },
+          },
+          visible: showNucleusDot,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          radiusUnits: 'pixels',
+          getRadius: LOD_DOT_RADIUS_PX,
+          radiusMinPixels: 1,
+          opacity: props.segmentationOpacity,
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
     // Highlight overlay for the picked cell/nucleus — drawn last so it sits on
     // top of the main outlines. We pick which shape(s) to highlight from the
     // *current* segmentation mode, not from what was originally clicked, so a
     // mode switch after clicking still highlights the corresponding feature.
     const picked = props.pickedSegmentation
-    if (picked && props.segmentationVisible) {
+    if (picked && baseVisible) {
       const highlightFeatures: SegmentationFeature[] = []
-      if (showCell) {
+      if (wantsCell) {
         const cf = seg.data.features[picked.cellIndex] as SegmentationFeature | undefined
         if (cf) highlightFeatures.push(cf)
       }
-      if (showNucleus && picked.nucleusIndex !== null && seg.nucleusFeatures) {
+      if (wantsNucleus && picked.nucleusIndex !== null && seg.nucleusFeatures) {
         const nf = seg.nucleusFeatures[picked.nucleusIndex]
         if (nf) highlightFeatures.push(nf)
       }
@@ -221,6 +391,10 @@ export function LowDprViewer(props: {
     props.segmentationFillMode,
     props.segmentationOpacity,
     props.pickedSegmentation,
+    useDots,
+    cellColorBuf,
+    nucleusColorBuf,
+    isInteracting,
   ])
 
   // deck.gl populates `info.coordinate` by unprojecting the click position
@@ -286,7 +460,7 @@ export function LowDprViewer(props: {
       layerProps={[layerConfig]}
       views={[detailView]}
       viewStates={[{ ...(effective as object), id: DETAIL_VIEW_ID }]}
-      onViewStateChange={onViewStateChange}
+      onViewStateChange={handleViewStateChange}
       deckProps={{
         layers: segmentationLayers,
         onClick: onDeckClick,

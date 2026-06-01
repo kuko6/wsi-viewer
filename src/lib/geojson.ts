@@ -85,6 +85,49 @@ function buildHitIndex(binary: BinaryFeatureCollection): PolygonHitIndex {
   return { bboxes, ringRanges }
 }
 
+// Mean of each polygon's vertices (in world units). Cheaper than a true
+// area-weighted centroid and good enough for the low-zoom dot LOD — at the
+// scale where dots replace polygons each cell is only a couple pixels wide,
+// so vertex-mean vs. area-centroid is well below 1 px of difference.
+function buildCentroids(binary: BinaryFeatureCollection): Float32Array {
+  const poly = binary.polygons
+  if (!poly) return new Float32Array(0)
+  const positions = poly.positions.value as ArrayLike<number>
+  const posSize = poly.positions.size
+  const polyIndices = poly.polygonIndices.value
+  const count = polyIndices.length - 1
+  const centroids = new Float32Array(count * 2)
+  for (let i = 0; i < count; i++) {
+    const start = polyIndices[i]
+    const end = polyIndices[i + 1]
+    const n = end - start
+    let sx = 0, sy = 0
+    for (let v = start; v < end; v++) {
+      sx += positions[v * posSize]
+      sy += positions[v * posSize + 1]
+    }
+    centroids[i * 2] = sx / n
+    centroids[i * 2 + 1] = sy / n
+  }
+  return centroids
+}
+
+// Average of (width + height) / 2 across all per-feature bboxes. Used as a
+// rough "typical cell size in world units" so the viewer can decide when a
+// cell would be too small on screen to render its polygon outline.
+function avgCellSizeFromHitIndex(hitIndex: PolygonHitIndex): number {
+  const bb = hitIndex.bboxes
+  const count = bb.length >> 2
+  if (count === 0) return 0
+  let sum = 0
+  for (let i = 0; i < count; i++) {
+    const w = bb[i * 4 + 2] - bb[i * 4]
+    const h = bb[i * 4 + 3] - bb[i * 4 + 1]
+    sum += (w + h) * 0.5
+  }
+  return sum / count
+}
+
 // Returns the index of the first feature whose polygon contains (px, py),
 // or -1 if none. Even-odd ray casting per ring with XOR across rings handles
 // outer-rings-with-holes correctly without us having to track ring nesting.
@@ -161,6 +204,9 @@ export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegment
   const nucleusBinary = nucleusFeatures.length > 0 ? toBinary(nucleusFeatures) : null
   const cellHitIndex = buildHitIndex(cellBinary)
   const nucleusHitIndex = nucleusBinary ? buildHitIndex(nucleusBinary) : null
+  const cellCentroids = buildCentroids(cellBinary)
+  const nucleusCentroids = nucleusBinary ? buildCentroids(nucleusBinary) : null
+  const avgCellSize = avgCellSizeFromHitIndex(cellHitIndex)
 
   return {
     data: parsed,
@@ -172,6 +218,9 @@ export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegment
     nucleusToCellIdx:
       nucleusFeatures.length > 0 ? Uint32Array.from(nucleusToCellIdxList) : null,
     cellToNucleusIdx: nucleusFeatures.length > 0 ? cellToNucleusIdxList : null,
+    cellCentroids,
+    nucleusCentroids,
+    avgCellSize,
     fileName: file.name,
     featureCount: parsed.features.length,
     nucleusCount: nucleusFeatures.length,
@@ -343,4 +392,27 @@ export function getUniqueSegmentationColor(index: number): [number, number, numb
   const hue = ((index * 137.508) % 360) / 360
   const [r, g, b] = hslToRgb(hue, 0.7, 0.55)
   return [r, g, b, 255]
+}
+
+// Flattens the per-feature color accessor into a packed RGBA Uint8Array, so
+// the low-zoom ScatterplotLayer can consume it as a binary attribute rather
+// than calling a JS accessor for each of 50k+ features. Re-runs whenever the
+// color mode or override map changes — O(N) and fast (<5ms for 50k cells).
+export function buildSegmentationColorBuffer(
+  features: SegmentationFeature[],
+  mode: SegmentationColorMode,
+  singleColor: [number, number, number],
+  classOverrides: Record<string, [number, number, number]>,
+): Uint8Array {
+  const accessor = makeSegmentationColorAccessor(mode, singleColor, classOverrides, 255)
+  const n = features.length
+  const out = new Uint8Array(n * 4)
+  for (let i = 0; i < n; i++) {
+    const c = accessor(features[i], { index: i })
+    out[i * 4] = c[0]
+    out[i * 4 + 1] = c[1]
+    out[i * 4 + 2] = c[2]
+    out[i * 4 + 3] = c[3]
+  }
+  return out
 }

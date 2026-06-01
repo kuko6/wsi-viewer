@@ -98,6 +98,13 @@ export type LoadedSegmentation = {
   // nucleus-index for cell i, or -1 if that cell has no nucleus.
   nucleusToCellIdx: Uint32Array | null
   cellToNucleusIdx: Int32Array | null
+  // Per-feature centroids (flat [x0,y0,x1,y1,…]) used by the low-zoom dot
+  // rendering. `avgCellSize` is the mean (bbox width + height)/2 in world
+  // units — multiplied by the viewport scale it gives the on-screen size of
+  // a typical cell, which decides when to swap polygons for dots.
+  cellCentroids: Float32Array
+  nucleusCentroids: Float32Array | null
+  avgCellSize: number
   fileName: string
   featureCount: number
   nucleusCount: number
