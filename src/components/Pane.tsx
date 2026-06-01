@@ -13,7 +13,6 @@ import type {
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff } from '../lib/loaders'
-import { track } from '../lib/leakProbe'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
   DEFAULT_SEGMENTATION_COLOR,
@@ -163,7 +162,6 @@ export function Pane(props: {
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
     if (!image) {
-      loadGenerationRef.current++
       setSelections([])
       setColors([])
       setContrastLimits([])
@@ -278,10 +276,6 @@ export function Pane(props: {
         releaseLoaderArray(result.data)
         return
       }
-      track(loaded, 'loadedImage')
-      // Also track the pyramid level the contrast estimate pins, so we can
-      // tell whether retention is "whole LoadedImage" vs "just the level".
-      if (result.data.length > 0) track(result.data[result.data.length - 1], 'lowestPyramid')
       setImage(loaded)
     } catch (err) {
       if (loadGeneration !== loadGenerationRef.current) return

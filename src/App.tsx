@@ -3,7 +3,6 @@ import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
 import type { LoadedImage } from './types'
 import { isGeoJsonFile, segmentationMatchKey } from './lib/geojson'
-import { probe } from './lib/leakProbe'
 import { releaseLoadedImage } from './lib/imageLifecycle'
 
 // Each pane carries a stable id; React keys by it so internal state
@@ -76,7 +75,6 @@ export default function App() {
     },
   ])
   const [synchronized, setSynchronized] = useState(false)
-  const [memReport, setMemReport] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
 
@@ -97,15 +95,6 @@ export default function App() {
     }
     previousImagesRef.current = currentImages
   }, [panes])
-
-  const runProbe = async () => {
-    const r = await probe()
-    const aliveStr = Object.entries(r.alive)
-      .map(([k, v]) => `${k}=${v}`)
-      .join(' ')
-    setMemReport(`heap ${r.heapMB}MB (total ${r.heapTotalMB}MB) · ${aliveStr || 'no live trackers'}`)
-    console.log('[memprobe]', r)
-  }
 
   const setPaneImage = (
     id: string,
@@ -412,14 +401,6 @@ export default function App() {
           </button>
         </>
       )}
-      <button
-        className="mem-probe"
-        onClick={runProbe}
-        title="Force GC, sample heap, report alive loader/segmentation counts"
-      >
-        mem
-      </button>
-      {memReport && <div className="mem-report">{memReport}</div>}
     </div>
   )
 }

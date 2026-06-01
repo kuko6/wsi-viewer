@@ -1,5 +1,4 @@
 import { loadMultiTiff, loadOmeTiff } from '@hms-dbmi/viv'
-import { track } from './leakProbe'
 
 // Electron sets a non-standard `path` (absolute fs path) on dropped/picked
 // File objects in this version. loadMultiTiff needs it.
@@ -50,14 +49,6 @@ async function loadOmeTiffStripNs(file: File) {
 // Try OME-TIFF first; fall back to single-channel plain-TIFF via loadMultiTiff.
 // Returns the same loader+metadata shape as loadOmeTiff.
 export async function loadAnyTiff(file: File) {
-  const result = await loadAnyTiffInner(file)
-  // Track on success only so the probe counts reflect actually-loaded images.
-  track(result.data, 'loader')
-  track(result.metadata, 'metadata')
-  return result
-}
-
-async function loadAnyTiffInner(file: File) {
   try {
     return await loadOmeTiffStripNs(file)
   } catch (omeErr) {
