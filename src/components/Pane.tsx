@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
 import type {
@@ -103,8 +104,18 @@ export function Pane(props: {
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
+    // ResizeObserver fires between layout and paint. Deck.gl's own RO resizes
+    // the WebGL canvas to fit the container in the same window, but our
+    // DetailView's pixel width/height come from React state. Without
+    // flushSync, React batches the dims update for the next frame, so for one
+    // paint deck.gl renders the view at the *old* pixel size inside the
+    // *new* canvas — visible as a black-bar / cropped-image blink during a
+    // divider drag. Committing synchronously aligns the two.
     const obs = new ResizeObserver(([entry]) => {
-      setDims({ width: entry.contentRect.width, height: entry.contentRect.height })
+      const { width, height } = entry.contentRect
+      flushSync(() => {
+        setDims((prev) => (prev.width === width && prev.height === height ? prev : { width, height }))
+      })
     })
     obs.observe(el)
     return () => obs.disconnect()
