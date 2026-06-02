@@ -13,6 +13,7 @@ import type {
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff } from '../lib/loaders'
+import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
   DEFAULT_SEGMENTATION_COLOR,
   enumerateSegmentationClasses,
@@ -100,6 +101,25 @@ export function Pane(props: {
   const containerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
+  const loadGenerationRef = useRef(0)
+
+  // When `segmentation` is swapped to a different one (or to null, including on
+  // pane unmount), release the *previous* one's binary buffers. deck.gl's
+  // diff finalizes the GeoJsonLayer's surface state, but its internal
+  // SolidPolygonLayer/PathLayer tesselator output can survive and pin the
+  // Float32Array positions. Zeroing those out makes the survivors point at
+  // empty buffers instead of MB of polygon data.
+  useEffect(() => {
+    return () => {
+      if (segmentation) releaseSegmentation(segmentation)
+    }
+  }, [segmentation])
+
+  useEffect(() => {
+    return () => {
+      loadGenerationRef.current++
+    }
+  }, [])
 
   useEffect(() => {
     const el = containerRef.current
@@ -197,12 +217,27 @@ export function Pane(props: {
     setRenderTime(null)
     renderStartRef.current = performance.now()
 
-    estimateContrastLimits(image.loader, sizeC, domainMax)
-      .then((auto) =>
+    // Pass only the lowest pyramid level — keeping the whole `loader` array as
+    // an async-function parameter would pin it (and the GeoTIFF backing it) for
+    // the entire 18-channel loop, defeating release-on-close.
+    const controller = new AbortController()
+    estimateContrastLimits(
+      image.loader[image.loader.length - 1],
+      sizeC,
+      domainMax,
+      controller.signal,
+    )
+      .then((auto) => {
+        if (controller.signal.aborted) return
         // Leave RGB-named channels at [0, 255]; only update the rest.
-        setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c]))),
-      )
-      .catch((e) => console.warn('auto-contrast failed:', e))
+        setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c])))
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) console.warn('auto-contrast failed:', e)
+      })
+    return () => {
+      controller.abort()
+    }
   }, [image])
 
   const onViewportLoad = useCallback(() => {
@@ -212,7 +247,17 @@ export function Pane(props: {
     }
   }, [renderTime])
 
+  const closeImage = useCallback(() => {
+    loadGenerationRef.current++
+    // Mirror App.closePane's pattern: force the image=null commit synchronously
+    // so deck.gl receives loader=null and segmentationLayers=[] in the same
+    // render and processes the diff (MultiscaleImageLayer → BLANK_LOADER,
+    // GeoJsonLayer removed) without racing the user's next interaction.
+    flushSync(() => setImage(null))
+  }, [setImage])
+
   const loadFile = async (file: File) => {
+    const loadGeneration = ++loadGenerationRef.current
     setIsLoading(true)
     setError(null)
     setSegmentation(null)
@@ -221,17 +266,23 @@ export function Pane(props: {
     try {
       const result = await loadAnyTiff(file)
       const t = performance.now() - start
-      setImage({
+      const loaded = {
         loader: result.data,
         metadata: result.metadata,
         fileName: file.name,
         loadTime: t,
-      })
+      }
+      if (loadGeneration !== loadGenerationRef.current) {
+        releaseLoaderArray(result.data)
+        return
+      }
+      setImage(loaded)
     } catch (err) {
+      if (loadGeneration !== loadGenerationRef.current) return
       console.error(err)
       setError(err instanceof Error ? err.message : 'Failed to load image')
     } finally {
-      setIsLoading(false)
+      if (loadGeneration === loadGenerationRef.current) setIsLoading(false)
     }
   }
 
@@ -434,9 +485,15 @@ export function Pane(props: {
         </div>
       )}
 
-      {hasImage && dims.width > 0 && dims.height > 0 && initialViewState && (
+      {dims.width > 0 && dims.height > 0 && (
         <LowDprViewer
-          loader={image!.loader}
+          // Persistent mount: deck.gl/luma 9.x leaks the WebGLDevice's
+          // window resize listener on finalize, which keeps the entire Deck
+          // graph alive across image close. Mounting once per pane and
+          // letting deck.gl diff layers between images uses the working
+          // path (layer diff finalizes individual layers cleanly), avoiding
+          // the broken full-teardown path.
+          loader={image?.loader ?? null}
           contrastLimits={active.contrastLimits}
           colors={active.colors}
           channelsVisible={active.visible}
@@ -520,7 +577,7 @@ export function Pane(props: {
             setPickedSegmentation(null)
           }}
           onHide={() => setControlsOpen(false)}
-          onClose={() => setImage(null)}
+          onClose={closeImage}
         />
       )}
     </div>

@@ -38,6 +38,7 @@ const LOD_PIXEL_THRESHOLD = 4
 // enough that the layer feels "stuck to" the image when you stop moving.
 const INTERACTION_SETTLE_MS = 150
 const LOD_DOT_RADIUS_PX = 2
+const IMAGE_TILE_CACHE_SIZE = 64
 
 // Stand-out highlight color for the picked cell/nucleus. Bright yellow on a
 // dark slide reads as "selection" without colliding with the typical
@@ -47,11 +48,32 @@ const HIGHLIGHT_LINE_ALPHA = 255
 const HIGHLIGHT_FILL_ALPHA = 90
 const HIGHLIGHT_LINE_WIDTH = 2.5
 
+// Stand-in loader used whenever the pane is image-less. Satisfies Viv's
+// expectations (loader[0].shape/labels/dtype/tileSize) so VivViewer can stay
+// mounted across image close — keeping the same Deck instance avoids the
+// luma.gl 9.x WebGLDevice resize-listener leak that triggers on full teardown.
+// With `selections=[]` (which Pane already sets when there's no image),
+// MultiscaleImageLayer's getTileData short-circuits to `null` before ever
+// touching loader[0].getTile, so the placeholder never has to produce data.
+const BLANK_LOADER: any[] = [
+  {
+    shape: [1, 1, 1, 1, 1],
+    labels: ['t', 'c', 'z', 'y', 'x'],
+    dtype: 'Uint8',
+    tileSize: 256,
+    meta: { photometricInterpretation: 0 },
+    getTile: async () => ({ data: new Uint8Array(0), width: 0, height: 0 }),
+    getRaster: async () => ({ data: new Uint8Array(0), width: 0, height: 0 }),
+  },
+]
+
+const BLANK_VIEW_STATE = { target: [0, 0, 0], zoom: 0 }
+
 // Viv's high-level viewer components hardcode `useDevicePixels: true`, which
 // makes deck.gl render at the device pixel ratio (2x on Retina) and quadruples
 // texture VRAM. We drop one level to `VivViewer` so we can force it to false.
 export function LowDprViewer(props: {
-  loader: any[]
+  loader: any[] | null
   contrastLimits: [number, number][]
   colors: [number, number, number][]
   channelsVisible: boolean[]
@@ -124,7 +146,7 @@ export function LowDprViewer(props: {
     startSettle()
   }, [viewState, startSettle])
   const layerConfig = {
-    loader: props.loader,
+    loader: props.loader ?? BLANK_LOADER,
     contrastLimits: props.contrastLimits,
     colors: props.colors,
     channelsVisible: props.channelsVisible,
@@ -136,6 +158,7 @@ export function LowDprViewer(props: {
     // every pixel, so it'd always win over 1px segmentation strokes nearby.
     // We don't use pixel inspection on the image, so turn picking off.
     pickable: false,
+    maxCacheSize: IMAGE_TILE_CACHE_SIZE,
   }
   // Reading just `zoom` (a number) instead of `viewState` itself keeps the
   // memoized LOD decision and color buffers stable across pan events — viewer
@@ -204,6 +227,13 @@ export function LowDprViewer(props: {
   // centroids — at that zoom each cell would only span a couple of pixels
   // anyway, so the outline carries no information and burns a lot of GPU.
   const segmentationLayers = useMemo(() => {
+    // No real image → no segmentation overlay. App.setPaneImage(null) commits
+    // synchronously via flushSync in closePane, so loader becomes null in the
+    // same render. Bailing here makes deck.gl diff the GeoJsonLayer out
+    // immediately, before Pane's async useEffect gets a chance to clear the
+    // segmentation state — which means the layer goes through the working
+    // finalize-on-diff path instead of the leaky finalize-on-unmount path.
+    if (!props.loader) return []
     const seg = props.segmentation
     if (!seg) return []
     const baseVisible = props.segmentationVisible
@@ -405,6 +435,7 @@ export function LowDprViewer(props: {
     }
     return layers
   }, [
+    props.loader,
     props.segmentation,
     props.segmentationMode,
     props.segmentationVisible,
@@ -477,7 +508,9 @@ export function LowDprViewer(props: {
     props.segmentationVisible,
     props.onPickFeature,
   ])
-  const effective = viewState ?? initialViewState
+  // Falls back to a neutral view state when both real and computed are null
+  // (which is the image-less case, hidden under the dropzone anyway).
+  const effective = viewState ?? initialViewState ?? BLANK_VIEW_STATE
   return (
     <VivViewer
       layerProps={[layerConfig]}

@@ -1,4 +1,4 @@
-import { memo, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
   LoadedImage,
@@ -10,6 +10,31 @@ import type {
 } from "../types";
 import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
+
+// performance.memory is Chromium-only and unprefixed in Electron's renderer.
+// Values are in bytes — convert to whole MB so the number doesn't churn every
+// tick on tiny allocations.
+function useHeapSample(intervalMs = 1000) {
+  const [sample, setSample] = useState<{ used: number; total: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    const read = () => {
+      const mem = (performance as unknown as {
+        memory?: { usedJSHeapSize: number; totalJSHeapSize: number };
+      }).memory;
+      if (!mem) return;
+      setSample({
+        used: Math.round(mem.usedJSHeapSize / 1048576),
+        total: Math.round(mem.totalJSHeapSize / 1048576),
+      });
+    };
+    read();
+    const id = setInterval(read, intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return sample;
+}
 
 // The channel list is the most expensive part of the controls panel
 // (~6 inputs per channel × up to 18 channels). It's isolated behind React.memo
@@ -247,6 +272,7 @@ export function ControlsPanel(props: {
   } = props;
   const segmentationInputRef = useRef<HTMLInputElement>(null);
   const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? "uint16");
+  const heap = useHeapSample();
 
   return (
     <div className="controls">
@@ -279,6 +305,11 @@ export function ControlsPanel(props: {
         {renderTime !== null && (
           <div>
             First render: <span>{renderTime.toFixed(0)} ms</span>
+          </div>
+        )}
+        {heap && (
+          <div>
+            Heap: <span>{heap.used} MB</span> / {heap.total} MB
           </div>
         )}
       </div>
