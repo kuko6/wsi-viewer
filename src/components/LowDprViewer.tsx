@@ -161,6 +161,7 @@ export function LowDprViewer(props: {
     if (!seg) return null
     return buildSegmentationColorBuffer(
       seg.data.features as SegmentationFeature[],
+      seg.cellBinary,
       props.segmentationColorMode,
       props.segmentationSingleColor,
       props.segmentationClassOverrides,
@@ -173,12 +174,18 @@ export function LowDprViewer(props: {
   ])
   const nucleusColorBuf = useMemo(() => {
     const seg = props.segmentation
-    if (!seg || !seg.nucleusFeatures) return null
+    if (!seg || !seg.nucleusFeatures || !seg.nucleusBinary) return null
+    // Pass `nucleusToCellIdx` so 'unique' mode seeds each nucleus dot from its
+    // parent cell's index — otherwise the nucleus picks up its own position
+    // in the (filtered) nucleus array and ends up a different color than the
+    // surrounding cell.
     return buildSegmentationColorBuffer(
       seg.nucleusFeatures,
+      seg.nucleusBinary,
       props.segmentationColorMode,
       props.segmentationSingleColor,
       props.segmentationClassOverrides,
+      seg.nucleusToCellIdx,
     )
   }, [
     props.segmentation,
@@ -215,18 +222,34 @@ export function LowDprViewer(props: {
     // Two accessors with identical color logic but different alpha: the line
     // accessor is fully opaque so outlines stay crisp, the fill accessor is
     // translucent so the image underneath stays readable in 'filled' mode.
+    // Cells and nuclei need their own accessor pair because in 'unique' mode
+    // the nucleus must inherit its parent cell's hue — see `nucleusToCellIdx`.
     const colorMode = props.segmentationColorMode
-    const getLineColor = makeSegmentationColorAccessor(
+    const cellGetLineColor = makeSegmentationColorAccessor(
       colorMode,
       props.segmentationSingleColor,
       props.segmentationClassOverrides,
       255,
     )
-    const getFillColor = makeSegmentationColorAccessor(
+    const cellGetFillColor = makeSegmentationColorAccessor(
       colorMode,
       props.segmentationSingleColor,
       props.segmentationClassOverrides,
       FILL_ALPHA,
+    )
+    const nucleusGetLineColor = makeSegmentationColorAccessor(
+      colorMode,
+      props.segmentationSingleColor,
+      props.segmentationClassOverrides,
+      255,
+      seg.nucleusToCellIdx,
+    )
+    const nucleusGetFillColor = makeSegmentationColorAccessor(
+      colorMode,
+      props.segmentationSingleColor,
+      props.segmentationClassOverrides,
+      FILL_ALPHA,
+      seg.nucleusToCellIdx,
     )
     const filled = props.segmentationFillMode === 'filled'
     // Stringified inputs feed `updateTriggers` so deck.gl rebuilds the color
@@ -253,8 +276,8 @@ export function LowDprViewer(props: {
         lineWidthUnits: 'pixels',
         lineWidthMinPixels: 1,
         getLineWidth: 1,
-        getLineColor: getLineColor as never,
-        getFillColor: getFillColor as never,
+        getLineColor: cellGetLineColor as never,
+        getFillColor: cellGetFillColor as never,
         opacity: props.segmentationOpacity,
         updateTriggers: {
           getLineColor: colorTrigger,
@@ -279,8 +302,8 @@ export function LowDprViewer(props: {
           lineWidthUnits: 'pixels',
           lineWidthMinPixels: 1,
           getLineWidth: 1,
-          getLineColor: getLineColor as never,
-          getFillColor: getFillColor as never,
+          getLineColor: nucleusGetLineColor as never,
+          getFillColor: nucleusGetFillColor as never,
           opacity: props.segmentationOpacity,
           updateTriggers: {
             getLineColor: colorTrigger,

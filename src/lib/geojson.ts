@@ -131,6 +131,13 @@ function avgCellSizeFromHitIndex(hitIndex: PolygonHitIndex): number {
 // Returns the index of the first feature whose polygon contains (px, py),
 // or -1 if none. Even-odd ray casting per ring with XOR across rings handles
 // outer-rings-with-holes correctly without us having to track ring nesting.
+//
+// The bbox / ringRanges arrays in `hitIndex` are keyed by binary polygon, but
+// MultiPolygon features contribute multiple polygons that all share one feature
+// index — and downstream lookups (`polygons.properties`, `nucleusToCellIdx`,
+// `nucleusFeatures[i]`) are feature-indexed. So before returning we map the
+// hit polygon back to its feature via `featureIds[polygonIndices[i]]`, which
+// holds the source feature index for every vertex of that polygon.
 export function hitTestPolygon(
   px: number,
   py: number,
@@ -142,6 +149,8 @@ export function hitTestPolygon(
   const positions = poly.positions.value as ArrayLike<number>
   const posSize = poly.positions.size
   const primIndices = poly.primitivePolygonIndices.value
+  const polygonIndices = poly.polygonIndices.value
+  const featureIds = poly.featureIds.value as ArrayLike<number>
   const { bboxes, ringRanges } = hitIndex
   const count = bboxes.length >> 2
   for (let i = 0; i < count; i++) {
@@ -167,7 +176,7 @@ export function hitTestPolygon(
       }
       if (ringInside) inside = !inside
     }
-    if (inside) return i
+    if (inside) return featureIds[polygonIndices[i]]
   }
   return -1
 }
@@ -344,15 +353,40 @@ export function formatClassificationName(name: string): string {
 // One factory used for both line and fill accessors — passing a different
 // `alpha` is how we get translucent fill (e.g. 80/255) and opaque outline
 // (255/255) without duplicating per-mode branching.
+//
+// `featureToUniqueIndex` only matters for `mode === 'unique'`: when a layer's
+// own feature ordering should not directly seed the hue. The nucleus layer
+// passes `nucleusToCellIdx` so each nucleus picks up its parent cell's color
+// instead of its position in the (filtered) nucleus array.
 export function makeSegmentationColorAccessor(
   mode: SegmentationColorMode,
   singleColor: [number, number, number],
   classOverrides: Record<string, [number, number, number]>,
   alpha: number,
-): (feature: SegmentationFeature, info: { index: number }) => [number, number, number, number] {
+  featureToUniqueIndex: Uint32Array | null = null,
+): (
+  feature: SegmentationFeature,
+  info: { index: number; data?: unknown },
+) => [number, number, number, number] {
   if (mode === 'unique') {
     return (_feature, info) => {
-      const [r, g, b] = getUniqueSegmentationColor(info.index)
+      // deck.gl's binary GeoJsonLayer splits a polygon feature into two sub-
+      // layers with different indexing: the fill iterates polygons (index =
+      // polygon #), the outline iterates rings (index = ring #). For a feature
+      // with holes or a MultiPolygon those diverge, so seeding the hue from
+      // `info.index` would give the outline a different color than the fill.
+      // Resolve back to the real per-feature index via the per-vertex
+      // `featureIds` array — same value for both sub-layers, so they agree.
+      let featIdx = info.index
+      const data = info.data as
+        | { featureIds?: { value: ArrayLike<number> }; startIndices?: ArrayLike<number> }
+        | undefined
+      if (data?.featureIds && data?.startIndices) {
+        const vertexIdx = data.startIndices[info.index]
+        featIdx = data.featureIds.value[vertexIdx]
+      }
+      const uniqueIdx = featureToUniqueIndex ? featureToUniqueIndex[featIdx] : featIdx
+      const [r, g, b] = getUniqueSegmentationColor(uniqueIdx)
       return [r, g, b, alpha]
     }
   }
@@ -398,21 +432,40 @@ export function getUniqueSegmentationColor(index: number): [number, number, numb
 // the low-zoom ScatterplotLayer can consume it as a binary attribute rather
 // than calling a JS accessor for each of 50k+ features. Re-runs whenever the
 // color mode or override map changes — O(N) and fast (<5ms for 50k cells).
+//
+// The buffer is indexed by binary polygon, not by feature, so it stays
+// aligned with `cellCentroids` / `nucleusCentroids` (which `buildCentroids`
+// also walks per binary polygon). For ordinary Polygon features the two map
+// 1:1; for MultiPolygon features one feature contributes multiple binary
+// polygons that all share the same feature color via `featureIds`.
 export function buildSegmentationColorBuffer(
   features: SegmentationFeature[],
+  binary: BinaryFeatureCollection,
   mode: SegmentationColorMode,
   singleColor: [number, number, number],
   classOverrides: Record<string, [number, number, number]>,
+  featureToUniqueIndex: Uint32Array | null = null,
 ): Uint8Array {
-  const accessor = makeSegmentationColorAccessor(mode, singleColor, classOverrides, 255)
-  const n = features.length
-  const out = new Uint8Array(n * 4)
-  for (let i = 0; i < n; i++) {
-    const c = accessor(features[i], { index: i })
-    out[i * 4] = c[0]
-    out[i * 4 + 1] = c[1]
-    out[i * 4 + 2] = c[2]
-    out[i * 4 + 3] = c[3]
+  const poly = binary.polygons
+  const count = poly ? poly.polygonIndices.value.length - 1 : 0
+  const out = new Uint8Array(count * 4)
+  if (!poly) return out
+  const polygonIndices = poly.polygonIndices.value
+  const featureIds = poly.featureIds.value as ArrayLike<number>
+  const accessor = makeSegmentationColorAccessor(
+    mode,
+    singleColor,
+    classOverrides,
+    255,
+    featureToUniqueIndex,
+  )
+  for (let p = 0; p < count; p++) {
+    const featIdx = featureIds[polygonIndices[p]]
+    const c = accessor(features[featIdx], { index: featIdx })
+    out[p * 4] = c[0]
+    out[p * 4 + 1] = c[1]
+    out[p * 4 + 2] = c[2]
+    out[p * 4 + 3] = c[3]
   }
   return out
 }
