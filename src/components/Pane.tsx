@@ -19,9 +19,17 @@ import {
   enumerateSegmentationClasses,
   loadGeoJsonSegmentation,
 } from '../lib/geojson'
+import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
+import {
+  computeFullResHistogramForChannel,
+  computeHistogramsForChannels,
+  histogramToCsv,
+  type ChannelHistogram,
+} from '../lib/histogram'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
+import { HistogramModal } from './HistogramModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 
@@ -80,6 +88,19 @@ export function Pane(props: {
   const [segmentationFillMode, setSegmentationFillMode] = useState<SegmentationFillMode>('outline')
   const [segmentationOpacity, setSegmentationOpacity] = useState(1)
   const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
+  const [histograms, setHistograms] = useState<(ChannelHistogram | null)[]>([])
+  const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
+  // When downcast is on we render an in-memory uint8 loader that bakes the
+  // snapshotted contrast windows into the pixel data. preDowncastLimits is
+  // restored when the user toggles back off so the original uint16 view picks
+  // up exactly where it left off.
+  const [downcastEnabled, setDowncastEnabled] = useState(false)
+  const [downcastWindows, setDowncastWindows] = useState<DowncastWindow[] | null>(null)
+  const [preDowncastLimits, setPreDowncastLimits] = useState<[number, number][] | null>(null)
+  // The auto-estimated "optimized" contrast windows per channel. Held so the
+  // Reset button in the histogram window can put a channel back to its first
+  // good guess after the user has dragged the markers around.
+  const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
 
   // Recomputed only when the segmentation changes; passed to the controls so
   // the user can override individual classes. The list is sorted by count so
@@ -102,6 +123,13 @@ export function Pane(props: {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
+  // Consulted inside the async auto-contrast resolution to discard a stale
+  // estimate if the user toggled downcast on while it was in flight — we want
+  // [0, 255] from the toggle, not the original-range estimate.
+  const downcastEnabledRef = useRef(false)
+  useEffect(() => {
+    downcastEnabledRef.current = downcastEnabled
+  }, [downcastEnabled])
 
   // When `segmentation` is swapped to a different one (or to null, including on
   // pane unmount), release the *previous* one's binary buffers. deck.gl's
@@ -170,6 +198,12 @@ export function Pane(props: {
       setSegmentation(null)
       setSegmentationError(null)
       setPickedSegmentation(null)
+      setHistograms([])
+      setHistogramModalChannel(null)
+      setDowncastEnabled(false)
+      setDowncastWindows(null)
+      setPreDowncastLimits(null)
+      setAutoContrastLimits(null)
       return
     }
     const meta = image.metadata
@@ -229,7 +263,16 @@ export function Pane(props: {
     )
       .then((auto) => {
         if (controller.signal.aborted) return
-        // Leave RGB-named channels at [0, 255]; only update the rest.
+        // Stash the optimized windows so the Reset button can restore them
+        // even if downcast was on at the time the estimate landed. Named
+        // (RGB) channels are kept at their [0, 255] starting limits since
+        // they shouldn't be auto-windowed.
+        const applied = newContrastLimits.map((cl, c) => (namedRgb[c] ? cl : auto[c]))
+        setAutoContrastLimits(applied)
+        // If the user toggled downcast on while this was in flight, the
+        // contrast UI is already locked to [0, 255] and applying the original
+        // uint16 estimate would clobber it.
+        if (downcastEnabledRef.current) return
         setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c])))
       })
       .catch((e) => {
@@ -357,6 +400,152 @@ export function Pane(props: {
       return next
     })
   }, [])
+
+  // Wrapped loader for the uint8 downcast path. Shape/labels/meta are
+  // forwarded from the source loader; only dtype and getTile/getRaster are
+  // overridden. Recomputed only when downcast flips or the user reloads.
+  const activeLoader = useMemo(() => {
+    if (!image) return null
+    if (downcastEnabled && downcastWindows) {
+      return buildDowncastLoader(image.loader, downcastWindows)
+    }
+    return image.loader
+  }, [image, downcastEnabled, downcastWindows])
+
+  // The displayed domain shrinks to [0, 255] when downcast is on so the
+  // contrast UI's number inputs and sliders snap to the new range.
+  const sourcePixelType: string = image?.metadata?.Pixels?.Type ?? 'uint16'
+  const effectiveDomainMax = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
+  const canDowncast = !!image && sourcePixelType !== 'uint8'
+
+  // Recompute per-channel histograms from the active loader. Walks the lowest
+  // pyramid level once per channel — same cost as the auto-contrast pass and
+  // small enough (~512x512 for Orion) that we don't bother fusing the two.
+  useEffect(() => {
+    if (!image || !activeLoader || selections.length === 0) {
+      setHistograms([])
+      return
+    }
+    const sizeC = selections.length
+    const controller = new AbortController()
+    const domainForHist = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
+    const integerDomain =
+      downcastEnabled ||
+      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+    computeHistogramsForChannels(
+      activeLoader[activeLoader.length - 1],
+      sizeC,
+      domainForHist,
+      256,
+      integerDomain,
+      controller.signal,
+    )
+      .then((hs) => {
+        if (controller.signal.aborted) return
+        setHistograms(hs)
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) console.warn('histogram failed:', e)
+      })
+    return () => {
+      controller.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image, activeLoader, selections.length])
+
+  const toggleDowncast = useCallback(() => {
+    if (!image) return
+    setDowncastEnabled((prev) => {
+      if (prev) {
+        // Toggling OFF — restore the pre-downcast contrast limits if we have
+        // them, otherwise leave the current values in place.
+        if (preDowncastLimits) {
+          setContrastLimits(preDowncastLimits)
+        }
+        setDowncastWindows(null)
+        setPreDowncastLimits(null)
+        return false
+      }
+      // Toggling ON — snapshot current limits as the conversion windows and
+      // clamp the displayed contrast to [0, 255] for the uint8 view.
+      setPreDowncastLimits(contrastLimits)
+      setDowncastWindows(
+        contrastLimits.map((cl) => ({ min: cl[0], max: cl[1] })),
+      )
+      setContrastLimits(contrastLimits.map(() => [0, 255] as [number, number]))
+      return true
+    })
+  }, [image, contrastLimits, preDowncastLimits])
+
+  // Restore a channel to its first-good-guess contrast window. In downcast
+  // mode there's no "optimized" pre-image — the conversion baked the original
+  // estimate at the moment of toggle — so we snap back to the full uint8
+  // range, which is the equivalent neutral starting point.
+  const resetChannelContrast = useCallback(
+    (i: number) => {
+      if (downcastEnabled) {
+        setChannelContrast(i, 0, 255)
+        return
+      }
+      const orig = autoContrastLimits?.[i]
+      if (orig) {
+        setChannelContrast(i, orig[0], orig[1])
+      } else {
+        setChannelContrast(i, 0, getDomainMax(sourcePixelType))
+      }
+    },
+    [downcastEnabled, autoContrastLimits, setChannelContrast, sourcePixelType],
+  )
+
+  // Stable callbacks for the histogram strip — passed through the memoized
+  // ChannelsList, so they must not change identity per render.
+  const openHistogramModal = useCallback((index: number) => {
+    setHistogramModalChannel(index)
+  }, [])
+
+  // Cache for full-res histograms: keyed by channel index, scoped to the
+  // current activeLoader. Cleared whenever the loader identity changes
+  // (image swap or downcast toggle) so we don't serve stale counts.
+  const fullResCacheRef = useRef<Map<number, ChannelHistogram>>(new Map())
+  useEffect(() => {
+    fullResCacheRef.current = new Map()
+  }, [activeLoader])
+
+  // Walk the level-0 tiles to build a histogram over every pixel, then push
+  // CSV to the clipboard. `onProgress` lets the modal show a tile-completion
+  // percentage during the (potentially long) read. Cached so a second copy
+  // for the same channel is instant.
+  const copyFullResHistogramCsv = useCallback(
+    async (
+      channelIndex: number,
+      onProgress?: (frac: number) => void,
+      signal?: AbortSignal,
+    ) => {
+      if (!activeLoader) return
+      let h = fullResCacheRef.current.get(channelIndex)
+      if (!h) {
+        const domain = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
+        const integer =
+          downcastEnabled ||
+          (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+        h = await computeFullResHistogramForChannel(
+          activeLoader,
+          channelIndex,
+          domain,
+          256,
+          integer,
+          signal,
+          (done, total) => onProgress?.(total > 0 ? done / total : 0),
+        )
+        if (signal?.aborted) return
+        fullResCacheRef.current.set(channelIndex, h)
+      } else {
+        onProgress?.(1)
+      }
+      await navigator.clipboard.writeText(histogramToCsv(h))
+    },
+    [activeLoader, downcastEnabled, sourcePixelType],
+  )
 
   // Viv caps at 10 channels per render; pass only the visible subset.
   const active = useMemo(() => {
@@ -493,7 +682,7 @@ export function Pane(props: {
           // letting deck.gl diff layers between images uses the working
           // path (layer diff finalizes individual layers cleanly), avoiding
           // the broken full-teardown path.
-          loader={image?.loader ?? null}
+          loader={activeLoader}
           contrastLimits={active.contrastLimits}
           colors={active.colors}
           channelsVisible={active.visible}
@@ -534,6 +723,32 @@ export function Pane(props: {
         </button>
       )}
 
+      {hasImage && histogramModalChannel !== null && image && (
+        <HistogramModal
+          channelIndex={histogramModalChannel}
+          channelName={
+            image.metadata?.Pixels?.Channels?.[histogramModalChannel]?.Name ??
+            `Channel ${histogramModalChannel}`
+          }
+          histogram={histograms[histogramModalChannel] ?? null}
+          color={colors[histogramModalChannel] ?? [255, 255, 255]}
+          contrastMin={contrastLimits[histogramModalChannel]?.[0] ?? 0}
+          contrastMax={contrastLimits[histogramModalChannel]?.[1] ?? effectiveDomainMax}
+          domainMax={effectiveDomainMax}
+          // Float images use fractional contrast values; integer images round
+          // drags to whole numbers so the contrast inputs stay in step.
+          integerValues={sourcePixelType !== 'float' && sourcePixelType !== 'double'}
+          onChangeContrast={(min, max) =>
+            setChannelContrast(histogramModalChannel, min, max)
+          }
+          onReset={() => resetChannelContrast(histogramModalChannel)}
+          onCopyCsv={(onProgress, signal) =>
+            copyFullResHistogramCsv(histogramModalChannel, onProgress, signal)
+          }
+          onClose={() => setHistogramModalChannel(null)}
+        />
+      )}
+
       {hasImage && controlsOpen && image && (
         <ControlsPanel
           image={image}
@@ -543,6 +758,13 @@ export function Pane(props: {
           contrastLimits={contrastLimits}
           channelsVisible={channelsVisible}
           activeCount={activeCount}
+          histograms={histograms}
+          domainMaxOverride={effectiveDomainMax}
+          downcastEnabled={downcastEnabled}
+          canDowncast={canDowncast}
+          onToggleDowncast={toggleDowncast}
+          onExpandHistogram={openHistogramModal}
+          onResetHistogram={resetChannelContrast}
           segmentation={segmentation}
           segmentationVisible={segmentationVisible}
           segmentationMode={segmentationMode}

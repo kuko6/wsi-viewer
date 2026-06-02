@@ -10,6 +10,8 @@ import type {
 } from "../types";
 import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
+import type { ChannelHistogram } from "../lib/histogram";
+import { HistogramStrip } from "./HistogramStrip";
 
 // performance.memory is Chromium-only and unprefixed in Electron's renderer.
 // Values are in bytes — convert to whole MB so the number doesn't churn every
@@ -48,9 +50,12 @@ const ChannelsList = memo(function ChannelsList(props: {
   channelsVisible: boolean[];
   activeCount: number;
   domainMax: number;
+  histograms: (ChannelHistogram | null)[];
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
+  onExpandHistogram: (i: number) => void;
+  onResetHistogram: (i: number) => void;
 }) {
   const {
     image,
@@ -59,9 +64,12 @@ const ChannelsList = memo(function ChannelsList(props: {
     channelsVisible,
     activeCount,
     domainMax,
+    histograms,
     onToggleChannel,
     onSetChannelColor,
     onSetChannelContrast,
+    onExpandHistogram,
+    onResetHistogram,
   } = props;
   return (
     <>
@@ -131,6 +139,15 @@ const ChannelsList = memo(function ChannelsList(props: {
                   onSetChannelContrast(i, min, Number(e.target.value))}
               />
             </div>
+            <HistogramStrip
+              histogram={histograms[i] ?? null}
+              color={color}
+              contrastMin={min}
+              contrastMax={max}
+              domainMax={domainMax}
+              onExpand={() => onExpandHistogram(i)}
+              onReset={() => onResetHistogram(i)}
+            />
           </div>
         );
       })}
@@ -207,6 +224,13 @@ export function ControlsPanel(props: {
   contrastLimits: [number, number][];
   channelsVisible: boolean[];
   activeCount: number;
+  histograms: (ChannelHistogram | null)[];
+  domainMaxOverride: number;
+  downcastEnabled: boolean;
+  canDowncast: boolean;
+  onToggleDowncast: () => void;
+  onExpandHistogram: (i: number) => void;
+  onResetHistogram: (i: number) => void;
   segmentation: LoadedSegmentation | null;
   segmentationVisible: boolean;
   segmentationMode: SegmentationMode;
@@ -244,6 +268,13 @@ export function ControlsPanel(props: {
     contrastLimits,
     channelsVisible,
     activeCount,
+    histograms,
+    domainMaxOverride,
+    downcastEnabled,
+    canDowncast,
+    onToggleDowncast,
+    onExpandHistogram,
+    onResetHistogram,
     segmentation,
     segmentationVisible,
     segmentationMode,
@@ -271,7 +302,8 @@ export function ControlsPanel(props: {
     onClose,
   } = props;
   const segmentationInputRef = useRef<HTMLInputElement>(null);
-  const domainMax = getDomainMax(image.metadata?.Pixels?.Type ?? "uint16");
+  const sourceType = image.metadata?.Pixels?.Type ?? "uint16";
+  const domainMax = domainMaxOverride ?? getDomainMax(sourceType);
   const heap = useHeapSample();
 
   return (
@@ -318,7 +350,29 @@ export function ControlsPanel(props: {
         <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
           {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |{" "}
           {image.metadata.Pixels?.SizeC} channels |{" "}
-          {image.metadata.Pixels?.Type}
+          {downcastEnabled
+            ? `${image.metadata.Pixels?.Type} → uint8`
+            : image.metadata.Pixels?.Type}
+        </div>
+      )}
+
+      {canDowncast && (
+        <div className="downcast-row">
+          <label className="downcast-label">
+            <input
+              type="checkbox"
+              checked={downcastEnabled}
+              onChange={onToggleDowncast}
+            />
+            <span>
+              Use uint8 (downcast from {sourceType})
+            </span>
+          </label>
+          <div className="downcast-hint">
+            {downcastEnabled
+              ? "Pixels remapped from snapshotted contrast → [0, 255]."
+              : "Snapshot current per-channel contrast → [0, 255]."}
+          </div>
         </div>
       )}
 
@@ -542,9 +596,12 @@ export function ControlsPanel(props: {
         channelsVisible={channelsVisible}
         activeCount={activeCount}
         domainMax={domainMax}
+        histograms={histograms}
         onToggleChannel={onToggleChannel}
         onSetChannelColor={onSetChannelColor}
         onSetChannelContrast={onSetChannelContrast}
+        onExpandHistogram={onExpandHistogram}
+        onResetHistogram={onResetHistogram}
       />
     </div>
   );
