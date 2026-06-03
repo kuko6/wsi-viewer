@@ -19,7 +19,7 @@ type ElectronFile = File & { path: string }
 let stripActive = 0
 let savedParseFromString: typeof DOMParser.prototype.parseFromString | null = null
 
-async function loadOmeTiffStripNs(file: File) {
+async function loadOmeTiffStripNs(source: File | string) {
   if (stripActive === 0) {
     const proto = DOMParser.prototype
     const orig = proto.parseFromString
@@ -36,7 +36,7 @@ async function loadOmeTiffStripNs(file: File) {
   }
   stripActive++
   try {
-    return await loadOmeTiff(file, { images: 'first' })
+    return await loadOmeTiff(source, { images: 'first' })
   } finally {
     stripActive--
     if (stripActive === 0 && savedParseFromString) {
@@ -46,20 +46,35 @@ async function loadOmeTiffStripNs(file: File) {
   }
 }
 
+// Source for loadAnyTiff: a drag-dropped File (Electron exposes file.path
+// for the multi-tiff fallback) or a URL (e.g. our viv-file:// scheme for
+// menu-opened files). URL form is preferred for menu opens since
+// GeoTIFF.js's URL path uses HTTP Range requests, avoiding an up-front full
+// read.
+export type TiffSource = File | { url: string; name: string }
+
 // Try OME-TIFF first; fall back to single-channel plain-TIFF via loadMultiTiff.
 // Returns the same loader+metadata shape as loadOmeTiff.
-export async function loadAnyTiff(file: File) {
+export async function loadAnyTiff(source: TiffSource) {
+  const sourceArg: File | string = source instanceof File ? source : source.url
+  const displayName = source instanceof File ? source.name : source.name
   try {
-    return await loadOmeTiffStripNs(file)
+    return await loadOmeTiffStripNs(sourceArg)
   } catch (omeErr) {
     console.log('[loadAnyTiff] not an OME-TIFF, falling back to loadMultiTiff:', omeErr)
-    const ef = file as ElectronFile
+    if (typeof sourceArg === 'string') {
+      return await loadMultiTiff(
+        [[{ c: 0, t: 0, z: 0 }, sourceArg]],
+        { name: displayName },
+      )
+    }
+    const ef = sourceArg as ElectronFile
     if (!ef.path) {
       throw new Error('Electron did not provide file.path; cannot load non-OME TIFF')
     }
     return await loadMultiTiff(
       [[{ c: 0, t: 0, z: 0 }, ef]],
-      { name: file.name },
+      { name: displayName },
     )
   }
 }

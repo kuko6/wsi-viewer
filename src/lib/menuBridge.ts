@@ -1,0 +1,132 @@
+// Module-level bridge between the renderer and the native menu in main.
+//
+// Two directions:
+//   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
+//     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
+//     'menu:set-type' / 'menu:split' / 'menu:mirror'. These are re-emitted on
+//     a local EventTarget so multiple React components can subscribe without
+//     each touching ipcRenderer directly.
+//   * renderer → main: menu state for the *active* pane (hasImage /
+//     hasSegmentation / downcastEnabled / canDowncast) plus app-global flags
+//     (canClosePane). Each pane reports its own slice via
+//     `reportPaneMenuState`; the App reports which pane is active via
+//     `reportActivePane`. publish() then surfaces only the active pane's
+//     state so pane-scoped menu items (Image ▸ Type, Close Image, …) target
+//     the right pane.
+
+type PaneMenuState = {
+  hasImage: boolean
+  hasSegmentation: boolean
+  downcastEnabled: boolean
+  canDowncast: boolean
+}
+
+const paneStates = new Map<string, PaneMenuState>()
+let activePaneId: string | null = null
+let appCanClosePane = false
+
+function publish() {
+  const active = activePaneId ? paneStates.get(activePaneId) : undefined
+  window.ipcRenderer?.send('menu:state', {
+    hasImage: active?.hasImage ?? false,
+    hasSegmentation: active?.hasSegmentation ?? false,
+    downcastEnabled: active?.downcastEnabled ?? false,
+    canDowncast: active?.canDowncast ?? false,
+    canClosePane: appCanClosePane,
+    canMirror: active?.hasImage ?? false,
+  })
+}
+
+export function reportPaneMenuState(paneId: string, state: PaneMenuState) {
+  paneStates.set(paneId, state)
+  publish()
+}
+
+export function removePaneMenuState(paneId: string) {
+  paneStates.delete(paneId)
+  publish()
+}
+
+export function reportActivePane(id: string | null) {
+  if (activePaneId === id) return
+  activePaneId = id
+  publish()
+}
+
+export function reportCanClosePane(value: boolean) {
+  if (appCanClosePane === value) return
+  appCanClosePane = value
+  publish()
+}
+
+// Local fan-out for the incoming menu:* IPC events. Using EventTarget keeps
+// the typing tidy and lets us synthesize events in tests without faking
+// ipcRenderer.
+const target = new EventTarget()
+
+const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
+ipc?.on('menu:open-image', (_e: unknown, filePath: string) => {
+  target.dispatchEvent(new CustomEvent('open-image', { detail: filePath }))
+})
+ipc?.on('menu:open-segmentation', (_e: unknown, filePath: string) => {
+  target.dispatchEvent(new CustomEvent('open-segmentation', { detail: filePath }))
+})
+ipc?.on('menu:close-segmentation', () => {
+  target.dispatchEvent(new Event('close-segmentation'))
+})
+ipc?.on('menu:close-image', () => {
+  target.dispatchEvent(new Event('close-image'))
+})
+ipc?.on('menu:close-pane', () => {
+  target.dispatchEvent(new Event('close-pane'))
+})
+ipc?.on('menu:set-type', (_e: unknown, t: 'uint8' | 'uint16') => {
+  target.dispatchEvent(new CustomEvent('set-type', { detail: t }))
+})
+ipc?.on('menu:split', () => {
+  target.dispatchEvent(new Event('split'))
+})
+ipc?.on('menu:mirror', () => {
+  target.dispatchEvent(new Event('mirror'))
+})
+
+export type MenuEventMap = {
+  'open-image': string
+  'open-segmentation': string
+  'close-segmentation': void
+  'close-image': void
+  'close-pane': void
+  'set-type': 'uint8' | 'uint16'
+  'split': void
+  'mirror': void
+}
+
+export function onMenuEvent<K extends keyof MenuEventMap>(
+  name: K,
+  handler: (detail: MenuEventMap[K]) => void,
+): () => void {
+  const listener = (e: Event) => {
+    handler((e as CustomEvent).detail as MenuEventMap[K])
+  }
+  target.addEventListener(name, listener)
+  return () => target.removeEventListener(name, listener)
+}
+
+// Turn an absolute filesystem path into a viv-file:// URL that the renderer
+// can hand to Viv's URL-based loaders. The protocol handler in main streams
+// from disk and honors Range requests, so GeoTIFF.js / loadOmeTiff only pull
+// the bytes they need — same lazy behavior as a drag-dropped File and
+// dramatically faster than reading the whole file across IPC.
+export function pathToLocalUrl(filePath: string): string {
+  // Encode the entire absolute path as a single opaque path segment under a
+  // fixed host. We can't put the raw path after 'viv-file://' because
+  // viv-file is a standard scheme — Chromium would treat the first segment
+  // ('/Users/...' → 'Users') as the host and drop it. encodeURIComponent
+  // turns the slashes into %2F so the whole path survives as one segment;
+  // the main-side handler reverses it with decodeURIComponent.
+  return 'viv-file://local/' + encodeURIComponent(filePath)
+}
+
+export function nameFromPath(filePath: string): string {
+  return filePath.split(/[\\/]/).pop() ?? 'unknown'
+}

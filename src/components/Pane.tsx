@@ -12,12 +12,13 @@ import type {
 } from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
-import { loadAnyTiff } from '../lib/loaders'
+import { loadAnyTiff, type TiffSource } from '../lib/loaders'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
   DEFAULT_SEGMENTATION_COLOR,
   enumerateSegmentationClasses,
   loadGeoJsonSegmentation,
+  type SegmentationSource,
 } from '../lib/geojson'
 import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
 import {
@@ -26,6 +27,11 @@ import {
   histogramToCsv,
   type ChannelHistogram,
 } from '../lib/histogram'
+import {
+  onMenuEvent,
+  removePaneMenuState,
+  reportPaneMenuState,
+} from '../lib/menuBridge'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -41,8 +47,13 @@ export function Pane(props: {
   paneLabel: string | null
   viewState: any | null
   flex: number
-  pendingFile?: File
-  pendingSegmentationFile?: File
+  // Whether this pane is the active (last-clicked) one, and whether to show
+  // the active highlight at all (suppressed when there's only one pane).
+  isActive: boolean
+  showActive: boolean
+  onActivate: () => void
+  pendingFile?: TiffSource
+  pendingSegmentationFile?: SegmentationSource
   onLoadFiles: (files: File[]) => void
   onPendingFileConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
@@ -60,6 +71,9 @@ export function Pane(props: {
     paneLabel,
     viewState,
     flex,
+    isActive,
+    showActive,
+    onActivate,
     pendingFile,
     pendingSegmentationFile,
     onLoadFiles,
@@ -299,20 +313,21 @@ export function Pane(props: {
     flushSync(() => setImage(null))
   }, [setImage])
 
-  const loadFile = async (file: File) => {
+  const loadFile = async (source: TiffSource) => {
     const loadGeneration = ++loadGenerationRef.current
     setIsLoading(true)
     setError(null)
     setSegmentation(null)
     setSegmentationError(null)
     const start = performance.now()
+    const displayName = source instanceof File ? source.name : source.name
     try {
-      const result = await loadAnyTiff(file)
+      const result = await loadAnyTiff(source)
       const t = performance.now() - start
       const loaded = {
         loader: result.data,
         metadata: result.metadata,
-        fileName: file.name,
+        fileName: displayName,
         loadTime: t,
       }
       if (loadGeneration !== loadGenerationRef.current) {
@@ -329,11 +344,11 @@ export function Pane(props: {
     }
   }
 
-  const loadSegmentationFile = async (file: File) => {
+  const loadSegmentationFile = async (source: SegmentationSource) => {
     setSegmentationLoading(true)
     setSegmentationError(null)
     try {
-      const loaded = await loadGeoJsonSegmentation(file)
+      const loaded = await loadGeoJsonSegmentation(source)
       setSegmentation(loaded)
       setSegmentationVisible(true)
       setSegmentationMode('cell')
@@ -477,6 +492,54 @@ export function Pane(props: {
     })
   }, [image, contrastLimits, preDowncastLimits])
 
+  const clearSegmentation = useCallback(() => {
+    setSegmentation(null)
+    setSegmentationError(null)
+    setPickedSegmentation(null)
+  }, [])
+
+  // Native menu actions are broadcast to every pane; only the active one
+  // should act. isActiveRef lets the handlers read the current active flag
+  // without resubscribing each time activation changes.
+  const isActiveRef = useRef(isActive)
+  useEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
+
+  const segmentationLoaded = segmentation !== null
+  useEffect(() => {
+    const offClose = onMenuEvent('close-segmentation', () => {
+      if (isActiveRef.current && segmentationLoaded) clearSegmentation()
+    })
+    return () => offClose()
+  }, [segmentationLoaded, clearSegmentation])
+
+  useEffect(() => {
+    const offType = onMenuEvent('set-type', (type) => {
+      if (!isActiveRef.current || !image) return
+      const wantsDowncast = type === 'uint8'
+      if (wantsDowncast === downcastEnabled) return
+      if (wantsDowncast && !canDowncast) return
+      toggleDowncast()
+    })
+    return () => offType()
+  }, [image, downcastEnabled, canDowncast, toggleDowncast])
+
+  // Push this pane's slice of menu state up whenever any of the relevant
+  // values change. The bridge aggregates across panes and ships to main so
+  // the native menu's checkmarks and enabled states stay current.
+  useEffect(() => {
+    reportPaneMenuState(paneId, {
+      hasImage: image !== null,
+      hasSegmentation: segmentation !== null,
+      downcastEnabled,
+      canDowncast,
+    })
+    return () => {
+      removePaneMenuState(paneId)
+    }
+  }, [paneId, image, segmentation, downcastEnabled, canDowncast])
+
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
   // estimate at the moment of toggle — so we snap back to the full uint8
@@ -608,8 +671,14 @@ export function Pane(props: {
   return (
     <div
       ref={containerRef}
-      className={`pane${reorderTarget ? ' reorder-target' : ''}`}
+      className={`pane${reorderTarget ? ' reorder-target' : ''}${
+        showActive && isActive ? ' active' : ''
+      }`}
       style={{ flex: `${flex} 1 0` }}
+      // Capture phase so a click anywhere in the pane (including the deck.gl
+      // canvas) marks it active before the interaction it triggers. Skipped
+      // when already active to avoid a redundant state update per pointerdown.
+      onPointerDownCapture={isActive ? undefined : onActivate}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -761,8 +830,6 @@ export function Pane(props: {
           histograms={histograms}
           domainMaxOverride={effectiveDomainMax}
           downcastEnabled={downcastEnabled}
-          canDowncast={canDowncast}
-          onToggleDowncast={toggleDowncast}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}
           segmentation={segmentation}
@@ -792,12 +859,7 @@ export function Pane(props: {
           }
           onSetSegmentationFillMode={setSegmentationFillMode}
           onSetSegmentationOpacity={setSegmentationOpacity}
-          onLoadSegmentation={loadSegmentationFile}
-          onClearSegmentation={() => {
-            setSegmentation(null)
-            setSegmentationError(null)
-            setPickedSegmentation(null)
-          }}
+          onClearSegmentation={clearSegmentation}
           onHide={() => setControlsOpen(false)}
           onClose={closeImage}
         />

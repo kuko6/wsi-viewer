@@ -12,5 +12,9 @@ electron.contextBridge.exposeInMainWorld("ipcRenderer", {
   send(...args) {
     const [channel, ...omit] = args;
     return electron.ipcRenderer.send(channel, ...omit);
+  },
+  invoke(...args) {
+    const [channel, ...omit] = args;
+    return electron.ipcRenderer.invoke(channel, ...omit);
   }
 });

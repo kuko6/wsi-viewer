@@ -181,9 +181,21 @@ export function hitTestPolygon(
   return -1
 }
 
-export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegmentation> {
+// File (drag-drop) or { url, name } (menu open, via viv-file://). For
+// GeoJSON the file is small enough that fetching the whole body is fine —
+// the URL path doesn't need to be incremental like the OME-TIFF one.
+export type SegmentationSource = File | { url: string; name: string }
+
+export async function loadGeoJsonSegmentation(
+  source: SegmentationSource,
+): Promise<LoadedSegmentation> {
   const start = performance.now()
-  const parsed = JSON.parse(await file.text()) as unknown
+  const displayName = source instanceof File ? source.name : source.name
+  const text =
+    source instanceof File
+      ? await source.text()
+      : await (await fetch(source.url)).text()
+  const parsed = JSON.parse(text) as unknown
   if (!isFeatureCollection(parsed)) {
     throw new Error('GeoJSON segmentation must be a FeatureCollection')
   }
@@ -230,7 +242,7 @@ export async function loadGeoJsonSegmentation(file: File): Promise<LoadedSegment
     cellCentroids,
     nucleusCentroids,
     avgCellSize,
-    fileName: file.name,
+    fileName: displayName,
     featureCount: parsed.features.length,
     nucleusCount: nucleusFeatures.length,
     loadTime: performance.now() - start,

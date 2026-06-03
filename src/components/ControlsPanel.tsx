@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
   LoadedImage,
@@ -73,8 +73,17 @@ const ChannelsList = memo(function ChannelsList(props: {
   } = props;
   return (
     <>
+      <h3>
+        Channels{" "}
+        <span
+          style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}
+        >
+          ({activeCount}/{MAX_VIV_CHANNELS} active)
+        </span>
+      </h3>
       {colors.map((color, i) => {
-        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`;
+        const name = image.metadata?.Pixels?.Channels?.[i]?.Name ??
+          `Channel ${i}`;
         const visible = channelsVisible[i] ?? false;
         const atCap = !visible && activeCount >= MAX_VIV_CHANNELS;
         const [min, max] = contrastLimits[i] ?? [0, 65535];
@@ -186,7 +195,9 @@ function SegmentationClassList(props: {
           <div key={cls.key} className="segmentation-class-row">
             <label
               className="color-swatch"
-              style={{ background: `rgb(${current[0]}, ${current[1]}, ${current[2]})` }}
+              style={{
+                background: `rgb(${current[0]}, ${current[1]}, ${current[2]})`,
+              }}
             >
               <input
                 type="color"
@@ -227,8 +238,6 @@ export function ControlsPanel(props: {
   histograms: (ChannelHistogram | null)[];
   domainMaxOverride: number;
   downcastEnabled: boolean;
-  canDowncast: boolean;
-  onToggleDowncast: () => void;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
   segmentation: LoadedSegmentation | null;
@@ -255,7 +264,6 @@ export function ControlsPanel(props: {
   ) => void;
   onSetSegmentationFillMode: (mode: SegmentationFillMode) => void;
   onSetSegmentationOpacity: (opacity: number) => void;
-  onLoadSegmentation: (file: File) => void;
   onClearSegmentation: () => void;
   onHide: () => void;
   onClose: () => void;
@@ -271,8 +279,6 @@ export function ControlsPanel(props: {
     histograms,
     domainMaxOverride,
     downcastEnabled,
-    canDowncast,
-    onToggleDowncast,
     onExpandHistogram,
     onResetHistogram,
     segmentation,
@@ -296,12 +302,10 @@ export function ControlsPanel(props: {
     onSetSegmentationClassOverride,
     onSetSegmentationFillMode,
     onSetSegmentationOpacity,
-    onLoadSegmentation,
     onClearSegmentation,
     onHide,
     onClose,
   } = props;
-  const segmentationInputRef = useRef<HTMLInputElement>(null);
   const sourceType = image.metadata?.Pixels?.Type ?? "uint16";
   const domainMax = domainMaxOverride ?? getDomainMax(sourceType);
   const heap = useHeapSample();
@@ -323,13 +327,6 @@ export function ControlsPanel(props: {
         {">"}
       </button>
 
-      <h3>
-        Channels{" "}
-        <span style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}>
-          ({activeCount}/{MAX_VIV_CHANNELS} active)
-        </span>
-      </h3>
-
       <div className="timing">
         <div>
           Load: <span>{image.loadTime.toFixed(0)} ms</span>
@@ -347,197 +344,25 @@ export function ControlsPanel(props: {
       </div>
 
       {image.metadata && (
-        <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
-          {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |{" "}
-          {image.metadata.Pixels?.SizeC} channels |{" "}
-          {downcastEnabled
-            ? `${image.metadata.Pixels?.Type} → uint8`
-            : image.metadata.Pixels?.Type}
-        </div>
-      )}
-
-      {canDowncast && (
-        <div className="downcast-row">
-          <label className="downcast-label">
-            <input
-              type="checkbox"
-              checked={downcastEnabled}
-              onChange={onToggleDowncast}
-            />
-            <span>
-              Use uint8 (downcast from {sourceType})
-            </span>
-          </label>
-          <div className="downcast-hint">
-            {downcastEnabled
-              ? "Pixels remapped from snapshotted contrast → [0, 255]."
-              : "Snapshot current per-channel contrast → [0, 255]."}
+        <>
+          <div style={{ marginBottom: 0, color: "#aaa", fontSize: "0.75rem" }}>
+            {image.metadata.Pixels?.SizeX} x {image.metadata.Pixels?.SizeY} |
+            {" "}
+            {image.metadata.Pixels?.SizeC} channels
           </div>
-        </div>
+
+          <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
+            {/* FIX: this takes hardcoded casted type*/}
+            Type:{" "}
+            <span style={{ color: "#eee" }}>
+              {downcastEnabled ? `Uint8` : image.metadata.Pixels?.Type}
+            </span>
+            {downcastEnabled
+              ? ` (downcasted from ${image.metadata.Pixels?.Type})`
+              : ""}
+          </div>
+        </>
       )}
-
-      <div className="segmentation-panel">
-        <div className="segmentation-header">
-          <h3>Segmentation</h3>
-          {segmentation && (
-            <label className="segmentation-toggle">
-              <input
-                type="checkbox"
-                checked={segmentationVisible}
-                onChange={onToggleSegmentation}
-              />
-              Show
-            </label>
-          )}
-        </div>
-        {segmentation ? (
-          <>
-            <div className="segmentation-meta" title={segmentation.fileName}>
-              <strong>{segmentation.fileName}</strong>
-              <span>
-                {segmentation.featureCount.toLocaleString()} features
-                {segmentation.nucleusCount > 0 && (
-                  <>
-                    {" "}
-                    | {segmentation.nucleusCount.toLocaleString()} with nuclei
-                  </>
-                )}
-                {" "}
-                | Load: {segmentation.loadTime.toFixed(0)} ms
-              </span>
-            </div>
-            {segmentation.nucleusCount > 0 && (
-              <div className="segmentation-mode" role="radiogroup" aria-label="Segmentation outlines">
-                {(["cell", "nucleus", "both"] as SegmentationMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={segmentationMode === mode}
-                    className={`segmentation-mode-btn${
-                      segmentationMode === mode ? " active" : ""
-                    }`}
-                    onClick={() => onSetSegmentationMode(mode)}
-                    disabled={!segmentationVisible}
-                  >
-                    {mode === "cell" ? "Cell" : mode === "nucleus" ? "Nuclei" : "Both"}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="segmentation-mode" role="radiogroup" aria-label="Segmentation color mode">
-              {(["single", "class", "unique"] as SegmentationColorMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={segmentationColorMode === mode}
-                  className={`segmentation-mode-btn${
-                    segmentationColorMode === mode ? " active" : ""
-                  }`}
-                  onClick={() => onSetSegmentationColorMode(mode)}
-                  disabled={!segmentationVisible}
-                >
-                  {mode === "single" ? "Single" : mode === "class" ? "Class" : "Unique"}
-                </button>
-              ))}
-            </div>
-
-            {segmentationColorMode === "single" && (
-              <div className="segmentation-color-row">
-                <label
-                  className="color-swatch"
-                  style={{
-                    background: `rgb(${segmentationSingleColor[0]}, ${segmentationSingleColor[1]}, ${segmentationSingleColor[2]})`,
-                  }}
-                >
-                  <input
-                    type="color"
-                    value={rgbToHex(segmentationSingleColor)}
-                    disabled={!segmentationVisible}
-                    onChange={(e) =>
-                      onSetSegmentationSingleColor(hexToRgb(e.target.value))}
-                    aria-label="Single outline color"
-                  />
-                </label>
-                <span>All outlines</span>
-              </div>
-            )}
-
-            {segmentationColorMode === "class" && segmentationClasses.length > 0 && (
-              <SegmentationClassList
-                classes={segmentationClasses}
-                overrides={segmentationClassOverrides}
-                disabled={!segmentationVisible}
-                onSet={onSetSegmentationClassOverride}
-              />
-            )}
-
-            <div
-              className="segmentation-mode"
-              role="radiogroup"
-              aria-label="Segmentation fill"
-            >
-              {(["outline", "filled"] as SegmentationFillMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={segmentationFillMode === mode}
-                  className={`segmentation-mode-btn${
-                    segmentationFillMode === mode ? " active" : ""
-                  }`}
-                  onClick={() => onSetSegmentationFillMode(mode)}
-                  disabled={!segmentationVisible}
-                >
-                  {mode === "outline" ? "Outline" : "Filled"}
-                </button>
-              ))}
-            </div>
-
-            <div className="segmentation-opacity">
-              <label>
-                Opacity
-                <span>{Math.round(segmentationOpacity * 100)}%</span>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={segmentationOpacity}
-                disabled={!segmentationVisible}
-                onChange={(e) => onSetSegmentationOpacity(Number(e.target.value))}
-              />
-            </div>
-            <div className="segmentation-actions">
-              <button className="btn btn-compact" onClick={() => segmentationInputRef.current?.click()}>
-                Replace GeoJSON
-              </button>
-              <button className="btn btn-compact" onClick={onClearSegmentation}>
-                Clear
-              </button>
-            </div>
-          </>
-        ) : (
-          <button className="btn btn-compact" onClick={() => segmentationInputRef.current?.click()}>
-            Load GeoJSON
-          </button>
-        )}
-        <input
-          ref={segmentationInputRef}
-          className="file-input"
-          type="file"
-          accept=".geojson,.json,application/geo+json,application/json"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onLoadSegmentation(file);
-            e.target.value = "";
-          }}
-        />
-        {segmentationLoading && <div className="loading">Loading segmentation...</div>}
-        {segmentationError && <div className="error">{segmentationError}</div>}
-      </div>
 
       <div
         style={{
@@ -588,6 +413,191 @@ export function ControlsPanel(props: {
           );
         })()}
       </div>
+
+      {(segmentation || segmentationLoading || segmentationError) && (
+        <div className="segmentation-panel">
+          <div className="segmentation-header">
+            <h3>Segmentation</h3>
+            {segmentation && (
+              <label className="segmentation-toggle">
+                <input
+                  type="checkbox"
+                  checked={segmentationVisible}
+                  onChange={onToggleSegmentation}
+                />
+                Show
+              </label>
+            )}
+          </div>
+          {segmentation
+            ? (
+              <>
+                <div
+                  className="segmentation-meta"
+                  title={segmentation.fileName}
+                >
+                  <strong>{segmentation.fileName}</strong>
+                  <span>
+                    {segmentation.featureCount.toLocaleString()} features
+                    {segmentation.nucleusCount > 0 && (
+                      <>
+                        {" "}
+                        | {segmentation.nucleusCount.toLocaleString()}{" "}
+                        with nuclei
+                      </>
+                    )} | Load: {segmentation.loadTime.toFixed(0)} ms
+                  </span>
+                </div>
+                {segmentation.nucleusCount > 0 && (
+                  <div
+                    className="segmentation-mode"
+                    role="radiogroup"
+                    aria-label="Segmentation outlines"
+                  >
+                    {(["cell", "nucleus", "both"] as SegmentationMode[]).map((
+                      mode,
+                    ) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={segmentationMode === mode}
+                        className={`segmentation-mode-btn${
+                          segmentationMode === mode ? " active" : ""
+                        }`}
+                        onClick={() => onSetSegmentationMode(mode)}
+                        disabled={!segmentationVisible}
+                      >
+                        {mode === "cell"
+                          ? "Cell"
+                          : mode === "nucleus"
+                          ? "Nuclei"
+                          : "Both"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div
+                  className="segmentation-mode"
+                  role="radiogroup"
+                  aria-label="Segmentation color mode"
+                >
+                  {(["single", "class", "unique"] as SegmentationColorMode[])
+                    .map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={segmentationColorMode === mode}
+                        className={`segmentation-mode-btn${
+                          segmentationColorMode === mode ? " active" : ""
+                        }`}
+                        onClick={() => onSetSegmentationColorMode(mode)}
+                        disabled={!segmentationVisible}
+                      >
+                        {mode === "single"
+                          ? "Single"
+                          : mode === "class"
+                          ? "Class"
+                          : "Unique"}
+                      </button>
+                    ))}
+                </div>
+
+                {segmentationColorMode === "single" && (
+                  <div className="segmentation-color-row">
+                    <label
+                      className="color-swatch"
+                      style={{
+                        background: `rgb(${segmentationSingleColor[0]}, ${
+                          segmentationSingleColor[1]
+                        }, ${segmentationSingleColor[2]})`,
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={rgbToHex(segmentationSingleColor)}
+                        disabled={!segmentationVisible}
+                        onChange={(e) =>
+                          onSetSegmentationSingleColor(
+                            hexToRgb(e.target.value),
+                          )}
+                        aria-label="Single outline color"
+                      />
+                    </label>
+                    <span>All outlines</span>
+                  </div>
+                )}
+
+                {segmentationColorMode === "class" &&
+                  segmentationClasses.length > 0 && (
+                  <SegmentationClassList
+                    classes={segmentationClasses}
+                    overrides={segmentationClassOverrides}
+                    disabled={!segmentationVisible}
+                    onSet={onSetSegmentationClassOverride}
+                  />
+                )}
+
+                <div
+                  className="segmentation-mode"
+                  role="radiogroup"
+                  aria-label="Segmentation fill"
+                >
+                  {(["outline", "filled"] as SegmentationFillMode[]).map((
+                    mode,
+                  ) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={segmentationFillMode === mode}
+                      className={`segmentation-mode-btn${
+                        segmentationFillMode === mode ? " active" : ""
+                      }`}
+                      onClick={() => onSetSegmentationFillMode(mode)}
+                      disabled={!segmentationVisible}
+                    >
+                      {mode === "outline" ? "Outline" : "Filled"}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="segmentation-opacity">
+                  <label>
+                    Opacity
+                    <span>{Math.round(segmentationOpacity * 100)}%</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={segmentationOpacity}
+                    disabled={!segmentationVisible}
+                    onChange={(e) =>
+                      onSetSegmentationOpacity(Number(e.target.value))}
+                  />
+                </div>
+                <div className="segmentation-actions">
+                  <button
+                    className="btn btn-compact"
+                    onClick={onClearSegmentation}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </>
+            )
+            : null}
+          {segmentationLoading && (
+            <div className="loading">Loading segmentation...</div>
+          )}
+          {segmentationError && (
+            <div className="error">{segmentationError}</div>
+          )}
+        </div>
+      )}
 
       <ChannelsList
         image={image}
