@@ -238,6 +238,9 @@ export function ControlsPanel(props: {
   histograms: (ChannelHistogram | null)[];
   domainMaxOverride: number;
   downcastEnabled: boolean;
+  // dtype of the active (possibly downcast-wrapped) loader — the single source
+  // of truth for the displayed cast type, so this can't drift from downcast.ts.
+  castType: string;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
   segmentation: LoadedSegmentation | null;
@@ -279,6 +282,7 @@ export function ControlsPanel(props: {
     histograms,
     domainMaxOverride,
     downcastEnabled,
+    castType,
     onExpandHistogram,
     onResetHistogram,
     segmentation,
@@ -352,13 +356,13 @@ export function ControlsPanel(props: {
           </div>
 
           <div style={{ marginBottom: 10, color: "#aaa", fontSize: "0.75rem" }}>
-            {/* FIX: this takes hardcoded casted type*/}
             Type:{" "}
             <span style={{ color: "#eee" }}>
-              {downcastEnabled ? `Uint8` : image.metadata.Pixels?.Type}
+              {(downcastEnabled ? castType : image.metadata.Pixels?.Type)
+                ?.toLowerCase()}
             </span>
             {downcastEnabled
-              ? ` (downcasted from ${image.metadata.Pixels?.Type})`
+              ? ` (downcasted from ${image.metadata.Pixels?.Type?.toLowerCase()})`
               : ""}
           </div>
         </>

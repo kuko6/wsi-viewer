@@ -830,6 +830,7 @@ export function Pane(props: {
           histograms={histograms}
           domainMaxOverride={effectiveDomainMax}
           downcastEnabled={downcastEnabled}
+          castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}
           segmentation={segmentation}
