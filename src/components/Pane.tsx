@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
@@ -200,6 +200,26 @@ export function Pane(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialViewState])
+
+  // Force the image tiles to clear for one frame when the image identity
+  // changes. Our viewer is a persistent mount (see LowDprViewer mount comment),
+  // so replacing the image is a deck.gl layer *diff*, not a remount. Viv's image
+  // layer uses refinementStrategy 'best-available' (opacity 1), which keeps
+  // painting the previous loader's cached tiles until the new ones arrive — and
+  // when the replacement image is the same size, the viewport never changes, so
+  // deck.gl can skip the repaint and leave the old image on screen until a zoom
+  // nudge. Emptying `selections` makes MultiscaleImageLayer.getTileData
+  // short-circuit to null, dropping the stale tiles; the reinit effect below
+  // then repopulates selections, forcing a fresh fetch against the new loader.
+  //
+  // This must be a *layout* effect: its setSelections([]) commits as its own
+  // paint before the passive reinit effect repopulates. If both were passive
+  // effects React would batch them and `selections` would never actually reach
+  // [] in a committed frame, so nothing would clear.
+  useLayoutEffect(() => {
+    if (!image) return
+    setSelections([])
+  }, [image])
 
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
