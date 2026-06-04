@@ -134,6 +134,10 @@ export function Pane(props: {
   const [segmentationError, setSegmentationError] = useState<string | null>(null)
   const [segmentationLoading, setSegmentationLoading] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  // True only during the brief teardown gap of an image *replace* (see
+  // loadFile): the image is momentarily null but we don't want the empty-pane
+  // dropzone to flash — the gap should read as a normal load transition.
+  const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [reorderTarget, setReorderTarget] = useState(false)
@@ -377,7 +381,45 @@ export function Pane(props: {
         releaseLoaderArray(result.data)
         return
       }
-      setImage(loaded)
+      if (image) {
+        // Replacing an existing image (vs. first load into an empty pane).
+        //
+        // deck.gl matches layers by id and only diffs them once per animation
+        // frame, against the *latest* layers prop. Viv derives the image
+        // layer's id from loader[0].constructor.name — "TiffPixelSource" for
+        // every TIFF — so the outgoing and incoming images share an id.
+        // Swapping the loader in a single commit therefore updates that layer
+        // in place, keeping the old image's Tileset2D: its cached overview tile
+        // (the same 0,0,0 index the reset-to-overview view re-requests) then
+        // flashes under the new image until the new tiles load. A plain
+        // flushSync(null) before the swap doesn't help — both commits land
+        // before deck's next frame, so it never sees the BLANK_LOADER layer and
+        // still diffs old→new directly.
+        //
+        // So we tear down to BLANK_LOADER and let deck.gl actually finalize the
+        // old layer across two frames (the same two-rAF teardown closePane
+        // relies on) *before* building the new one. The replacement then gets a
+        // fresh, empty tileset and can never show a tile from the previous
+        // image. `replacing` suppresses the dropzone so the gap reads as black
+        // (a normal load), not the empty-pane prompt.
+        flushSync(() => {
+          setReplacing(true)
+          setImage(null)
+        })
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (loadGeneration !== loadGenerationRef.current) {
+              releaseLoaderArray(loaded.loader)
+              setReplacing(false)
+              return
+            }
+            setImage(loaded)
+            setReplacing(false)
+          })
+        })
+      } else {
+        setImage(loaded)
+      }
     } catch (err) {
       if (loadGeneration !== loadGenerationRef.current) return
       console.error(err)
@@ -807,7 +849,7 @@ export function Pane(props: {
         )}
       </div>
 
-      {!hasImage && (
+      {!hasImage && !replacing && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
           <p>Drag and drop OME-TIFF / plain TIFF images, optionally with GeoJSON segmentation</p>
