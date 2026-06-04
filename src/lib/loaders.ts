@@ -1,4 +1,32 @@
 import { loadMultiTiff, loadOmeTiff } from '@hms-dbmi/viv'
+import { Pool } from 'geotiff'
+
+// A shared pool of Web Workers that decompress TIFF tiles off the main thread.
+// Without it, every tile's LZW/Deflate/JPEG decode runs on the UI thread, so
+// zooming into a tiled region fills in visibly tile-by-tile and a heavy tile
+// can lock the app for a beat. The pool parallelizes decode across cores and
+// keeps the main thread free, so tiles arrive faster and panning/zooming stays
+// responsive while they load.
+//
+// One app-wide pool (not one per image): the workers are a fixed resource that
+// sit idle between decodes, and re-spawning them on every file open would add
+// latency and churn — so we never tear it down. Sized just under
+// hardwareConcurrency to leave a core for the UI/render thread, and capped so a
+// many-core machine doesn't spin up a dozen workers for little extra gain.
+//
+// geotiff's pool workers use geotiff's *built-in* decoders, not Viv's faster
+// main-thread LZW override (addDecoder). Viv only swaps in a quicker LZW — it
+// adds no new compression support — so the workers still decode every file the
+// main thread can; LZW tiles just use the stock decoder. Going parallel and
+// off-thread far outweighs that per-tile decoder difference.
+let tilePool: Pool | null = null
+function getTilePool(): Pool {
+  if (!tilePool) {
+    const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4
+    tilePool = new Pool(Math.max(1, Math.min(cores - 1, 8)))
+  }
+  return tilePool
+}
 
 // Electron sets a non-standard `path` (absolute fs path) on dropped/picked
 // File objects in this version. loadMultiTiff needs it.
@@ -36,7 +64,7 @@ async function loadOmeTiffStripNs(source: File | string) {
   }
   stripActive++
   try {
-    return await loadOmeTiff(source, { images: 'first' })
+    return await loadOmeTiff(source, { images: 'first', pool: getTilePool() })
   } finally {
     stripActive--
     if (stripActive === 0 && savedParseFromString) {
@@ -65,7 +93,7 @@ export async function loadAnyTiff(source: TiffSource) {
     if (typeof sourceArg === 'string') {
       return await loadMultiTiff(
         [[{ c: 0, t: 0, z: 0 }, sourceArg]],
-        { name: displayName },
+        { name: displayName, pool: getTilePool() },
       )
     }
     const ef = sourceArg as ElectronFile
@@ -74,7 +102,7 @@ export async function loadAnyTiff(source: TiffSource) {
     }
     return await loadMultiTiff(
       [[{ c: 0, t: 0, z: 0 }, ef]],
-      { name: displayName },
+      { name: displayName, pool: getTilePool() },
     )
   }
 }

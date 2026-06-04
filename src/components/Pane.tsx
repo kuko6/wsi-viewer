@@ -90,6 +90,14 @@ export function Pane(props: {
   const [colors, setColors] = useState<[number, number, number][]>([])
   const [contrastLimits, setContrastLimits] = useState<[number, number][]>([])
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
+  // The channels actually handed to Viv (its "loaded slots"). Held stable
+  // across visibility toggles: hiding a channel leaves its slot in place and
+  // only flips `channelsVisible`, which is a shader uniform — so Viv does an
+  // in-place update instead of a tile reload. A slot is added the first time a
+  // channel is shown and only evicted when a brand-new channel needs room past
+  // MAX_VIV_CHANNELS. This is what stops the blank-tile refill on toggle: see
+  // toggleChannel and the active* memos below.
+  const [loadedChannels, setLoadedChannels] = useState<number[]>([])
   const [renderTime, setRenderTime] = useState<number | null>(null)
   const [segmentation, setSegmentation] = useState<LoadedSegmentation | null>(null)
   const [segmentationVisible, setSegmentationVisible] = useState(true)
@@ -144,6 +152,18 @@ export function Pane(props: {
   useEffect(() => {
     downcastEnabledRef.current = downcastEnabled
   }, [downcastEnabled])
+
+  // toggleChannel reads the current visibility + loaded-slot sets through refs
+  // so its identity stays stable for the memoized controls (no resubscribe per
+  // toggle), while still deciding based on up-to-date values.
+  const channelsVisibleRef = useRef(channelsVisible)
+  const loadedChannelsRef = useRef(loadedChannels)
+  useEffect(() => {
+    channelsVisibleRef.current = channelsVisible
+  }, [channelsVisible])
+  useEffect(() => {
+    loadedChannelsRef.current = loadedChannels
+  }, [loadedChannels])
 
   // When `segmentation` is swapped to a different one (or to null, including on
   // pane unmount), release the *previous* one's binary buffers. deck.gl's
@@ -228,6 +248,7 @@ export function Pane(props: {
       setColors([])
       setContrastLimits([])
       setChannelsVisible([])
+      setLoadedChannels([])
       setRenderTime(null)
       setSegmentation(null)
       setSegmentationError(null)
@@ -282,6 +303,8 @@ export function Pane(props: {
     setColors(newColors)
     setContrastLimits(newContrastLimits)
     setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
+    // Start with just channel 0 in a slot — the only one initially visible.
+    setLoadedChannels([0])
     setRenderTime(null)
     renderStartRef.current = performance.now()
 
@@ -406,16 +429,50 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingSegmentationFile])
 
-  // These three are passed to the memoized ChannelsList — they must have
-  // stable references across renders or the memo won't skip work during pan.
+  // These are passed to the memoized ChannelsList — they must have stable
+  // references across renders or the memo won't skip work during pan.
+  //
+  // Toggling visibility is decoupled from the loaded-slot set so the common
+  // cases (hide a channel, re-show a channel) are pure shader-uniform updates
+  // with no tile reload. Only loading a *new* channel into a slot changes
+  // `selections` and refetches tiles — that's unavoidable, the pixels have to
+  // be read. (Reads `*Ref` so the callback identity stays stable.)
   const toggleChannel = useCallback((index: number) => {
+    const visible = channelsVisibleRef.current
+    const loaded = loadedChannelsRef.current
+    const showVisible = (i: number, on: boolean) =>
+      setChannelsVisible((prev) => {
+        const next = [...prev]
+        next[i] = on
+        return next
+      })
+
+    if (visible[index]) {
+      // Hide: keep the slot loaded, just flip the uniform. Re-showing is instant.
+      showVisible(index, false)
+      return
+    }
+    if (loaded.includes(index)) {
+      // Already in a slot (previously shown, then hidden) — shader-only show.
+      showVisible(index, true)
+      return
+    }
+    if (loaded.length < MAX_VIV_CHANNELS) {
+      // New channel, room to spare: add a slot. This is the one toggle that
+      // changes `selections` and therefore refetches tiles.
+      setLoadedChannels((prev) => [...prev, index])
+      showVisible(index, true)
+      return
+    }
+    // Slots full: reuse a hidden one if any exist; otherwise every slot is on
+    // screen (MAX visible) and we no-op, matching the controls' cap.
+    const evict = loaded.find((c) => !visible[c])
+    if (evict === undefined) return
+    setLoadedChannels((prev) => prev.map((c) => (c === evict ? index : c)))
     setChannelsVisible((prev) => {
       const next = [...prev]
-      if (!prev[index]) {
-        const activeCount = prev.filter(Boolean).length
-        if (activeCount >= MAX_VIV_CHANNELS) return prev
-      }
-      next[index] = !next[index]
+      next[evict] = false
+      next[index] = true
       return next
     })
   }, [])
@@ -630,22 +687,46 @@ export function Pane(props: {
     [activeLoader, downcastEnabled, sourcePixelType],
   )
 
-  // Viv caps at 10 channels per render; pass only the visible subset.
-  const active = useMemo(() => {
-    const sel: any[] = []
-    const col: [number, number, number][] = []
-    const cl: [number, number][] = []
-    for (let i = 0; i < selections.length; i++) {
-      if (channelsVisible[i]) {
-        sel.push(selections[i])
-        col.push(colors[i])
-        cl.push(contrastLimits[i])
-      }
-    }
-    return { selections: sel, colors: col, contrastLimits: cl, visible: sel.map(() => true) }
-  }, [selections, colors, contrastLimits, channelsVisible])
+  // What we hand to Viv: the *loaded slot set* (not just the visible channels),
+  // with Viv's `channelsVisible` shader uniform hiding the off ones. Because
+  // `selections` keys Viv's tile cache (updateTriggers.getTileData =
+  // [loader, selections]), keeping it stable across visibility toggles makes a
+  // toggle a shader-only update — no reloadAll(), no blank tiles refilling.
+  // `selections` (and the tile refetch) only changes when a new channel is
+  // loaded into a slot.
+  //
+  // `loadedSlots` also guards the one-frame window right after an image swap,
+  // where the layout effect has cleared `selections` but `loadedChannels` hasn't
+  // repopulated yet — it drops any slot index that's out of range so all four
+  // arrays stay the same length (Viv requires that).
+  //
+  // Split into independent memos so a contrast/color tweak doesn't rebuild the
+  // `selections` array: a fresh reference there (even with identical contents)
+  // would trip the cache trigger and force a full grid refetch.
+  const loadedSlots = useMemo(
+    () => loadedChannels.filter((i) => i < selections.length),
+    [loadedChannels, selections],
+  )
+  const activeSelections = useMemo(
+    () => loadedSlots.map((i) => selections[i]),
+    [loadedSlots, selections],
+  )
+  const activeColors = useMemo(
+    () => loadedSlots.map((i) => colors[i]),
+    [loadedSlots, colors],
+  )
+  const activeContrastLimits = useMemo(
+    () => loadedSlots.map((i) => contrastLimits[i]),
+    [loadedSlots, contrastLimits],
+  )
+  const activeVisible = useMemo(
+    () => loadedSlots.map((i) => channelsVisible[i] ?? false),
+    [loadedSlots, channelsVisible],
+  )
 
-  const activeCount = active.selections.length
+  // What the user sees as "on" — drives the N/MAX cap label and toggle gating
+  // in the controls. Counts visible channels, not loaded slots.
+  const activeCount = channelsVisible.reduce((n, v) => (v ? n + 1 : n), 0)
   const hasImage = image !== null
 
   const isPaneDrag = (e: React.DragEvent) =>
@@ -772,10 +853,10 @@ export function Pane(props: {
           // path (layer diff finalizes individual layers cleanly), avoiding
           // the broken full-teardown path.
           loader={activeLoader}
-          contrastLimits={active.contrastLimits}
-          colors={active.colors}
-          channelsVisible={active.visible}
-          selections={active.selections}
+          contrastLimits={activeContrastLimits}
+          colors={activeColors}
+          channelsVisible={activeVisible}
+          selections={activeSelections}
           height={dims.height}
           width={dims.width}
           initialViewState={initialViewState}

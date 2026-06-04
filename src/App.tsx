@@ -322,12 +322,26 @@ export default function App() {
         (imageFiles.length === segmentationFiles.length ? segmentationFiles[fileIndex] : undefined) ??
         (imageFiles.length === 1 ? segmentationFiles[0] : undefined)
 
+      // Drag-dropped / file-picked images arrive as Blob-backed File objects.
+      // Reading tiles out of those goes through the browser's FileReader, which
+      // Chromium serializes per file — so at high zoom tiles trickle in one at a
+      // time (measured: ~1 effective concurrent read with the decode pool idle).
+      // Electron tags local files with an absolute `.path`, so we re-route them
+      // through the same viv-file:// streaming source the menu uses: that adds
+      // GeoTIFF's BlockedSource (block cache + batched range reads) and lets the
+      // worker pool actually parallelize. Files without a path (non-Electron or
+      // unusual sources) fall back to the Blob path.
+      const toImageSource = (file: File): TiffSource => {
+        const path = (file as { path?: string }).path
+        return path ? { url: pathToLocalUrl(path), name: file.name } : file
+      }
+
       const next = [...prev]
       const slice = next[idx].flex / imageFiles.length
       next[idx] = {
         ...next[idx],
         flex: slice,
-        pendingFile: imageFiles[0],
+        pendingFile: toImageSource(imageFiles[0]),
         pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
       }
       for (let i = 1; i < imageFiles.length; i++) {
@@ -336,7 +350,7 @@ export default function App() {
           image: null,
           viewState: null,
           flex: slice,
-          pendingFile: imageFiles[i],
+          pendingFile: toImageSource(imageFiles[i]),
           pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
           isMirror: false,
         })
