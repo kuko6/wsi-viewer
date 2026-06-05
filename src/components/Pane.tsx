@@ -191,6 +191,7 @@ export function Pane(props: {
   const [freehandMode, setFreehandMode] = useState(false)
   const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
   const [selectedRoiId, setSelectedRoiId] = useState<string | null>(null)
+  const [canUndoRoiAction, setCanUndoRoiAction] = useState(false)
   const [histograms, setHistograms] = useState<(ChannelHistogram | null)[]>([])
   const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
   const [roiHistogramModal, setRoiHistogramModal] =
@@ -267,6 +268,11 @@ export function Pane(props: {
   useEffect(() => {
     selectedRoiIdRef.current = selectedRoiId
   }, [selectedRoiId])
+
+  const pushRoiUndoAction = useCallback((action: RoiUndoAction) => {
+    roiUndoRef.current.push(action)
+    setCanUndoRoiAction(true)
+  }, [])
 
   // When `segmentation` is swapped to a different one (or to null, including on
   // pane unmount), release the *previous* one's binary buffers. deck.gl's
@@ -352,6 +358,7 @@ export function Pane(props: {
     setRoiHistogramModal(null)
     setRoiModalHistogram(null)
     roiUndoRef.current = []
+    setCanUndoRoiAction(false)
     roiCounterRef.current = 1
     if (!image) {
       setSelections([])
@@ -756,10 +763,10 @@ export function Pane(props: {
         visibleChannels: visibleChannelIndices,
       },
     }
-    roiUndoRef.current.push({ type: 'create', roi, previousSelectedRoiId })
+    pushRoiUndoAction({ type: 'create', roi, previousSelectedRoiId })
     setRois((prev) => [...prev, roi])
     setSelectedRoiId(id)
-  }, [paneId, selectedRoiId, visibleChannelIndices])
+  }, [paneId, pushRoiUndoAction, selectedRoiId, visibleChannelIndices])
 
   // Selecting an ROI from the sidebar list pops the floating RoiInspector;
   // clear any picked cell so its inspector (same bottom-left slot) doesn't
@@ -778,15 +785,16 @@ export function Pane(props: {
   const deleteRoi = useCallback((id: string) => {
     const index = rois.findIndex((roi) => roi.id === id)
     if (index < 0) return
-    roiUndoRef.current.push({ type: 'delete', roi: rois[index], index })
+    pushRoiUndoAction({ type: 'delete', roi: rois[index], index })
     setRois((prev) => prev.filter((roi) => roi.id !== id))
     setSelectedRoiId((prev) => (prev === id ? null : prev))
     setRoiHistogramModal((prev) => (prev?.roiId === id ? null : prev))
-  }, [rois])
+  }, [pushRoiUndoAction, rois])
 
   const undoLastRoiAction = useCallback(() => {
     const action = roiUndoRef.current.pop()
     if (!action) return
+    setCanUndoRoiAction(roiUndoRef.current.length > 0)
     if (action.type === 'create') {
       setRois((prev) => prev.filter((roi) => roi.id !== action.roi.id))
       setSelectedRoiId(action.previousSelectedRoiId)
@@ -830,7 +838,7 @@ export function Pane(props: {
             visibleChannels: visibleChannelIndices,
           },
         }
-        roiUndoRef.current.push({ type: 'create', roi: copy, previousSelectedRoiId })
+        pushRoiUndoAction({ type: 'create', roi: copy, previousSelectedRoiId })
         previousSelectedRoiId = copy.id
         additions.push(copy)
       }
@@ -838,7 +846,7 @@ export function Pane(props: {
       setRois((prev) => [...prev, ...additions])
       setSelectedRoiId(additions[additions.length - 1].id)
     },
-    [image, paneId, visibleChannelIndices],
+    [image, paneId, pushRoiUndoAction, visibleChannelIndices],
   )
 
   // Consume the one-shot copy handed down by App when another pane copies its
@@ -949,6 +957,11 @@ export function Pane(props: {
         undoLastRoiAction()
         return
       }
+      if (command && !event.shiftKey && event.altKey && key === 'z') {
+        event.preventDefault()
+        undoLastRoiAction()
+        return
+      }
       if (command && !event.shiftKey && !event.altKey && key === 'c') {
         // Only intercept the copy when there's a selected ROI with visible
         // channels to read; otherwise leave the OS copy (e.g. of a text
@@ -957,6 +970,30 @@ export function Pane(props: {
           event.preventDefault()
           void copySelectedRoiHistogramCsv()
         }
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'c') {
+        if (selectedRoiId && visibleChannelIndices.length > 0) {
+          event.preventDefault()
+          void copySelectedRoiHistogramCsv()
+        }
+        return
+      }
+      if (command && !event.shiftKey && event.altKey && key === 'c') {
+        if (rois.length > 0 && canCopyRois) {
+          event.preventDefault()
+          copyRoisToOtherPanes()
+        }
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'f') {
+        event.preventDefault()
+        setFreehandModeActive(!freehandMode)
+        return
+      }
+      if (!command && event.shiftKey && !event.altKey && event.key === 'Delete' && selectedRoiId) {
+        event.preventDefault()
+        deleteRoi(selectedRoiId)
         return
       }
       if (command || event.altKey || event.shiftKey) return
@@ -988,10 +1025,13 @@ export function Pane(props: {
     }
   }, [
     copySelectedRoiHistogramCsv,
+    copyRoisToOtherPanes,
     deleteRoi,
+    canCopyRois,
     freehandMode,
     image,
     isActive,
+    rois.length,
     selectedRoiId,
     visibleChannelIndices,
     setFreehandModeActive,
@@ -1025,6 +1065,17 @@ export function Pane(props: {
     return () => offType()
   }, [image, downcastEnabled, canDowncast, toggleDowncast])
 
+  const selectedRoiMenuChannels = useMemo(() => {
+    const roi = selectedRoiId
+      ? rois.find((candidate) => candidate.id === selectedRoiId)
+      : null
+    if (roi?.quantification.status !== 'complete') return []
+    return roi.quantification.channels.map((channel) => ({
+      channelIndex: channel.channelIndex,
+      channelName: channel.channelName,
+    }))
+  }, [rois, selectedRoiId])
+
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
   // the native menu's checkmarks and enabled states stay current.
@@ -1034,11 +1085,32 @@ export function Pane(props: {
       hasSegmentation: segmentation !== null,
       downcastEnabled,
       canDowncast,
+      freehandMode,
+      hasRois: rois.length > 0,
+      hasSelectedRoi: selectedRoiId !== null,
+      canCopyRoisToPanes: canCopyRois,
+      canUndoRoiAction,
+      canCopySelectedRoiHistogram:
+        image !== null && selectedRoiId !== null && visibleChannelIndices.length > 0,
+      selectedRoiChannels: selectedRoiMenuChannels,
     })
     return () => {
       removePaneMenuState(paneId)
     }
-  }, [paneId, image, segmentation, downcastEnabled, canDowncast])
+  }, [
+    paneId,
+    image,
+    segmentation,
+    downcastEnabled,
+    canDowncast,
+    freehandMode,
+    rois.length,
+    selectedRoiId,
+    canCopyRois,
+    canUndoRoiAction,
+    selectedRoiMenuChannels,
+    visibleChannelIndices.length,
+  ])
 
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
@@ -1072,6 +1144,69 @@ export function Pane(props: {
     setRoiModalHistogram(null)
     setRoiHistogramModal({ roiId, channelIndex })
   }, [])
+
+  useEffect(() => {
+    const offFreehand = onMenuEvent('set-freehand-mode', (active) => {
+      if (!isActiveRef.current || !image) return
+      setFreehandModeActive(active)
+    })
+    const offUndo = onMenuEvent('undo-roi-action', () => {
+      if (!isActiveRef.current) return
+      undoLastRoiAction()
+    })
+    const offDelete = onMenuEvent('delete-selected-roi', () => {
+      if (!isActiveRef.current) return
+      const selected = selectedRoiIdRef.current
+      if (selected) deleteRoi(selected)
+    })
+    const offClearSelection = onMenuEvent('clear-roi-selection', () => {
+      if (!isActiveRef.current) return
+      setSelectedRoiId(null)
+    })
+    const offCopyHistogram = onMenuEvent('copy-selected-roi-histogram', () => {
+      if (!isActiveRef.current) return
+      void copySelectedRoiHistogramCsv()
+    })
+    const offCopyChannelHistogram = onMenuEvent(
+      'copy-selected-roi-channel-histogram',
+      (channelIndex) => {
+        if (!isActiveRef.current) return
+        const selected = selectedRoiIdRef.current
+        if (selected) void copyRoiHistogramCsv(selected, channelIndex)
+      },
+    )
+    const offOpenChannelHistogram = onMenuEvent(
+      'open-selected-roi-channel-histogram',
+      (channelIndex) => {
+        if (!isActiveRef.current) return
+        const selected = selectedRoiIdRef.current
+        if (selected) openRoiHistogramModal(selected, channelIndex)
+      },
+    )
+    const offCopyToPanes = onMenuEvent('copy-rois-to-panes', () => {
+      if (!isActiveRef.current || roisRef.current.length === 0) return
+      copyRoisToOtherPanes()
+    })
+    return () => {
+      offFreehand()
+      offUndo()
+      offDelete()
+      offClearSelection()
+      offCopyHistogram()
+      offCopyChannelHistogram()
+      offOpenChannelHistogram()
+      offCopyToPanes()
+    }
+  }, [
+    copyRoiHistogramCsv,
+    copyRoisToOtherPanes,
+    copySelectedRoiHistogramCsv,
+    deleteRoi,
+    image,
+    openRoiHistogramModal,
+    setFreehandModeActive,
+    undoLastRoiAction,
+  ])
 
   // Cache for full-res histograms: keyed by channel index, scoped to the
   // current activeLoader. Cleared whenever the loader identity changes

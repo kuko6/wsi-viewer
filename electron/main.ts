@@ -45,6 +45,16 @@ type RendererMenuState = {
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  freehandMode: boolean
+  hasRois: boolean
+  hasSelectedRoi: boolean
+  canCopyRoisToPanes: boolean
+  canUndoRoiAction: boolean
+  canCopySelectedRoiHistogram: boolean
+  selectedRoiChannels: {
+    channelIndex: number
+    channelName: string
+  }[]
   canClosePane: boolean
   canMirror: boolean
   canLink: boolean
@@ -55,6 +65,13 @@ let menuState: RendererMenuState = {
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
+  freehandMode: false,
+  hasRois: false,
+  hasSelectedRoi: false,
+  canCopyRoisToPanes: false,
+  canUndoRoiAction: false,
+  canCopySelectedRoiHistogram: false,
+  selectedRoiChannels: [],
   canClosePane: false,
   canMirror: false,
   canLink: false,
@@ -77,6 +94,27 @@ async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
 function buildMenu() {
   const isMac = process.platform === 'darwin'
   const template: MenuItemConstructorOptions[] = []
+  const selectedRoiChannelItems: MenuItemConstructorOptions[] =
+    menuState.selectedRoiChannels.length > 0
+      ? menuState.selectedRoiChannels.flatMap((channel) => [
+          {
+            label: `Copy ${channel.channelName}`,
+            click: () =>
+              win?.webContents.send(
+                'menu:copy-selected-roi-channel-histogram',
+                channel.channelIndex,
+              ),
+          },
+          {
+            label: `Open ${channel.channelName} Histogram`,
+            click: () =>
+              win?.webContents.send(
+                'menu:open-selected-roi-channel-histogram',
+                channel.channelIndex,
+              ),
+          },
+        ])
+      : [{ label: 'No quantified channels', enabled: false }]
 
   if (isMac) {
     template.push({
@@ -147,6 +185,56 @@ function buildMenu() {
             click: () => win?.webContents.send('menu:set-type', 'uint16'),
           },
         ],
+      },
+    ],
+  })
+
+  template.push({
+    label: 'Annotations',
+    submenu: [
+      {
+        label: 'Freehand ROI Tool',
+        type: 'checkbox',
+        accelerator: 'CmdOrCtrl+Shift+F',
+        checked: menuState.freehandMode,
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:set-freehand-mode', !menuState.freehandMode),
+      },
+      { type: 'separator' },
+      {
+        label: 'Undo Annotation Change',
+        accelerator: 'CmdOrCtrl+Alt+Z',
+        enabled: menuState.canUndoRoiAction,
+        click: () => win?.webContents.send('menu:undo-roi-action'),
+      },
+      {
+        label: 'Delete Selected ROI',
+        accelerator: 'Shift+Delete',
+        enabled: menuState.hasSelectedRoi,
+        click: () => win?.webContents.send('menu:delete-selected-roi'),
+      },
+      {
+        label: 'Clear ROI Selection',
+        enabled: menuState.hasSelectedRoi,
+        click: () => win?.webContents.send('menu:clear-roi-selection'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Copy Selected ROI Histogram',
+        accelerator: 'CmdOrCtrl+C',
+        enabled: menuState.canCopySelectedRoiHistogram,
+        click: () => win?.webContents.send('menu:copy-selected-roi-histogram'),
+      },
+      {
+        label: 'Selected ROI Channel Histograms',
+        enabled: menuState.selectedRoiChannels.length > 0,
+        submenu: selectedRoiChannelItems,
+      },
+      {
+        label: 'Copy ROIs to Other Panes',
+        accelerator: 'CmdOrCtrl+Alt+C',
+        enabled: menuState.hasRois && menuState.canCopyRoisToPanes,
+        click: () => win?.webContents.send('menu:copy-rois-to-panes'),
       },
     ],
   })

@@ -4,22 +4,32 @@
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
 //     'menu:set-type' / 'menu:split' / 'menu:mirror' / 'menu:match-to-first' /
-//     'menu:toggle-sync'. These are re-emitted on a local EventTarget so
+//     'menu:toggle-sync' plus annotation commands. These are re-emitted on a local EventTarget so
 //     multiple React components can subscribe without each touching
 //     ipcRenderer directly.
 //   * renderer → main: menu state for the *active* pane (hasImage /
-//     hasSegmentation / downcastEnabled / canDowncast) plus app-global flags
-//     (canClosePane / canLink / synchronized). Each pane reports its own slice
-//     via `reportPaneMenuState`; the App reports which pane is active via
-//     `reportActivePane`. publish() then surfaces only the active pane's
-//     state so pane-scoped menu items (Image ▸ Type, Close Image, …) target
-//     the right pane.
+//     hasSegmentation / downcastEnabled / canDowncast / annotation state) plus
+//     app-global flags (canClosePane / canLink / synchronized). Each pane
+//     reports its own slice via `reportPaneMenuState`; the App reports which
+//     pane is active via `reportActivePane`. publish() then surfaces only the
+//     active pane's state so pane-scoped menu items (Image ▸ Type, Close Image,
+//     Annotations ▸ …) target the right pane.
 
 type PaneMenuState = {
   hasImage: boolean
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  freehandMode: boolean
+  hasRois: boolean
+  hasSelectedRoi: boolean
+  canCopyRoisToPanes: boolean
+  canUndoRoiAction: boolean
+  canCopySelectedRoiHistogram: boolean
+  selectedRoiChannels: {
+    channelIndex: number
+    channelName: string
+  }[]
 }
 
 const paneStates = new Map<string, PaneMenuState>()
@@ -35,6 +45,13 @@ function publish() {
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
     canDowncast: active?.canDowncast ?? false,
+    freehandMode: active?.freehandMode ?? false,
+    hasRois: active?.hasRois ?? false,
+    hasSelectedRoi: active?.hasSelectedRoi ?? false,
+    canCopyRoisToPanes: active?.canCopyRoisToPanes ?? false,
+    canUndoRoiAction: active?.canUndoRoiAction ?? false,
+    canCopySelectedRoiHistogram: active?.canCopySelectedRoiHistogram ?? false,
+    selectedRoiChannels: active?.selectedRoiChannels ?? [],
     canClosePane: appCanClosePane,
     canMirror: active?.hasImage ?? false,
     canLink: appCanLink,
@@ -114,6 +131,30 @@ ipc?.on('menu:match-to-first', () => {
 ipc?.on('menu:toggle-sync', () => {
   target.dispatchEvent(new Event('toggle-sync'))
 })
+ipc?.on('menu:set-freehand-mode', (_e: unknown, active: boolean) => {
+  target.dispatchEvent(new CustomEvent('set-freehand-mode', { detail: active }))
+})
+ipc?.on('menu:undo-roi-action', () => {
+  target.dispatchEvent(new Event('undo-roi-action'))
+})
+ipc?.on('menu:delete-selected-roi', () => {
+  target.dispatchEvent(new Event('delete-selected-roi'))
+})
+ipc?.on('menu:clear-roi-selection', () => {
+  target.dispatchEvent(new Event('clear-roi-selection'))
+})
+ipc?.on('menu:copy-selected-roi-histogram', () => {
+  target.dispatchEvent(new Event('copy-selected-roi-histogram'))
+})
+ipc?.on('menu:copy-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('copy-selected-roi-channel-histogram', { detail: channelIndex }))
+})
+ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
+})
+ipc?.on('menu:copy-rois-to-panes', () => {
+  target.dispatchEvent(new Event('copy-rois-to-panes'))
+})
 
 export type MenuEventMap = {
   'open-image': string
@@ -126,6 +167,14 @@ export type MenuEventMap = {
   'mirror': void
   'match-to-first': void
   'toggle-sync': void
+  'set-freehand-mode': boolean
+  'undo-roi-action': void
+  'delete-selected-roi': void
+  'clear-roi-selection': void
+  'copy-selected-roi-histogram': void
+  'copy-selected-roi-channel-histogram': number
+  'open-selected-roi-channel-histogram': number
+  'copy-rois-to-panes': void
 }
 
 export function onMenuEvent<K extends keyof MenuEventMap>(
