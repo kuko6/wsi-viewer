@@ -1,6 +1,22 @@
-import { app, BrowserWindow } from "electron";
+import { protocol, ipcMain, app, BrowserWindow, Menu, dialog } from "electron";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "viv-file",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      corsEnabled: true
+    }
+  }
+]);
 const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
 process.env.APP_ROOT = path.join(__dirname$1, "..");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
@@ -8,6 +24,148 @@ const MAIN_DIST = path.join(process.env.APP_ROOT, "dist-electron");
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, "public") : RENDERER_DIST;
 let win;
+let menuState = {
+  hasImage: false,
+  hasSegmentation: false,
+  downcastEnabled: false,
+  canDowncast: false,
+  canClosePane: false,
+  canMirror: false,
+  canLink: false,
+  synchronized: false
+};
+const IMAGE_FILTERS = [{ name: "TIFF / OME-TIFF", extensions: ["tif", "tiff", "ome.tif", "ome.tiff"] }];
+const SEGMENTATION_FILTERS = [{ name: "GeoJSON", extensions: ["geojson", "json"] }];
+async function pickAndSend(channel, filters) {
+  if (!win) return;
+  const result = await dialog.showOpenDialog(win, {
+    properties: ["openFile"],
+    filters
+  });
+  if (result.canceled || result.filePaths.length === 0) return;
+  win.webContents.send(channel, result.filePaths[0]);
+}
+function buildMenu() {
+  const isMac = process.platform === "darwin";
+  const template = [];
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" }
+      ]
+    });
+  }
+  template.push({
+    label: "File",
+    submenu: [
+      {
+        label: "Open Image…",
+        accelerator: "CmdOrCtrl+O",
+        click: () => pickAndSend("menu:open-image", IMAGE_FILTERS)
+      },
+      {
+        label: "Open Segmentation…",
+        accelerator: "CmdOrCtrl+Shift+O",
+        enabled: menuState.hasImage,
+        click: () => pickAndSend("menu:open-segmentation", SEGMENTATION_FILTERS)
+      },
+      {
+        label: "Close Segmentation",
+        enabled: menuState.hasSegmentation,
+        click: () => win == null ? void 0 : win.webContents.send("menu:close-segmentation")
+      },
+      { type: "separator" },
+      {
+        label: "Close Image",
+        accelerator: "CmdOrCtrl+W",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:close-image")
+      },
+      { type: "separator" },
+      isMac ? { role: "close" } : { role: "quit" }
+    ]
+  });
+  template.push({
+    label: "Image",
+    submenu: [
+      {
+        label: "Type",
+        submenu: [
+          {
+            label: "8-bit",
+            type: "radio",
+            checked: menuState.downcastEnabled,
+            enabled: menuState.hasImage && (menuState.canDowncast || menuState.downcastEnabled),
+            click: () => win == null ? void 0 : win.webContents.send("menu:set-type", "uint8")
+          },
+          {
+            label: "16-bit",
+            type: "radio",
+            checked: !menuState.downcastEnabled,
+            enabled: menuState.hasImage,
+            click: () => win == null ? void 0 : win.webContents.send("menu:set-type", "uint16")
+          }
+        ]
+      }
+    ]
+  });
+  template.push({
+    label: "Pane",
+    submenu: [
+      {
+        label: "Split Right",
+        accelerator: "CmdOrCtrl+\\",
+        click: () => win == null ? void 0 : win.webContents.send("menu:split")
+      },
+      {
+        label: "Mirror to New Pane",
+        accelerator: "CmdOrCtrl+Shift+M",
+        enabled: menuState.canMirror,
+        click: () => win == null ? void 0 : win.webContents.send("menu:mirror")
+      },
+      { type: "separator" },
+      {
+        label: "Match to First",
+        enabled: menuState.canLink,
+        click: () => win == null ? void 0 : win.webContents.send("menu:match-to-first")
+      },
+      {
+        label: "Synchronize Movement",
+        type: "checkbox",
+        checked: menuState.synchronized,
+        enabled: menuState.canLink,
+        click: () => win == null ? void 0 : win.webContents.send("menu:toggle-sync")
+      },
+      { type: "separator" },
+      {
+        label: "Close Pane",
+        accelerator: "CmdOrCtrl+Shift+W",
+        enabled: menuState.canClosePane,
+        click: () => win == null ? void 0 : win.webContents.send("menu:close-pane")
+      }
+    ]
+  });
+  template.push({
+    label: "View",
+    submenu: [
+      { role: "reload" },
+      { role: "toggleDevTools" },
+      { type: "separator" },
+      { role: "togglefullscreen" }
+    ]
+  });
+  template.push({ role: "windowMenu" });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 function createWindow() {
   win = new BrowserWindow({
     width: 1200,
@@ -37,6 +195,10 @@ function createWindow() {
     win.loadFile(path.join(RENDERER_DIST, "index.html"));
   }
 }
+ipcMain.on("menu:state", (_event, state) => {
+  menuState = { ...menuState, ...state };
+  buildMenu();
+});
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
@@ -48,7 +210,50 @@ app.on("activate", () => {
     createWindow();
   }
 });
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  protocol.handle("viv-file", async (request) => {
+    const filePath = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    let fileSize;
+    try {
+      fileSize = (await stat(filePath)).size;
+    } catch {
+      console.warn("[viv-file] not found:", filePath);
+      return new Response("Not found", { status: 404 });
+    }
+    const rangeHeader = request.headers.get("Range");
+    const baseHeaders = {
+      "Accept-Ranges": "bytes",
+      "Content-Type": "application/octet-stream"
+    };
+    if (rangeHeader) {
+      const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+      const start = m && m[1] ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? parseInt(m[2], 10) : fileSize - 1;
+      if (start > end || start >= fileSize) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${fileSize}` }
+        });
+      }
+      const stream2 = createReadStream(filePath, { start, end });
+      return new Response(Readable.toWeb(stream2), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+          "Content-Length": String(end - start + 1)
+        }
+      });
+    }
+    const stream = createReadStream(filePath);
+    return new Response(Readable.toWeb(stream), {
+      status: 200,
+      headers: { ...baseHeaders, "Content-Length": String(fileSize) }
+    });
+  });
+  buildMenu();
+  createWindow();
+});
 export {
   MAIN_DIST,
   RENDERER_DIST,

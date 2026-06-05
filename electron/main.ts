@@ -1,6 +1,27 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Menu, MenuItemConstructorOptions, dialog, ipcMain, protocol } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+
+// Must be called before app.whenReady, hence top-level. The privileges let
+// the renderer hit viv-file:// URLs through fetch() and GeoTIFF.js's Range
+// requests — same behavior as a remote URL, but the handler streams from
+// disk.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'viv-file',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+])
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -13,6 +34,174 @@ export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST
 
 let win: BrowserWindow | null
+
+// Mirror of what the renderer reports via 'menu:state'. The menu is rebuilt
+// from this object every time it changes so checkmarks and enabled/disabled
+// stay in sync with the loaded image / segmentation.
+// All fields except canClosePane describe the *active* pane (the one the user
+// last clicked), so pane-scoped actions like Image ▸ Type apply to it alone.
+type RendererMenuState = {
+  hasImage: boolean
+  hasSegmentation: boolean
+  downcastEnabled: boolean
+  canDowncast: boolean
+  canClosePane: boolean
+  canMirror: boolean
+  canLink: boolean
+  synchronized: boolean
+}
+let menuState: RendererMenuState = {
+  hasImage: false,
+  hasSegmentation: false,
+  downcastEnabled: false,
+  canDowncast: false,
+  canClosePane: false,
+  canMirror: false,
+  canLink: false,
+  synchronized: false,
+}
+
+const IMAGE_FILTERS = [{ name: 'TIFF / OME-TIFF', extensions: ['tif', 'tiff', 'ome.tif', 'ome.tiff'] }]
+const SEGMENTATION_FILTERS = [{ name: 'GeoJSON', extensions: ['geojson', 'json'] }]
+
+async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
+  if (!win) return
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openFile'],
+    filters,
+  })
+  if (result.canceled || result.filePaths.length === 0) return
+  win.webContents.send(channel, result.filePaths[0])
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin'
+  const template: MenuItemConstructorOptions[] = []
+
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    })
+  }
+
+  template.push({
+    label: 'File',
+    submenu: [
+      {
+        label: 'Open Image…',
+        accelerator: 'CmdOrCtrl+O',
+        click: () => pickAndSend('menu:open-image', IMAGE_FILTERS),
+      },
+      {
+        label: 'Open Segmentation…',
+        accelerator: 'CmdOrCtrl+Shift+O',
+        enabled: menuState.hasImage,
+        click: () => pickAndSend('menu:open-segmentation', SEGMENTATION_FILTERS),
+      },
+      {
+        label: 'Close Segmentation',
+        enabled: menuState.hasSegmentation,
+        click: () => win?.webContents.send('menu:close-segmentation'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Close Image',
+        accelerator: 'CmdOrCtrl+W',
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:close-image'),
+      },
+      { type: 'separator' },
+      isMac ? { role: 'close' } : { role: 'quit' },
+    ],
+  })
+
+  template.push({
+    label: 'Image',
+    submenu: [
+      {
+        label: 'Type',
+        submenu: [
+          {
+            label: '8-bit',
+            type: 'radio',
+            checked: menuState.downcastEnabled,
+            enabled: menuState.hasImage && (menuState.canDowncast || menuState.downcastEnabled),
+            click: () => win?.webContents.send('menu:set-type', 'uint8'),
+          },
+          {
+            label: '16-bit',
+            type: 'radio',
+            checked: !menuState.downcastEnabled,
+            enabled: menuState.hasImage,
+            click: () => win?.webContents.send('menu:set-type', 'uint16'),
+          },
+        ],
+      },
+    ],
+  })
+
+  template.push({
+    label: 'Pane',
+    submenu: [
+      {
+        label: 'Split Right',
+        accelerator: 'CmdOrCtrl+\\',
+        click: () => win?.webContents.send('menu:split'),
+      },
+      {
+        label: 'Mirror to New Pane',
+        accelerator: 'CmdOrCtrl+Shift+M',
+        enabled: menuState.canMirror,
+        click: () => win?.webContents.send('menu:mirror'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Match to First',
+        enabled: menuState.canLink,
+        click: () => win?.webContents.send('menu:match-to-first'),
+      },
+      {
+        label: 'Synchronize Movement',
+        type: 'checkbox',
+        checked: menuState.synchronized,
+        enabled: menuState.canLink,
+        click: () => win?.webContents.send('menu:toggle-sync'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Close Pane',
+        accelerator: 'CmdOrCtrl+Shift+W',
+        enabled: menuState.canClosePane,
+        click: () => win?.webContents.send('menu:close-pane'),
+      },
+    ],
+  })
+
+  template.push({
+    label: 'View',
+    submenu: [
+      { role: 'reload' },
+      { role: 'toggleDevTools' },
+      { type: 'separator' },
+      { role: 'togglefullscreen' },
+    ],
+  })
+
+  template.push({ role: 'windowMenu' })
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -48,6 +237,15 @@ function createWindow() {
   }
 }
 
+// Renderer pushes its current image/segmentation/type state here whenever it
+// changes; we rebuild the menu so accelerators, checkmarks, and enabled
+// states reflect the truth without per-item polling.
+ipcMain.on('menu:state', (_event, state: Partial<RendererMenuState>) => {
+  menuState = { ...menuState, ...state }
+  buildMenu()
+})
+
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
@@ -61,4 +259,60 @@ app.on('activate', () => {
   }
 })
 
-app.whenReady().then(createWindow)
+app.whenReady().then(() => {
+  protocol.handle('viv-file', async (request) => {
+    // Stream the file straight off disk, honoring Range requests so
+    // GeoTIFF.js / loadOmeTiff lazily pull only the bytes they need (IFDs +
+    // visible tiles) instead of forcing a full read. This is what makes
+    // menu-opened files as fast as drag-dropped ones. We do it with fs
+    // directly rather than net.fetch('file://') because the latter returns
+    // ERR_FILE_NOT_FOUND for these URLs.
+    // URL shape is viv-file://local/<encodeURIComponent(absPath)>. The path
+    // is a single opaque segment (slashes were %2F-encoded) so we just strip
+    // the leading slash and decode to recover the original absolute path.
+    const filePath = decodeURIComponent(new URL(request.url).pathname.slice(1))
+
+    let fileSize: number
+    try {
+      fileSize = (await stat(filePath)).size
+    } catch {
+      console.warn('[viv-file] not found:', filePath)
+      return new Response('Not found', { status: 404 })
+    }
+
+    const rangeHeader = request.headers.get('Range')
+    const baseHeaders: Record<string, string> = {
+      'Accept-Ranges': 'bytes',
+      'Content-Type': 'application/octet-stream',
+    }
+
+    if (rangeHeader) {
+      const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader)
+      const start = m && m[1] ? parseInt(m[1], 10) : 0
+      const end = m && m[2] ? parseInt(m[2], 10) : fileSize - 1
+      if (start > end || start >= fileSize) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${fileSize}` },
+        })
+      }
+      const stream = createReadStream(filePath, { start, end })
+      return new Response(Readable.toWeb(stream) as ReadableStream, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+          'Content-Length': String(end - start + 1),
+        },
+      })
+    }
+
+    const stream = createReadStream(filePath)
+    return new Response(Readable.toWeb(stream) as ReadableStream, {
+      status: 200,
+      headers: { ...baseHeaders, 'Content-Length': String(fileSize) },
+    })
+  })
+  buildMenu()
+  createWindow()
+})

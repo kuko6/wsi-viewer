@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
@@ -12,12 +12,13 @@ import type {
 } from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
-import { loadAnyTiff } from '../lib/loaders'
+import { loadAnyTiff, type TiffSource } from '../lib/loaders'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
   DEFAULT_SEGMENTATION_COLOR,
   enumerateSegmentationClasses,
   loadGeoJsonSegmentation,
+  type SegmentationSource,
 } from '../lib/geojson'
 import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
 import {
@@ -26,6 +27,11 @@ import {
   histogramToCsv,
   type ChannelHistogram,
 } from '../lib/histogram'
+import {
+  onMenuEvent,
+  removePaneMenuState,
+  reportPaneMenuState,
+} from '../lib/menuBridge'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -41,8 +47,13 @@ export function Pane(props: {
   paneLabel: string | null
   viewState: any | null
   flex: number
-  pendingFile?: File
-  pendingSegmentationFile?: File
+  // Whether this pane is the active (last-clicked) one, and whether to show
+  // the active highlight at all (suppressed when there's only one pane).
+  isActive: boolean
+  showActive: boolean
+  onActivate: () => void
+  pendingFile?: TiffSource
+  pendingSegmentationFile?: SegmentationSource
   onLoadFiles: (files: File[]) => void
   onPendingFileConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
@@ -60,6 +71,9 @@ export function Pane(props: {
     paneLabel,
     viewState,
     flex,
+    isActive,
+    showActive,
+    onActivate,
     pendingFile,
     pendingSegmentationFile,
     onLoadFiles,
@@ -76,6 +90,14 @@ export function Pane(props: {
   const [colors, setColors] = useState<[number, number, number][]>([])
   const [contrastLimits, setContrastLimits] = useState<[number, number][]>([])
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
+  // The channels actually handed to Viv (its "loaded slots"). Held stable
+  // across visibility toggles: hiding a channel leaves its slot in place and
+  // only flips `channelsVisible`, which is a shader uniform — so Viv does an
+  // in-place update instead of a tile reload. A slot is added the first time a
+  // channel is shown and only evicted when a brand-new channel needs room past
+  // MAX_VIV_CHANNELS. This is what stops the blank-tile refill on toggle: see
+  // toggleChannel and the active* memos below.
+  const [loadedChannels, setLoadedChannels] = useState<number[]>([])
   const [renderTime, setRenderTime] = useState<number | null>(null)
   const [segmentation, setSegmentation] = useState<LoadedSegmentation | null>(null)
   const [segmentationVisible, setSegmentationVisible] = useState(true)
@@ -112,6 +134,10 @@ export function Pane(props: {
   const [segmentationError, setSegmentationError] = useState<string | null>(null)
   const [segmentationLoading, setSegmentationLoading] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  // True only during the brief teardown gap of an image *replace* (see
+  // loadFile): the image is momentarily null but we don't want the empty-pane
+  // dropzone to flash — the gap should read as a normal load transition.
+  const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [reorderTarget, setReorderTarget] = useState(false)
@@ -130,6 +156,18 @@ export function Pane(props: {
   useEffect(() => {
     downcastEnabledRef.current = downcastEnabled
   }, [downcastEnabled])
+
+  // toggleChannel reads the current visibility + loaded-slot sets through refs
+  // so its identity stays stable for the memoized controls (no resubscribe per
+  // toggle), while still deciding based on up-to-date values.
+  const channelsVisibleRef = useRef(channelsVisible)
+  const loadedChannelsRef = useRef(loadedChannels)
+  useEffect(() => {
+    channelsVisibleRef.current = channelsVisible
+  }, [channelsVisible])
+  useEffect(() => {
+    loadedChannelsRef.current = loadedChannels
+  }, [loadedChannels])
 
   // When `segmentation` is swapped to a different one (or to null, including on
   // pane unmount), release the *previous* one's binary buffers. deck.gl's
@@ -187,6 +225,26 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialViewState])
 
+  // Force the image tiles to clear for one frame when the image identity
+  // changes. Our viewer is a persistent mount (see LowDprViewer mount comment),
+  // so replacing the image is a deck.gl layer *diff*, not a remount. Viv's image
+  // layer uses refinementStrategy 'best-available' (opacity 1), which keeps
+  // painting the previous loader's cached tiles until the new ones arrive — and
+  // when the replacement image is the same size, the viewport never changes, so
+  // deck.gl can skip the repaint and leave the old image on screen until a zoom
+  // nudge. Emptying `selections` makes MultiscaleImageLayer.getTileData
+  // short-circuit to null, dropping the stale tiles; the reinit effect below
+  // then repopulates selections, forcing a fresh fetch against the new loader.
+  //
+  // This must be a *layout* effect: its setSelections([]) commits as its own
+  // paint before the passive reinit effect repopulates. If both were passive
+  // effects React would batch them and `selections` would never actually reach
+  // [] in a committed frame, so nothing would clear.
+  useLayoutEffect(() => {
+    if (!image) return
+    setSelections([])
+  }, [image])
+
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
     if (!image) {
@@ -194,6 +252,7 @@ export function Pane(props: {
       setColors([])
       setContrastLimits([])
       setChannelsVisible([])
+      setLoadedChannels([])
       setRenderTime(null)
       setSegmentation(null)
       setSegmentationError(null)
@@ -248,6 +307,8 @@ export function Pane(props: {
     setColors(newColors)
     setContrastLimits(newContrastLimits)
     setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
+    // Start with just channel 0 in a slot — the only one initially visible.
+    setLoadedChannels([0])
     setRenderTime(null)
     renderStartRef.current = performance.now()
 
@@ -299,27 +360,66 @@ export function Pane(props: {
     flushSync(() => setImage(null))
   }, [setImage])
 
-  const loadFile = async (file: File) => {
+  const loadFile = async (source: TiffSource) => {
     const loadGeneration = ++loadGenerationRef.current
     setIsLoading(true)
     setError(null)
     setSegmentation(null)
     setSegmentationError(null)
     const start = performance.now()
+    const displayName = source instanceof File ? source.name : source.name
     try {
-      const result = await loadAnyTiff(file)
+      const result = await loadAnyTiff(source)
       const t = performance.now() - start
       const loaded = {
         loader: result.data,
         metadata: result.metadata,
-        fileName: file.name,
+        fileName: displayName,
         loadTime: t,
       }
       if (loadGeneration !== loadGenerationRef.current) {
         releaseLoaderArray(result.data)
         return
       }
-      setImage(loaded)
+      if (image) {
+        // Replacing an existing image (vs. first load into an empty pane).
+        //
+        // deck.gl matches layers by id and only diffs them once per animation
+        // frame, against the *latest* layers prop. Viv derives the image
+        // layer's id from loader[0].constructor.name — "TiffPixelSource" for
+        // every TIFF — so the outgoing and incoming images share an id.
+        // Swapping the loader in a single commit therefore updates that layer
+        // in place, keeping the old image's Tileset2D: its cached overview tile
+        // (the same 0,0,0 index the reset-to-overview view re-requests) then
+        // flashes under the new image until the new tiles load. A plain
+        // flushSync(null) before the swap doesn't help — both commits land
+        // before deck's next frame, so it never sees the BLANK_LOADER layer and
+        // still diffs old→new directly.
+        //
+        // So we tear down to BLANK_LOADER and let deck.gl actually finalize the
+        // old layer across two frames (the same two-rAF teardown closePane
+        // relies on) *before* building the new one. The replacement then gets a
+        // fresh, empty tileset and can never show a tile from the previous
+        // image. `replacing` suppresses the dropzone so the gap reads as black
+        // (a normal load), not the empty-pane prompt.
+        flushSync(() => {
+          setReplacing(true)
+          setImage(null)
+        })
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (loadGeneration !== loadGenerationRef.current) {
+              releaseLoaderArray(loaded.loader)
+              setReplacing(false)
+              return
+            }
+            setImage(loaded)
+            setReplacing(false)
+          })
+        })
+      } else {
+        setImage(loaded)
+      }
     } catch (err) {
       if (loadGeneration !== loadGenerationRef.current) return
       console.error(err)
@@ -329,11 +429,11 @@ export function Pane(props: {
     }
   }
 
-  const loadSegmentationFile = async (file: File) => {
+  const loadSegmentationFile = async (source: SegmentationSource) => {
     setSegmentationLoading(true)
     setSegmentationError(null)
     try {
-      const loaded = await loadGeoJsonSegmentation(file)
+      const loaded = await loadGeoJsonSegmentation(source)
       setSegmentation(loaded)
       setSegmentationVisible(true)
       setSegmentationMode('cell')
@@ -371,16 +471,50 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingSegmentationFile])
 
-  // These three are passed to the memoized ChannelsList — they must have
-  // stable references across renders or the memo won't skip work during pan.
+  // These are passed to the memoized ChannelsList — they must have stable
+  // references across renders or the memo won't skip work during pan.
+  //
+  // Toggling visibility is decoupled from the loaded-slot set so the common
+  // cases (hide a channel, re-show a channel) are pure shader-uniform updates
+  // with no tile reload. Only loading a *new* channel into a slot changes
+  // `selections` and refetches tiles — that's unavoidable, the pixels have to
+  // be read. (Reads `*Ref` so the callback identity stays stable.)
   const toggleChannel = useCallback((index: number) => {
+    const visible = channelsVisibleRef.current
+    const loaded = loadedChannelsRef.current
+    const showVisible = (i: number, on: boolean) =>
+      setChannelsVisible((prev) => {
+        const next = [...prev]
+        next[i] = on
+        return next
+      })
+
+    if (visible[index]) {
+      // Hide: keep the slot loaded, just flip the uniform. Re-showing is instant.
+      showVisible(index, false)
+      return
+    }
+    if (loaded.includes(index)) {
+      // Already in a slot (previously shown, then hidden) — shader-only show.
+      showVisible(index, true)
+      return
+    }
+    if (loaded.length < MAX_VIV_CHANNELS) {
+      // New channel, room to spare: add a slot. This is the one toggle that
+      // changes `selections` and therefore refetches tiles.
+      setLoadedChannels((prev) => [...prev, index])
+      showVisible(index, true)
+      return
+    }
+    // Slots full: reuse a hidden one if any exist; otherwise every slot is on
+    // screen (MAX visible) and we no-op, matching the controls' cap.
+    const evict = loaded.find((c) => !visible[c])
+    if (evict === undefined) return
+    setLoadedChannels((prev) => prev.map((c) => (c === evict ? index : c)))
     setChannelsVisible((prev) => {
       const next = [...prev]
-      if (!prev[index]) {
-        const activeCount = prev.filter(Boolean).length
-        if (activeCount >= MAX_VIV_CHANNELS) return prev
-      }
-      next[index] = !next[index]
+      next[evict] = false
+      next[index] = true
       return next
     })
   }, [])
@@ -477,6 +611,54 @@ export function Pane(props: {
     })
   }, [image, contrastLimits, preDowncastLimits])
 
+  const clearSegmentation = useCallback(() => {
+    setSegmentation(null)
+    setSegmentationError(null)
+    setPickedSegmentation(null)
+  }, [])
+
+  // Native menu actions are broadcast to every pane; only the active one
+  // should act. isActiveRef lets the handlers read the current active flag
+  // without resubscribing each time activation changes.
+  const isActiveRef = useRef(isActive)
+  useEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
+
+  const segmentationLoaded = segmentation !== null
+  useEffect(() => {
+    const offClose = onMenuEvent('close-segmentation', () => {
+      if (isActiveRef.current && segmentationLoaded) clearSegmentation()
+    })
+    return () => offClose()
+  }, [segmentationLoaded, clearSegmentation])
+
+  useEffect(() => {
+    const offType = onMenuEvent('set-type', (type) => {
+      if (!isActiveRef.current || !image) return
+      const wantsDowncast = type === 'uint8'
+      if (wantsDowncast === downcastEnabled) return
+      if (wantsDowncast && !canDowncast) return
+      toggleDowncast()
+    })
+    return () => offType()
+  }, [image, downcastEnabled, canDowncast, toggleDowncast])
+
+  // Push this pane's slice of menu state up whenever any of the relevant
+  // values change. The bridge aggregates across panes and ships to main so
+  // the native menu's checkmarks and enabled states stay current.
+  useEffect(() => {
+    reportPaneMenuState(paneId, {
+      hasImage: image !== null,
+      hasSegmentation: segmentation !== null,
+      downcastEnabled,
+      canDowncast,
+    })
+    return () => {
+      removePaneMenuState(paneId)
+    }
+  }, [paneId, image, segmentation, downcastEnabled, canDowncast])
+
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
   // estimate at the moment of toggle — so we snap back to the full uint8
@@ -547,22 +729,46 @@ export function Pane(props: {
     [activeLoader, downcastEnabled, sourcePixelType],
   )
 
-  // Viv caps at 10 channels per render; pass only the visible subset.
-  const active = useMemo(() => {
-    const sel: any[] = []
-    const col: [number, number, number][] = []
-    const cl: [number, number][] = []
-    for (let i = 0; i < selections.length; i++) {
-      if (channelsVisible[i]) {
-        sel.push(selections[i])
-        col.push(colors[i])
-        cl.push(contrastLimits[i])
-      }
-    }
-    return { selections: sel, colors: col, contrastLimits: cl, visible: sel.map(() => true) }
-  }, [selections, colors, contrastLimits, channelsVisible])
+  // What we hand to Viv: the *loaded slot set* (not just the visible channels),
+  // with Viv's `channelsVisible` shader uniform hiding the off ones. Because
+  // `selections` keys Viv's tile cache (updateTriggers.getTileData =
+  // [loader, selections]), keeping it stable across visibility toggles makes a
+  // toggle a shader-only update — no reloadAll(), no blank tiles refilling.
+  // `selections` (and the tile refetch) only changes when a new channel is
+  // loaded into a slot.
+  //
+  // `loadedSlots` also guards the one-frame window right after an image swap,
+  // where the layout effect has cleared `selections` but `loadedChannels` hasn't
+  // repopulated yet — it drops any slot index that's out of range so all four
+  // arrays stay the same length (Viv requires that).
+  //
+  // Split into independent memos so a contrast/color tweak doesn't rebuild the
+  // `selections` array: a fresh reference there (even with identical contents)
+  // would trip the cache trigger and force a full grid refetch.
+  const loadedSlots = useMemo(
+    () => loadedChannels.filter((i) => i < selections.length),
+    [loadedChannels, selections],
+  )
+  const activeSelections = useMemo(
+    () => loadedSlots.map((i) => selections[i]),
+    [loadedSlots, selections],
+  )
+  const activeColors = useMemo(
+    () => loadedSlots.map((i) => colors[i]),
+    [loadedSlots, colors],
+  )
+  const activeContrastLimits = useMemo(
+    () => loadedSlots.map((i) => contrastLimits[i]),
+    [loadedSlots, contrastLimits],
+  )
+  const activeVisible = useMemo(
+    () => loadedSlots.map((i) => channelsVisible[i] ?? false),
+    [loadedSlots, channelsVisible],
+  )
 
-  const activeCount = active.selections.length
+  // What the user sees as "on" — drives the N/MAX cap label and toggle gating
+  // in the controls. Counts visible channels, not loaded slots.
+  const activeCount = channelsVisible.reduce((n, v) => (v ? n + 1 : n), 0)
   const hasImage = image !== null
 
   const isPaneDrag = (e: React.DragEvent) =>
@@ -608,8 +814,14 @@ export function Pane(props: {
   return (
     <div
       ref={containerRef}
-      className={`pane${reorderTarget ? ' reorder-target' : ''}`}
+      className={`pane${reorderTarget ? ' reorder-target' : ''}${
+        showActive && isActive ? ' active' : ''
+      }`}
       style={{ flex: `${flex} 1 0` }}
+      // Capture phase so a click anywhere in the pane (including the deck.gl
+      // canvas) marks it active before the interaction it triggers. Skipped
+      // when already active to avoid a redundant state update per pointerdown.
+      onPointerDownCapture={isActive ? undefined : onActivate}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -637,7 +849,7 @@ export function Pane(props: {
         )}
       </div>
 
-      {!hasImage && (
+      {!hasImage && !replacing && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
           <p>Drag and drop OME-TIFF / plain TIFF images, optionally with GeoJSON segmentation</p>
@@ -683,10 +895,10 @@ export function Pane(props: {
           // path (layer diff finalizes individual layers cleanly), avoiding
           // the broken full-teardown path.
           loader={activeLoader}
-          contrastLimits={active.contrastLimits}
-          colors={active.colors}
-          channelsVisible={active.visible}
-          selections={active.selections}
+          contrastLimits={activeContrastLimits}
+          colors={activeColors}
+          channelsVisible={activeVisible}
+          selections={activeSelections}
           height={dims.height}
           width={dims.width}
           initialViewState={initialViewState}
@@ -761,8 +973,7 @@ export function Pane(props: {
           histograms={histograms}
           domainMaxOverride={effectiveDomainMax}
           downcastEnabled={downcastEnabled}
-          canDowncast={canDowncast}
-          onToggleDowncast={toggleDowncast}
+          castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}
           segmentation={segmentation}
@@ -792,12 +1003,7 @@ export function Pane(props: {
           }
           onSetSegmentationFillMode={setSegmentationFillMode}
           onSetSegmentationOpacity={setSegmentationOpacity}
-          onLoadSegmentation={loadSegmentationFile}
-          onClearSegmentation={() => {
-            setSegmentation(null)
-            setSegmentationError(null)
-            setPickedSegmentation(null)
-          }}
+          onClearSegmentation={clearSegmentation}
           onHide={() => setControlsOpen(false)}
           onClose={closeImage}
         />

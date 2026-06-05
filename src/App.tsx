@@ -2,8 +2,22 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
 import type { LoadedImage } from './types'
-import { isGeoJsonFile, segmentationMatchKey } from './lib/geojson'
+import {
+  isGeoJsonFile,
+  segmentationMatchKey,
+  type SegmentationSource,
+} from './lib/geojson'
+import type { TiffSource } from './lib/loaders'
 import { releaseLoadedImage } from './lib/imageLifecycle'
+import {
+  nameFromPath,
+  onMenuEvent,
+  pathToLocalUrl,
+  reportActivePane,
+  reportCanClosePane,
+  reportCanLink,
+  reportSynchronized,
+} from './lib/menuBridge'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
@@ -20,8 +34,8 @@ type PaneSlot = {
   image: LoadedImage | null
   viewState: any | null
   flex: number
-  pendingFile?: File
-  pendingSegmentationFile?: File
+  pendingFile?: TiffSource
+  pendingSegmentationFile?: SegmentationSource
   isMirror: boolean
 }
 
@@ -75,6 +89,10 @@ export default function App() {
     },
   ])
   const [synchronized, setSynchronized] = useState(false)
+  // The pane the user last clicked. Pane-scoped menu actions (Open Image,
+  // Image ▸ Type, Mirror, Close Pane, …) target this one. Kept valid by the
+  // effect below: if the active pane is removed, it falls back to the first.
+  const [activePaneId, setActivePaneId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
 
@@ -117,6 +135,9 @@ export default function App() {
   }
 
   const splitRightOf = (id: string) => {
+    // Pre-allocate the id so we can focus the new (empty) pane — the natural
+    // next step after splitting is to load something into it.
+    const newId = makeId()
     setPanes((prev) => {
       const idx = prev.findIndex((p) => p.id === id)
       if (idx === -1) return prev
@@ -124,11 +145,35 @@ export default function App() {
       const half = next[idx].flex / 2
       next[idx] = { ...next[idx], flex: half }
       next.splice(idx + 1, 0, {
-        id: makeId(),
+        id: newId,
         image: null,
         viewState: null,
         flex: half,
         isMirror: false,
+      })
+      return next
+    })
+    setActivePaneId(newId)
+  }
+
+  // Mirror the given pane's image into a fresh pane immediately to its right.
+  // The new pane shares the same loader (isMirror tags it for the label) and
+  // starts at the source's current view so they line up before any pan/zoom.
+  const mirrorPane = (id: string) => {
+    const newId = makeId()
+    setPanes((prev) => {
+      const idx = prev.findIndex((p) => p.id === id)
+      if (idx === -1 || !prev[idx].image) return prev
+      const src = prev[idx]
+      const next = [...prev]
+      const half = src.flex / 2
+      next[idx] = { ...next[idx], flex: half }
+      next.splice(idx + 1, 0, {
+        id: newId,
+        image: src.image,
+        viewState: src.viewState,
+        flex: half,
+        isMirror: true,
       })
       return next
     })
@@ -279,12 +324,26 @@ export default function App() {
         (imageFiles.length === segmentationFiles.length ? segmentationFiles[fileIndex] : undefined) ??
         (imageFiles.length === 1 ? segmentationFiles[0] : undefined)
 
+      // Drag-dropped / file-picked images arrive as Blob-backed File objects.
+      // Reading tiles out of those goes through the browser's FileReader, which
+      // Chromium serializes per file — so at high zoom tiles trickle in one at a
+      // time (measured: ~1 effective concurrent read with the decode pool idle).
+      // Electron tags local files with an absolute `.path`, so we re-route them
+      // through the same viv-file:// streaming source the menu uses: that adds
+      // GeoTIFF's BlockedSource (block cache + batched range reads) and lets the
+      // worker pool actually parallelize. Files without a path (non-Electron or
+      // unusual sources) fall back to the Blob path.
+      const toImageSource = (file: File): TiffSource => {
+        const path = (file as { path?: string }).path
+        return path ? { url: pathToLocalUrl(path), name: file.name } : file
+      }
+
       const next = [...prev]
       const slice = next[idx].flex / imageFiles.length
       next[idx] = {
         ...next[idx],
         flex: slice,
-        pendingFile: imageFiles[0],
+        pendingFile: toImageSource(imageFiles[0]),
         pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
       }
       for (let i = 1; i < imageFiles.length; i++) {
@@ -293,7 +352,7 @@ export default function App() {
           image: null,
           viewState: null,
           flex: slice,
-          pendingFile: imageFiles[i],
+          pendingFile: toImageSource(imageFiles[i]),
           pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
           isMirror: false,
         })
@@ -316,6 +375,112 @@ export default function App() {
     )
   }
 
+  // Native menu wiring. The menu lives in the main process; here we listen for
+  // its events and act on the *active* pane. panesRef / activeIdRef keep the
+  // handlers reading current values without resubscribing every render.
+  const panesRef = useRef(panes)
+  const activeIdRef = useRef<string | null>(activePaneId)
+  useEffect(() => {
+    panesRef.current = panes
+    reportCanClosePane(panes.length > 1)
+  }, [panes])
+
+  // Keep activePaneId valid, and report it to the menu bridge so pane-scoped
+  // menu items reflect the active pane's state.
+  useEffect(() => {
+    setActivePaneId((prev) =>
+      prev && panes.some((p) => p.id === prev) ? prev : (panes[0]?.id ?? null),
+    )
+  }, [panes])
+  useEffect(() => {
+    activeIdRef.current = activePaneId
+    reportActivePane(activePaneId)
+  }, [activePaneId])
+
+  // Resolve the pane a menu action should target: the active one, falling
+  // back to the first pane (and, for segmentation, the first loaded pane).
+  const activeOr = useCallback((predicate?: (p: PaneSlot) => boolean) => {
+    const list = panesRef.current
+    const active = list.find((p) => p.id === activeIdRef.current)
+    if (active && (!predicate || predicate(active))) return active
+    if (predicate) return list.find(predicate) ?? null
+    return active ?? list[0] ?? null
+  }, [])
+
+  useEffect(() => {
+    const offOpen = onMenuEvent('open-image', (filePath) => {
+      // Build a URL-shaped source so Viv can lazily fetch tile bytes through
+      // the viv-file:// protocol handler rather than us reading the whole
+      // file into memory and shipping it over IPC.
+      const source: TiffSource = {
+        url: pathToLocalUrl(filePath),
+        name: nameFromPath(filePath),
+      }
+      const target = activeOr()
+      if (!target) return
+      setPanes((prev) =>
+        prev.map((p) =>
+          p.id === target.id ? { ...p, pendingFile: source } : p,
+        ),
+      )
+    })
+    const offSeg = onMenuEvent('open-segmentation', (filePath) => {
+      const source: SegmentationSource = {
+        url: pathToLocalUrl(filePath),
+        name: nameFromPath(filePath),
+      }
+      // Active pane if it has an image, else the first pane that does.
+      const target = activeOr((p) => p.image !== null)
+      if (!target) return
+      setPanes((prev) =>
+        prev.map((p) =>
+          p.id === target.id ? { ...p, pendingSegmentationFile: source } : p,
+        ),
+      )
+    })
+    const offCloseImage = onMenuEvent('close-image', () => {
+      const target = activeOr((p) => p.image !== null)
+      if (!target) return
+      flushSync(() => {
+        setPanes((prev) =>
+          prev.map((p) =>
+            p.id === target.id ? { ...p, image: null, viewState: null, isMirror: false } : p,
+          ),
+        )
+      })
+    })
+    const offClosePane = onMenuEvent('close-pane', () => {
+      if (panesRef.current.length <= 1) return
+      const target = activeOr()
+      if (target) closePane(target.id)
+    })
+    const offSplit = onMenuEvent('split', () => {
+      const target = activeOr()
+      if (target) splitRightOf(target.id)
+    })
+    const offMirror = onMenuEvent('mirror', () => {
+      const target = activeOr((p) => p.image !== null)
+      if (target) mirrorPane(target.id)
+    })
+    const offMatch = onMenuEvent('match-to-first', () => {
+      matchToFirst()
+    })
+    const offSync = onMenuEvent('toggle-sync', () => {
+      setSynchronized((p) => !p)
+    })
+    return () => {
+      offOpen()
+      offSeg()
+      offCloseImage()
+      offClosePane()
+      offSplit()
+      offMirror()
+      offMatch()
+      offSync()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeOr])
+
   const resetPaneSizes = () => {
     setPanes((prev) => prev.map((p) => ({ ...p, flex: 1 })))
   }
@@ -329,6 +494,16 @@ export default function App() {
   }
 
   const canLink = panes.length > 1 && panes.every((p) => p.image !== null)
+
+  // Keep the native Pane menu's "Match to First" / "Synchronize Movement"
+  // items in sync with the FAB state: enabled iff linking applies, and the
+  // checkbox reflecting whether movement is currently synchronized.
+  useEffect(() => {
+    reportCanLink(canLink)
+  }, [canLink])
+  useEffect(() => {
+    reportSynchronized(synchronized)
+  }, [synchronized])
 
   // The source pane keeps the plain file name; only panes that received the
   // image via the Mirror button get the "(mirrored)" tag.
@@ -363,6 +538,9 @@ export default function App() {
               otherPanes={others}
               viewState={slot.viewState}
               flex={slot.flex}
+              isActive={slot.id === activePaneId}
+              showActive={panes.length > 1}
+              onActivate={() => setActivePaneId(slot.id)}
               pendingFile={slot.pendingFile}
               pendingSegmentationFile={slot.pendingSegmentationFile}
               onLoadFiles={(files) => loadFilesIntoPanes(slot.id, files)}
