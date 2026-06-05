@@ -15,11 +15,14 @@
 //     active pane's state so pane-scoped menu items (Image ▸ Type, Close Image,
 //     Annotations ▸ …) target the right pane.
 
+import type { AnnotationTool } from '../types'
+
 type PaneMenuState = {
   hasImage: boolean
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  annotationTool: AnnotationTool | null
   freehandMode: boolean
   hasRois: boolean
   hasSelectedRoi: boolean
@@ -45,6 +48,7 @@ function publish() {
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
     canDowncast: active?.canDowncast ?? false,
+    annotationTool: active?.annotationTool ?? null,
     freehandMode: active?.freehandMode ?? false,
     hasRois: active?.hasRois ?? false,
     hasSelectedRoi: active?.hasSelectedRoi ?? false,
@@ -134,6 +138,9 @@ ipc?.on('menu:toggle-sync', () => {
 ipc?.on('menu:set-freehand-mode', (_e: unknown, active: boolean) => {
   target.dispatchEvent(new CustomEvent('set-freehand-mode', { detail: active }))
 })
+ipc?.on('menu:set-annotation-tool', (_e: unknown, tool: AnnotationTool | null) => {
+  target.dispatchEvent(new CustomEvent('set-annotation-tool', { detail: tool }))
+})
 ipc?.on('menu:undo-roi-action', () => {
   target.dispatchEvent(new Event('undo-roi-action'))
 })
@@ -168,6 +175,7 @@ export type MenuEventMap = {
   'match-to-first': void
   'toggle-sync': void
   'set-freehand-mode': boolean
+  'set-annotation-tool': AnnotationTool | null
   'undo-roi-action': void
   'delete-selected-roi': void
   'clear-roi-selection': void

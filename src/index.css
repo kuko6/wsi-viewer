@@ -26,6 +26,11 @@ html, body, #root {
   outline-offset: -4px;
 }
 
+.viewer-interaction-shell {
+  width: 100%;
+  height: 100%;
+}
+
 /* Annotate-vs-pan cursor. VivViewer hardcodes deck.gl's getCursor (always
    crosshair/grabbing) and applies it inline on the canvas, so we override it
    here with !important. `#deckgl-overlay` is deck's canvas (one per pane);
@@ -41,6 +46,14 @@ html, body, #root {
 .pane.annotating canvas#deckgl-overlay,
 .pane.annotating canvas#deckgl-overlay:active {
   cursor: crosshair !important;
+}
+.viewer-interaction-shell.right-button-panning,
+.viewer-interaction-shell.right-button-panning *,
+.viewer-interaction-shell.right-button-panning canvas#deckgl-overlay,
+.pane.annotating .viewer-interaction-shell.right-button-panning,
+.pane.annotating .viewer-interaction-shell.right-button-panning *,
+.pane.annotating .viewer-interaction-shell.right-button-panning canvas#deckgl-overlay {
+  cursor: grabbing !important;
 }
 
 /* Active (last-clicked) pane — target of pane-scoped menu actions. Kept
@@ -325,6 +338,37 @@ html, body, #root {
 .annotations-header h3 {
   flex: 1;
   margin: 0;
+}
+
+.annotation-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.annotation-tool {
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid #2a2a2a;
+  border-radius: 4px;
+  background: #181818;
+  color: #bbb;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.annotation-tool:hover {
+  background: #222;
+  color: #eee;
+}
+
+.annotation-tool.active {
+  border-color: rgba(74, 222, 128, 0.7);
+  background: rgba(74, 222, 128, 0.14);
+  color: #f4fff7;
 }
 
 .annotations-toggle {

@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
+  AnnotationTool,
   FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
@@ -238,25 +239,32 @@ function SegmentationClassList(props: {
   );
 }
 
+const ANNOTATION_TOOLS: { tool: AnnotationTool; label: string }[] = [
+  { tool: 'freehand', label: 'Freehand' },
+  { tool: 'rectangle', label: 'Rectangle' },
+  { tool: 'polygon', label: 'Polygon' },
+  { tool: 'ellipse', label: 'Ellipse' },
+]
+
 // The selected ROI's full quantification now lives in the floating RoiInspector
-// (parallel to the cell inspector); this sidebar panel keeps only the freehand
-// toggle, the ROI list, and the cross-pane copy action.
+// (parallel to the cell inspector); this sidebar panel keeps the annotation
+// tool selector, the ROI list, and the cross-pane copy action.
 function AnnotationsPanel(props: {
-  freehandMode: boolean;
+  annotationTool: AnnotationTool | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
   canCopyRoisToPanes: boolean;
-  onSetFreehandMode: (active: boolean) => void;
+  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
   onCopyRoisToPanes: () => void;
 }) {
   const {
-    freehandMode,
+    annotationTool,
     rois,
     selectedRoiId,
     canCopyRoisToPanes,
-    onSetFreehandMode,
+    onSetAnnotationTool,
     onSelectRoi,
     onDeleteRoi,
     onCopyRoisToPanes,
@@ -273,14 +281,19 @@ function AnnotationsPanel(props: {
     <div className="annotations-panel">
       <div className="annotations-header">
         <h3>Annotations</h3>
-        <label className="annotations-toggle">
-          <input
-            type="checkbox"
-            checked={freehandMode}
-            onChange={(e) => onSetFreehandMode(e.target.checked)}
-          />
-          Freehand
-        </label>
+      </div>
+
+      <div className="annotation-tools" role="group" aria-label="Annotation tool">
+        {ANNOTATION_TOOLS.map(({ tool, label }) => (
+          <button
+            key={tool}
+            type="button"
+            className={`annotation-tool${annotationTool === tool ? ' active' : ''}`}
+            onClick={() => onSetAnnotationTool(annotationTool === tool ? null : tool)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {rois.length === 0
@@ -358,7 +371,7 @@ export function ControlsPanel(props: {
   castType: string;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
-  freehandMode: boolean;
+  annotationTool: AnnotationTool | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
   canCopyRoisToPanes: boolean;
@@ -377,7 +390,7 @@ export function ControlsPanel(props: {
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
-  onSetFreehandMode: (active: boolean) => void;
+  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
   onToggleSegmentation: () => void;
@@ -408,7 +421,7 @@ export function ControlsPanel(props: {
     castType,
     onExpandHistogram,
     onResetHistogram,
-    freehandMode,
+    annotationTool,
     rois,
     selectedRoiId,
     canCopyRoisToPanes,
@@ -427,7 +440,7 @@ export function ControlsPanel(props: {
     onToggleChannel,
     onSetChannelColor,
     onSetChannelContrast,
-    onSetFreehandMode,
+    onSetAnnotationTool,
     onSelectRoi,
     onDeleteRoi,
     onToggleSegmentation,
@@ -552,11 +565,11 @@ export function ControlsPanel(props: {
       </div>
 
       <AnnotationsPanel
-        freehandMode={freehandMode}
+        annotationTool={annotationTool}
         rois={rois}
         selectedRoiId={selectedRoiId}
         canCopyRoisToPanes={canCopyRoisToPanes}
-        onSetFreehandMode={onSetFreehandMode}
+        onSetAnnotationTool={onSetAnnotationTool}
         onSelectRoi={onSelectRoi}
         onDeleteRoi={onDeleteRoi}
         onCopyRoisToPanes={onCopyRoisToPanes}

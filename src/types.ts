@@ -13,6 +13,8 @@ export type LoadedImage = {
 
 export type AnnotationPoint = [number, number]
 
+export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
+
 export type RoiBoundingBox = {
   minX: number
   minY: number
@@ -61,6 +63,7 @@ export type RoiQuantification =
 export type FreehandRoiAnnotation = {
   id: string
   name: string
+  tool?: AnnotationTool
   points: AnnotationPoint[]
   color: [number, number, number]
   createdAt: number

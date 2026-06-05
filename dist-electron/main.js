@@ -29,6 +29,7 @@ let menuState = {
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
+  annotationTool: null,
   freehandMode: false,
   hasRois: false,
   hasSelectedRoi: false,
@@ -145,12 +146,44 @@ function buildMenu() {
     label: "Annotations",
     submenu: [
       {
-        label: "Freehand ROI Tool",
-        type: "checkbox",
+        label: "Freehand Tool",
+        type: "radio",
         accelerator: "CmdOrCtrl+Shift+F",
-        checked: menuState.freehandMode,
+        checked: menuState.annotationTool === "freehand",
         enabled: menuState.hasImage,
-        click: () => win == null ? void 0 : win.webContents.send("menu:set-freehand-mode", !menuState.freehandMode)
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "freehand")
+      },
+      {
+        label: "Rectangle Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+R",
+        checked: menuState.annotationTool === "rectangle",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "rectangle")
+      },
+      {
+        label: "Polygon Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+P",
+        checked: menuState.annotationTool === "polygon",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "polygon")
+      },
+      {
+        label: "Ellipse Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+E",
+        checked: menuState.annotationTool === "ellipse",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "ellipse")
+      },
+      {
+        label: "Pan / Select Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+H",
+        checked: menuState.annotationTool === null,
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", null)
       },
       { type: "separator" },
       {

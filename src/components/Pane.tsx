@@ -4,6 +4,7 @@ import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
 import type {
   AnnotationPoint,
+  AnnotationTool,
   FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
@@ -46,6 +47,8 @@ import { HistogramModal } from './HistogramModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 const FREEHAND_MIN_VERTEX_COUNT = 3
+const FREEHAND_SIMPLIFY_TOLERANCE = 2
+const FREEHAND_MAX_VERTEX_COUNT = 160
 const ROI_COLORS: [number, number, number][] = [
   [74, 222, 128],
   [96, 165, 250],
@@ -53,6 +56,8 @@ const ROI_COLORS: [number, number, number][] = [
   [248, 113, 113],
   [192, 132, 252],
 ]
+
+const ANNOTATION_TOOLS: AnnotationTool[] = ['freehand', 'rectangle', 'polygon', 'ellipse']
 
 type RoiHistogramModalState = {
   roiId: string
@@ -70,6 +75,10 @@ type RoiUndoAction =
       roi: FreehandRoiAnnotation
       index: number
     }
+  | {
+      type: 'update'
+      previous: FreehandRoiAnnotation
+    }
 
 function cleanRoiPoints(points: AnnotationPoint[]): AnnotationPoint[] {
   const out: AnnotationPoint[] = []
@@ -85,6 +94,60 @@ function cleanRoiPoints(points: AnnotationPoint[]): AnnotationPoint[] {
     out.pop()
   }
   return out
+}
+
+function squaredDistanceToSegment(
+  point: AnnotationPoint,
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+): number {
+  const dx = end[0] - start[0]
+  const dy = end[1] - start[1]
+  if (dx === 0 && dy === 0) {
+    return (point[0] - start[0]) ** 2 + (point[1] - start[1]) ** 2
+  }
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) /
+        (dx * dx + dy * dy),
+    ),
+  )
+  const projectionX = start[0] + t * dx
+  const projectionY = start[1] + t * dy
+  return (point[0] - projectionX) ** 2 + (point[1] - projectionY) ** 2
+}
+
+function simplifyRoiPoints(points: AnnotationPoint[], tolerance: number): AnnotationPoint[] {
+  if (points.length <= 2) return points.map((p) => [p[0], p[1]] as AnnotationPoint)
+  let maxDistance = 0
+  let maxIndex = 0
+  const threshold = tolerance * tolerance
+  const start = points[0]
+  const end = points[points.length - 1]
+  for (let i = 1; i < points.length - 1; i++) {
+    const distance = squaredDistanceToSegment(points[i], start, end)
+    if (distance > maxDistance) {
+      maxDistance = distance
+      maxIndex = i
+    }
+  }
+  if (maxDistance <= threshold) return [[start[0], start[1]], [end[0], end[1]]]
+  const before = simplifyRoiPoints(points.slice(0, maxIndex + 1), tolerance)
+  const after = simplifyRoiPoints(points.slice(maxIndex), tolerance)
+  return [...before.slice(0, -1), ...after]
+}
+
+function simplifyFreehandRoiPoints(points: AnnotationPoint[]): AnnotationPoint[] {
+  let tolerance = FREEHAND_SIMPLIFY_TOLERANCE
+  let simplified = simplifyRoiPoints(points, tolerance)
+  if (simplified.length < FREEHAND_MIN_VERTEX_COUNT) return points
+  while (simplified.length > FREEHAND_MAX_VERTEX_COUNT && tolerance < 32) {
+    tolerance *= 1.5
+    simplified = simplifyRoiPoints(points, tolerance)
+  }
+  return simplified.length >= FREEHAND_MIN_VERTEX_COUNT ? simplified : points
 }
 
 // Coordinate-only fingerprint of an ROI's outline, used to skip re-adding a
@@ -188,7 +251,7 @@ export function Pane(props: {
   const [segmentationFillMode, setSegmentationFillMode] = useState<SegmentationFillMode>('outline')
   const [segmentationOpacity, setSegmentationOpacity] = useState(1)
   const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
-  const [freehandMode, setFreehandMode] = useState(false)
+  const [annotationTool, setAnnotationTool] = useState<AnnotationTool | null>(null)
   const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
   const [selectedRoiId, setSelectedRoiId] = useState<string | null>(null)
   const [canUndoRoiAction, setCanUndoRoiAction] = useState(false)
@@ -229,6 +292,8 @@ export function Pane(props: {
   const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
+  const freehandMode = annotationTool === 'freehand'
+  const annotationMode = annotationTool !== null
 
   const containerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -352,7 +417,7 @@ export function Pane(props: {
 
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
-    setFreehandMode(false)
+    setAnnotationTool(null)
     setRois([])
     setSelectedRoiId(null)
     setRoiHistogramModal(null)
@@ -740,14 +805,15 @@ export function Pane(props: {
     setPickedSegmentation(null)
   }, [])
 
-  const setFreehandModeActive = useCallback((active: boolean) => {
-    setFreehandMode(active)
-    if (active) setPickedSegmentation(null)
+  const setAnnotationToolActive = useCallback((tool: AnnotationTool | null) => {
+    setAnnotationTool(tool)
+    if (tool) setPickedSegmentation(null)
   }, [])
 
-  const addFreehandRoi = useCallback((points: AnnotationPoint[]) => {
+  const addFreehandRoi = useCallback((points: AnnotationPoint[], tool: AnnotationTool = 'freehand') => {
     const cleaned = cleanRoiPoints(points)
-    if (cleaned.length < FREEHAND_MIN_VERTEX_COUNT) return
+    const editablePoints = tool === 'freehand' ? simplifyFreehandRoiPoints(cleaned) : cleaned
+    if (editablePoints.length < FREEHAND_MIN_VERTEX_COUNT) return
     const index = roiCounterRef.current++
     const previousSelectedRoiId = selectedRoiId
     const id = `${paneId}-roi-${index}-${Date.now()}`
@@ -755,7 +821,8 @@ export function Pane(props: {
     const roi: FreehandRoiAnnotation = {
       id,
       name: `ROI ${index}`,
-      points: cleaned,
+      tool,
+      points: editablePoints,
       color,
       createdAt: Date.now(),
       quantification: {
@@ -804,13 +871,41 @@ export function Pane(props: {
       return
     }
     setRois((prev) => {
+      if (action.type === 'update') {
+        return prev.map((roi) =>
+          roi.id === action.previous.id ? action.previous : roi,
+        )
+      }
       if (prev.some((roi) => roi.id === action.roi.id)) return prev
       const next = [...prev]
       next.splice(Math.min(action.index, next.length), 0, action.roi)
       return next
     })
-    setSelectedRoiId(action.roi.id)
+    setSelectedRoiId(action.type === 'update' ? action.previous.id : action.roi.id)
   }, [])
+
+  const updateRoiPoints = useCallback((id: string, points: AnnotationPoint[]) => {
+    const cleaned = cleanRoiPoints(points)
+    if (cleaned.length < FREEHAND_MIN_VERTEX_COUNT) return
+    setRois((prev) =>
+      prev.map((roi) =>
+        roi.id === id
+          ? {
+              ...roi,
+              points: cleaned,
+              quantification: {
+                status: 'pending',
+                visibleChannels: visibleChannelIndices,
+              },
+            }
+          : roi,
+      ),
+    )
+  }, [visibleChannelIndices])
+
+  const commitRoiPointsEdit = useCallback((previous: FreehandRoiAnnotation) => {
+    pushRoiUndoAction({ type: 'update', previous })
+  }, [pushRoiUndoAction])
 
   // Merge ROIs copied from another pane into this one. Each incoming shape gets
   // a fresh pane-scoped id and starts `pending`, so the quantification effect
@@ -986,9 +1081,29 @@ export function Pane(props: {
         }
         return
       }
+      if (command && event.shiftKey && !event.altKey && key === 'h') {
+        event.preventDefault()
+        setAnnotationToolActive(null)
+        return
+      }
       if (command && event.shiftKey && !event.altKey && key === 'f') {
         event.preventDefault()
-        setFreehandModeActive(!freehandMode)
+        setAnnotationToolActive(annotationTool === 'freehand' ? null : 'freehand')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'r') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'rectangle' ? null : 'rectangle')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'p') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'polygon' ? null : 'polygon')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'e') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'ellipse' ? null : 'ellipse')
         return
       }
       if (!command && event.shiftKey && !event.altKey && event.key === 'Delete' && selectedRoiId) {
@@ -1002,15 +1117,16 @@ export function Pane(props: {
         deleteRoi(selectedRoiId)
         return
       }
-      if (key === 'f') {
+      if (ANNOTATION_TOOLS.includes(key as AnnotationTool)) {
         event.preventDefault()
-        setFreehandModeActive(!freehandMode)
+        const tool = key as AnnotationTool
+        setAnnotationToolActive(annotationTool === tool ? null : tool)
         return
       }
       if (event.key === 'Escape') {
-        if (freehandMode) {
+        if (annotationTool) {
           event.preventDefault()
-          setFreehandModeActive(false)
+          setAnnotationToolActive(null)
           return
         }
         if (selectedRoiId) {
@@ -1028,13 +1144,13 @@ export function Pane(props: {
     copyRoisToOtherPanes,
     deleteRoi,
     canCopyRois,
-    freehandMode,
+    annotationTool,
     image,
     isActive,
     rois.length,
     selectedRoiId,
     visibleChannelIndices,
-    setFreehandModeActive,
+    setAnnotationToolActive,
     undoLastRoiAction,
   ])
 
@@ -1085,6 +1201,7 @@ export function Pane(props: {
       hasSegmentation: segmentation !== null,
       downcastEnabled,
       canDowncast,
+      annotationTool,
       freehandMode,
       hasRois: rois.length > 0,
       hasSelectedRoi: selectedRoiId !== null,
@@ -1103,6 +1220,7 @@ export function Pane(props: {
     segmentation,
     downcastEnabled,
     canDowncast,
+    annotationTool,
     freehandMode,
     rois.length,
     selectedRoiId,
@@ -1146,9 +1264,13 @@ export function Pane(props: {
   }, [])
 
   useEffect(() => {
+    const offAnnotationTool = onMenuEvent('set-annotation-tool', (tool) => {
+      if (!isActiveRef.current || !image) return
+      setAnnotationToolActive(tool)
+    })
     const offFreehand = onMenuEvent('set-freehand-mode', (active) => {
       if (!isActiveRef.current || !image) return
-      setFreehandModeActive(active)
+      setAnnotationToolActive(active ? 'freehand' : null)
     })
     const offUndo = onMenuEvent('undo-roi-action', () => {
       if (!isActiveRef.current) return
@@ -1188,6 +1310,7 @@ export function Pane(props: {
       copyRoisToOtherPanes()
     })
     return () => {
+      offAnnotationTool()
       offFreehand()
       offUndo()
       offDelete()
@@ -1204,7 +1327,7 @@ export function Pane(props: {
     deleteRoi,
     image,
     openRoiHistogramModal,
-    setFreehandModeActive,
+    setAnnotationToolActive,
     undoLastRoiAction,
   ])
 
@@ -1496,7 +1619,7 @@ export function Pane(props: {
       ref={containerRef}
       className={`pane${reorderTarget ? ' reorder-target' : ''}${
         showActive && isActive ? ' active' : ''
-      }${freehandMode ? ' annotating' : ''}`}
+      }${annotationMode ? ' annotating' : ''}`}
       style={{ flex: `${flex} 1 0` }}
       // Capture phase so a click anywhere in the pane (including the deck.gl
       // canvas) marks it active before the interaction it triggers. Skipped
@@ -1594,11 +1717,13 @@ export function Pane(props: {
           pickedSegmentation={pickedSegmentation}
           rois={rois}
           selectedRoiId={selectedRoiId}
-          freehandMode={freehandMode}
+          annotationTool={annotationTool}
           onViewportLoad={onViewportLoad}
           onViewStateChange={({ viewState: vs }) => onViewStateChange(vs)}
           onPickFeature={setPickedSegmentation}
           onCreateRoi={addFreehandRoi}
+          onUpdateRoiPoints={updateRoiPoints}
+          onCommitRoiEdit={commitRoiPointsEdit}
           onSelectRoi={setSelectedRoiId}
         />
       )}
@@ -1706,7 +1831,7 @@ export function Pane(props: {
           castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}
-          freehandMode={freehandMode}
+          annotationTool={annotationTool}
           rois={rois}
           selectedRoiId={selectedRoiId}
           canCopyRoisToPanes={canCopyRois}
@@ -1725,7 +1850,7 @@ export function Pane(props: {
           onToggleChannel={toggleChannel}
           onSetChannelColor={setChannelColor}
           onSetChannelContrast={setChannelContrast}
-          onSetFreehandMode={setFreehandModeActive}
+          onSetAnnotationTool={setAnnotationToolActive}
           onSelectRoi={selectRoiFromList}
           onDeleteRoi={deleteRoi}
           onToggleSegmentation={() => setSegmentationVisible((prev) => !prev)}
