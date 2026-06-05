@@ -5,9 +5,17 @@ import {
   DETAIL_VIEW_ID,
   VivViewer,
 } from '@hms-dbmi/viv'
-import { COORDINATE_SYSTEM, GeoJsonLayer, ScatterplotLayer } from 'deck.gl'
+import {
+  COORDINATE_SYSTEM,
+  GeoJsonLayer,
+  OrthographicView,
+  PathLayer,
+  ScatterplotLayer,
+} from 'deck.gl'
 import type { Layer } from 'deck.gl'
 import type {
+  AnnotationPoint,
+  FreehandRoiAnnotation,
   LoadedSegmentation,
   PickedSegmentation,
   SegmentationColorMode,
@@ -21,6 +29,7 @@ import {
   hitTestPolygon,
   makeSegmentationColorAccessor,
 } from '../lib/geojson'
+import { isPointInAnnotationPolygon } from '../lib/roiQuantification'
 
 // Alpha used for the filled polygons in 'filled' mode. Lower than the outline
 // alpha so the underlying image stays readable, but high enough that adjacent
@@ -47,6 +56,54 @@ const HIGHLIGHT_RGB: [number, number, number] = [255, 235, 0]
 const HIGHLIGHT_LINE_ALPHA = 255
 const HIGHLIGHT_FILL_ALPHA = 90
 const HIGHLIGHT_LINE_WIDTH = 2.5
+const ROI_LINE_ALPHA = 230
+const ROI_FILL_ALPHA = 45
+const ROI_SELECTED_FILL_ALPHA = 70
+const ROI_DRAFT_COLOR: [number, number, number, number] = [255, 255, 255, 230]
+
+type RoiFeature = {
+  type: 'Feature'
+  geometry: {
+    type: 'Polygon'
+    coordinates: AnnotationPoint[][]
+  }
+  properties: {
+    id: string
+    color: [number, number, number]
+    selected: boolean
+  }
+}
+
+class AnnotatableDetailView extends DetailView {
+  freehandMode: boolean
+
+  constructor(args: { id: string; height: number; width: number; freehandMode: boolean }) {
+    const { freehandMode, ...viewArgs } = args
+    super(viewArgs)
+    this.freehandMode = freehandMode
+  }
+
+  getDeckGlView() {
+    return new OrthographicView({
+      controller: this.freehandMode
+        ? {
+            dragPan: false,
+            dragRotate: false,
+            scrollZoom: true,
+            doubleClickZoom: true,
+            touchZoom: true,
+            touchRotate: false,
+            keyboard: true,
+          }
+        : true,
+      id: this.id,
+      height: this.height,
+      width: this.width,
+      x: this.x,
+      y: this.y,
+    })
+  }
+}
 
 // Stand-in loader used whenever the pane is image-less. Satisfies Viv's
 // expectations (loader[0].shape/labels/dtype/tileSize) so VivViewer can stay
@@ -91,14 +148,34 @@ export function LowDprViewer(props: {
   segmentationFillMode: SegmentationFillMode
   segmentationOpacity: number
   pickedSegmentation: PickedSegmentation | null
+  rois: FreehandRoiAnnotation[]
+  selectedRoiId: string | null
+  freehandMode: boolean
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
   onPickFeature?: (picked: PickedSegmentation | null) => void
+  onCreateRoi?: (points: AnnotationPoint[]) => void
+  onSelectRoi?: (id: string | null) => void
 }) {
-  const { height, width, initialViewState, viewState, onViewStateChange } = props
+  const {
+    height,
+    width,
+    initialViewState,
+    viewState,
+    onViewStateChange,
+    freehandMode,
+    loader,
+    onCreateRoi,
+  } = props
   const detailView = useMemo(
-    () => new DetailView({ id: DETAIL_VIEW_ID, height, width }),
-    [height, width],
+    () =>
+      new AnnotatableDetailView({
+        id: DETAIL_VIEW_ID,
+        height,
+        width,
+        freehandMode,
+      }),
+    [height, width, freehandMode],
   )
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
 
@@ -145,6 +222,67 @@ export function LowDprViewer(props: {
     }
     startSettle()
   }, [viewState, startSettle])
+
+  const [draftPoints, setDraftPoints] = useState<AnnotationPoint[]>([])
+  const draftRef = useRef<AnnotationPoint[]>([])
+  const drawingRef = useRef(false)
+
+  useEffect(() => {
+    if (!freehandMode || !loader) {
+      drawingRef.current = false
+      draftRef.current = []
+      setDraftPoints([])
+    }
+  }, [freehandMode, loader])
+
+  const appendDraftPoint = useCallback((coordinate?: number[] | null) => {
+    if (!coordinate || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1])) {
+      return
+    }
+    const point: AnnotationPoint = [coordinate[0], coordinate[1]]
+    const prev = draftRef.current[draftRef.current.length - 1]
+    if (prev && Math.hypot(point[0] - prev[0], point[1] - prev[1]) < 0.5) {
+      return
+    }
+    const next = [...draftRef.current, point]
+    draftRef.current = next
+    setDraftPoints(next)
+  }, [])
+
+  const handleFreehandDragStart = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (!freehandMode || !loader) return
+      event.srcEvent?.preventDefault()
+      drawingRef.current = true
+      draftRef.current = []
+      setDraftPoints([])
+      appendDraftPoint(info.coordinate)
+    },
+    [appendDraftPoint, freehandMode, loader],
+  )
+
+  const handleFreehandDrag = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (!drawingRef.current || !freehandMode) return
+      event.srcEvent?.preventDefault()
+      appendDraftPoint(info.coordinate)
+    },
+    [appendDraftPoint, freehandMode],
+  )
+
+  const handleFreehandDragEnd = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (!drawingRef.current) return
+      event.srcEvent?.preventDefault()
+      appendDraftPoint(info.coordinate)
+      drawingRef.current = false
+      const completed = draftRef.current
+      draftRef.current = []
+      setDraftPoints([])
+      if (completed.length >= 3) onCreateRoi?.(completed)
+    },
+    [appendDraftPoint, onCreateRoi],
+  )
   const layerConfig = {
     loader: props.loader ?? BLANK_LOADER,
     contrastLimits: props.contrastLimits,
@@ -451,21 +589,117 @@ export function LowDprViewer(props: {
     isInteracting,
   ])
 
+  const annotationLayers = useMemo(() => {
+    if (!props.loader) return []
+    const layers: Layer[] = []
+    if (props.rois.length > 0) {
+      const features: RoiFeature[] = props.rois.map((roi) => {
+        const ring = [...roi.points, roi.points[0]]
+        return {
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+          properties: {
+            id: roi.id,
+            color: roi.color,
+            selected: roi.id === props.selectedRoiId,
+          },
+        }
+      })
+      layers.push(
+        new GeoJsonLayer({
+          id: `geojson-freehand-rois-#${DETAIL_VIEW_ID}#`,
+          data: features as never,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          lineWidthMinPixels: 1,
+          getLineWidth: ((feature: RoiFeature) =>
+            feature.properties.selected ? 2.5 : 1.5) as never,
+          getLineColor: ((feature: RoiFeature) => {
+            const color = feature.properties.color as [number, number, number]
+            return feature.properties.selected
+              ? [...HIGHLIGHT_RGB, HIGHLIGHT_LINE_ALPHA]
+              : [...color, ROI_LINE_ALPHA]
+          }) as never,
+          getFillColor: ((feature: RoiFeature) => {
+            const color = feature.properties.color as [number, number, number]
+            return [
+              ...color,
+              feature.properties.selected ? ROI_SELECTED_FILL_ALPHA : ROI_FILL_ALPHA,
+            ]
+          }) as never,
+          updateTriggers: {
+            getLineWidth: props.selectedRoiId,
+            getLineColor: props.selectedRoiId,
+            getFillColor: props.selectedRoiId,
+          },
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    if (draftPoints.length > 1) {
+      layers.push(
+        new PathLayer<{ path: AnnotationPoint[] }>({
+          id: `path-freehand-draft-#${DETAIL_VIEW_ID}#`,
+          data: [{ path: draftPoints }],
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          getPath: (d) => d.path,
+          getColor: ROI_DRAFT_COLOR,
+          getWidth: 2,
+          widthUnits: 'pixels',
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    return layers
+  }, [props.loader, props.rois, props.selectedRoiId, draftPoints])
+
+  const overlayLayers = useMemo(
+    () => [...segmentationLayers, ...annotationLayers],
+    [segmentationLayers, annotationLayers],
+  )
+
   // deck.gl populates `info.coordinate` by unprojecting the click position
   // through the active viewport, regardless of what (if anything) was picked.
   // We use that world-space coordinate to do a JS point-in-polygon hit-test
   // against the precomputed bbox/ring index, so clicks anywhere inside the
   // polygon area count — not just on the visible 1px stroke.
   const onDeckClick = useMemo(() => {
+    if (freehandMode) return undefined
     const seg = props.segmentation
     const onPickFeature = props.onPickFeature
-    if (!seg || !onPickFeature || !props.segmentationVisible) return undefined
+    const onSelectRoi = props.onSelectRoi
+    const hasSelectableRois = props.rois.length > 0 && !!onSelectRoi
+    const hasSelectableSegmentation =
+      !!seg && !!onPickFeature && props.segmentationVisible
+    if (!hasSelectableRois && !hasSelectableSegmentation) return undefined
     const mode = props.segmentationMode
     return (info: { coordinate?: number[] | null }) => {
       const c = info.coordinate
       if (!c) return
       const x = c[0]
       const y = c[1]
+      if (hasSelectableRois && onSelectRoi) {
+        for (let i = props.rois.length - 1; i >= 0; i--) {
+          const roi = props.rois[i]
+          if (isPointInAnnotationPolygon(x, y, roi.points)) {
+            onSelectRoi(roi.id)
+            onPickFeature?.(null)
+            return
+          }
+        }
+        if (props.selectedRoiId) onSelectRoi(null)
+      }
+      if (!seg || !onPickFeature || !props.segmentationVisible) return
       // Prefer nucleus when it's visible — it sits inside the cell, so a click
       // inside both should resolve to the smaller/inner shape. We resolve the
       // corresponding cell index via `nucleusToCellIdx` so a later mode switch
@@ -507,6 +741,10 @@ export function LowDprViewer(props: {
     props.segmentationMode,
     props.segmentationVisible,
     props.onPickFeature,
+    props.rois,
+    props.selectedRoiId,
+    props.onSelectRoi,
+    freehandMode,
   ])
   // Falls back to a neutral view state when both real and computed are null
   // (which is the image-less case, hidden under the dropzone anyway).
@@ -518,8 +756,16 @@ export function LowDprViewer(props: {
       viewStates={[{ ...(effective as object), id: DETAIL_VIEW_ID }]}
       onViewStateChange={handleViewStateChange}
       deckProps={{
-        layers: segmentationLayers,
+        layers: overlayLayers,
         onClick: onDeckClick,
+        onDragStart: freehandMode ? handleFreehandDragStart : undefined,
+        onDrag: freehandMode ? handleFreehandDrag : undefined,
+        onDragEnd: freehandMode ? handleFreehandDragEnd : undefined,
+        // NB: VivViewer hardcodes deck's `getCursor` *after* spreading
+        // deckProps, so passing one here is ignored — it always renders
+        // crosshair/grabbing regardless of mode. The annotate-vs-pan cursor is
+        // therefore driven from CSS via the `.pane.annotating` class (which
+        // beats deck's inline canvas cursor with !important). See index.css.
       }}
       // @ts-expect-error VivViewer accepts useDevicePixels but isn't in its .d.ts
       useDevicePixels={false}

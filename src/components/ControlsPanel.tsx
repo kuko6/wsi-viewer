@@ -1,6 +1,7 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
+  FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
   SegmentationClass,
@@ -12,6 +13,16 @@ import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
 import type { ChannelHistogram } from "../lib/histogram";
 import { HistogramStrip } from "./HistogramStrip";
+
+type ViewerViewState = {
+  zoom?: number;
+  target?: number[];
+};
+
+type LoaderLevelMeta = {
+  labels?: string[];
+  shape?: number[];
+};
 
 // performance.memory is Chromium-only and unprefixed in Electron's renderer.
 // Values are in bytes — convert to whole MB so the number doesn't churn every
@@ -227,9 +238,296 @@ function SegmentationClassList(props: {
   );
 }
 
+function formatMetric(value: number, maximumFractionDigits = 1): string {
+  if (!Number.isFinite(value)) return "n/a";
+  return value.toLocaleString(undefined, {
+    maximumFractionDigits,
+  });
+}
+
+function formatPixelValue(value: number): string {
+  if (!Number.isFinite(value)) return "n/a";
+  if (Number.isInteger(value)) return value.toLocaleString();
+  const abs = Math.abs(value);
+  const maximumFractionDigits = abs >= 100 ? 2 : 4;
+  return value.toLocaleString(undefined, { maximumFractionDigits });
+}
+
+function roiStatusLabel(roi: FreehandRoiAnnotation): string {
+  switch (roi.quantification.status) {
+    case "pending":
+      return "Pending";
+    case "running":
+      return "Running";
+    case "complete":
+      return "Done";
+    case "error":
+      return "Error";
+  }
+}
+
+function AnnotationsPanel(props: {
+  freehandMode: boolean;
+  rois: FreehandRoiAnnotation[];
+  selectedRoiId: string | null;
+  canCopyRoisToPanes: boolean;
+  onSetFreehandMode: (active: boolean) => void;
+  onSelectRoi: (id: string | null) => void;
+  onDeleteRoi: (id: string) => void;
+  onCopyRoisToPanes: () => void;
+  onCopyRoiHistogram: (
+    id: string,
+    channelIndex: number,
+    onProgress?: (frac: number) => void,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+  onExpandRoiHistogram: (id: string, channelIndex: number) => void;
+}) {
+  const {
+    freehandMode,
+    rois,
+    selectedRoiId,
+    canCopyRoisToPanes,
+    onSetFreehandMode,
+    onSelectRoi,
+    onDeleteRoi,
+    onCopyRoisToPanes,
+    onCopyRoiHistogram,
+    onExpandRoiHistogram,
+  } = props;
+  // Brief "Copied" confirmation after pushing ROIs to the other panes.
+  const [copiedToPanes, setCopiedToPanes] = useState(false);
+  const copyToPanes = () => {
+    onCopyRoisToPanes();
+    setCopiedToPanes(true);
+    window.setTimeout(() => setCopiedToPanes(false), 1500);
+  };
+  const selected = rois.find((roi) => roi.id === selectedRoiId) ?? null;
+  const quantification = selected?.quantification ?? null;
+  const [copyingRoiId, setCopyingRoiId] = useState<string | null>(null);
+  const [copyProgress, setCopyProgress] = useState<number | null>(null);
+  const [copiedRoiId, setCopiedRoiId] = useState<string | null>(null);
+  const copyAbortRef = useRef<AbortController | null>(null);
+
+  const copyRoiChannel = async (channelIndex: number) => {
+    if (!selected || copyingRoiId) return;
+    const controller = new AbortController();
+    copyAbortRef.current = controller;
+    const copyKey = `${selected.id}:${channelIndex}`;
+    setCopyingRoiId(copyKey);
+    setCopyProgress(0);
+    setCopiedRoiId(null);
+    try {
+      await onCopyRoiHistogram(
+        selected.id,
+        channelIndex,
+        (frac) => setCopyProgress(frac),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setCopiedRoiId(copyKey);
+      window.setTimeout(() => setCopiedRoiId(null), 1500);
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        console.warn("ROI histogram copy failed:", e);
+      }
+    } finally {
+      copyAbortRef.current = null;
+      setCopyingRoiId(null);
+      setCopyProgress(null);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      copyAbortRef.current?.abort();
+      copyAbortRef.current = null;
+    };
+  }, [selectedRoiId]);
+
+  return (
+    <div className="annotations-panel">
+      <div className="annotations-header">
+        <h3>Annotations</h3>
+        <label className="annotations-toggle">
+          <input
+            type="checkbox"
+            checked={freehandMode}
+            onChange={(e) => onSetFreehandMode(e.target.checked)}
+          />
+          Freehand
+        </label>
+      </div>
+
+      {rois.length === 0
+        ? <div className="annotations-empty">No ROIs</div>
+        : (
+          <div className="roi-list">
+            {rois.map((roi) => {
+              const selectedRow = roi.id === selectedRoiId;
+              return (
+                <div
+                  key={roi.id}
+                  className={`roi-row${selectedRow ? " active" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="roi-select"
+                    onClick={() => onSelectRoi(roi.id)}
+                    title={roi.name}
+                  >
+                    <span
+                      className="roi-swatch"
+                      style={{
+                        background: `rgb(${roi.color[0]}, ${roi.color[1]}, ${roi.color[2]})`,
+                      }}
+                    />
+                    <span className="roi-name">{roi.name}</span>
+                    <span className={`roi-status ${roi.quantification.status}`}>
+                      {roiStatusLabel(roi)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon roi-delete"
+                    onClick={() => onDeleteRoi(roi.id)}
+                    title={`Delete ${roi.name}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+      {rois.length > 0 && canCopyRoisToPanes && (
+        <button
+          type="button"
+          className="btn btn-compact annotations-copy-panes"
+          onClick={copyToPanes}
+          title="Copy these ROIs onto every other open pane so the same regions can be quantified across treatments"
+        >
+          {copiedToPanes ? "Copied to other panes" : "Copy ROIs to other panes"}
+        </button>
+      )}
+
+      {selected && quantification && (
+        <div className="roi-details">
+          <div className="roi-details-title">{selected.name}</div>
+          {quantification.status === "running" && (
+            <div className="annotations-empty">Quantifying...</div>
+          )}
+          {quantification.status === "pending" && (
+            <div className="annotations-empty">Waiting to quantify</div>
+          )}
+          {quantification.status === "error" && (
+            <div className="error">{quantification.error}</div>
+          )}
+          {quantification.status === "complete" && (
+            <>
+              <div className="roi-stats-grid">
+                <span>Area</span>
+                <strong>{formatMetric(quantification.geometry.area)} px²</strong>
+                <span>Perimeter</span>
+                <strong>
+                  {formatMetric(quantification.geometry.perimeter)} px
+                </strong>
+                <span>Bounding box</span>
+                <strong>
+                  {formatMetric(quantification.geometry.bbox.minX)},{" "}
+                  {formatMetric(quantification.geometry.bbox.minY)} /{" "}
+                  {formatMetric(quantification.geometry.bbox.width)} ×{" "}
+                  {formatMetric(quantification.geometry.bbox.height)}
+                </strong>
+                <span>Vertices</span>
+                <strong>
+                  {quantification.geometry.vertexCount.toLocaleString()}
+                </strong>
+                <span>Pixels</span>
+                <strong>
+                  {quantification.geometry.pixelCount.toLocaleString()}
+                </strong>
+              </div>
+
+              {quantification.channels.length === 0
+                ? <div className="annotations-empty">No visible channels</div>
+                : (
+                  <>
+                    <div className="roi-channel-actions">
+                      {quantification.channels.map((channel) => {
+                        const actionKey = `${selected.id}:${channel.channelIndex}`;
+                        return (
+                          <div
+                            key={channel.channelIndex}
+                            className="roi-channel-action-row"
+                          >
+                            <span title={channel.channelName}>
+                              {channel.channelName}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-compact"
+                              disabled={copyingRoiId !== null}
+                              onClick={() => copyRoiChannel(channel.channelIndex)}
+                            >
+                              {copyingRoiId === actionKey && copyProgress !== null
+                                ? `${Math.round(copyProgress * 100)}%`
+                                : copiedRoiId === actionKey
+                                ? "Copied"
+                                : "Copy"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-compact"
+                              onClick={() =>
+                                onExpandRoiHistogram(
+                                  selected.id,
+                                  channel.channelIndex,
+                                )}
+                            >
+                              Expand
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="roi-channel-stats">
+                      <div className="roi-channel-header">
+                        <span>Channel</span>
+                        <span>Min</span>
+                        <span>Max</span>
+                        <span>Mean</span>
+                        <span>Median</span>
+                      </div>
+                      {quantification.channels.map((channel) => (
+                        <div
+                          key={channel.channelIndex}
+                          className="roi-channel-row"
+                        >
+                          <span title={channel.channelName}>
+                            {channel.channelName}
+                          </span>
+                          <span>{formatPixelValue(channel.min)}</span>
+                          <span>{formatPixelValue(channel.max)}</span>
+                          <span>{formatPixelValue(channel.mean)}</span>
+                          <span>{formatPixelValue(channel.median)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ControlsPanel(props: {
   image: LoadedImage;
-  viewState: any | null;
+  viewState: ViewerViewState | null;
   renderTime: number | null;
   colors: [number, number, number][];
   contrastLimits: [number, number][];
@@ -243,6 +541,11 @@ export function ControlsPanel(props: {
   castType: string;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
+  freehandMode: boolean;
+  rois: FreehandRoiAnnotation[];
+  selectedRoiId: string | null;
+  canCopyRoisToPanes: boolean;
+  onCopyRoisToPanes: () => void;
   segmentation: LoadedSegmentation | null;
   segmentationVisible: boolean;
   segmentationMode: SegmentationMode;
@@ -257,6 +560,16 @@ export function ControlsPanel(props: {
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
+  onSetFreehandMode: (active: boolean) => void;
+  onSelectRoi: (id: string | null) => void;
+  onDeleteRoi: (id: string) => void;
+  onCopyRoiHistogram: (
+    id: string,
+    channelIndex: number,
+    onProgress?: (frac: number) => void,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+  onExpandRoiHistogram: (id: string, channelIndex: number) => void;
   onToggleSegmentation: () => void;
   onSetSegmentationMode: (mode: SegmentationMode) => void;
   onSetSegmentationColorMode: (mode: SegmentationColorMode) => void;
@@ -285,6 +598,11 @@ export function ControlsPanel(props: {
     castType,
     onExpandHistogram,
     onResetHistogram,
+    freehandMode,
+    rois,
+    selectedRoiId,
+    canCopyRoisToPanes,
+    onCopyRoisToPanes,
     segmentation,
     segmentationVisible,
     segmentationMode,
@@ -299,6 +617,11 @@ export function ControlsPanel(props: {
     onToggleChannel,
     onSetChannelColor,
     onSetChannelContrast,
+    onSetFreehandMode,
+    onSelectRoi,
+    onDeleteRoi,
+    onCopyRoiHistogram,
+    onExpandRoiHistogram,
     onToggleSegmentation,
     onSetSegmentationMode,
     onSetSegmentationColorMode,
@@ -383,11 +706,13 @@ export function ControlsPanel(props: {
           const zoom = viewState?.zoom ?? 0;
           const scale = Math.pow(2, zoom);
           const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)));
-          const baseW = (image.loader[0] as any)?.shape
-            ?.[(image.loader[0] as any).labels?.indexOf("x")] ??
+          const baseLevel = image.loader[0] as LoaderLevelMeta | undefined;
+          const currentLevel = image.loader[level] as LoaderLevelMeta | undefined;
+          const baseW = baseLevel?.shape
+            ?.[baseLevel.labels?.indexOf("x") ?? -1] ??
             image.metadata?.Pixels?.SizeX;
-          const lvlW = (image.loader[level] as any)?.shape
-            ?.[(image.loader[level] as any).labels?.indexOf("x")] ??
+          const lvlW = currentLevel?.shape
+            ?.[currentLevel.labels?.indexOf("x") ?? -1] ??
             baseW;
           return (
             <>
@@ -404,7 +729,7 @@ export function ControlsPanel(props: {
                 {" "}
                 ({lvlW} px wide)
               </div>
-              {viewState && (
+              {viewState?.target && (
                 <div>
                   Center:{" "}
                   <span style={{ color: "#eee" }}>
@@ -417,6 +742,19 @@ export function ControlsPanel(props: {
           );
         })()}
       </div>
+
+      <AnnotationsPanel
+        freehandMode={freehandMode}
+        rois={rois}
+        selectedRoiId={selectedRoiId}
+        canCopyRoisToPanes={canCopyRoisToPanes}
+        onSetFreehandMode={onSetFreehandMode}
+        onSelectRoi={onSelectRoi}
+        onDeleteRoi={onDeleteRoi}
+        onCopyRoisToPanes={onCopyRoisToPanes}
+        onCopyRoiHistogram={onCopyRoiHistogram}
+        onExpandRoiHistogram={onExpandRoiHistogram}
+      />
 
       {(segmentation || segmentationLoading || segmentationError) && (
         <div className="segmentation-panel">

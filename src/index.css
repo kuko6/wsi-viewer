@@ -26,6 +26,23 @@ html, body, #root {
   outline-offset: -4px;
 }
 
+/* Annotate-vs-pan cursor. VivViewer hardcodes deck.gl's getCursor (always
+   crosshair/grabbing) and applies it inline on the canvas, so we override it
+   here with !important. `#deckgl-overlay` is deck's canvas (one per pane);
+   scoping by it avoids touching the histogram <canvas>es elsewhere in the pane.
+   Pan mode reads as a draggable hand (grab → grabbing while a drag is held via
+   :active); annotate mode is a crosshair throughout, including mid-draw. */
+.pane canvas#deckgl-overlay {
+  cursor: grab !important;
+}
+.pane canvas#deckgl-overlay:active {
+  cursor: grabbing !important;
+}
+.pane.annotating canvas#deckgl-overlay,
+.pane.annotating canvas#deckgl-overlay:active {
+  cursor: crosshair !important;
+}
+
 /* Active (last-clicked) pane — target of pane-scoped menu actions. Kept
    deliberately subtle: a thin, low-opacity inset line rather than a bold
    outline. Inset so it isn't clipped by the pane's overflow:hidden;
@@ -290,6 +307,221 @@ html, body, #root {
 .timing span {
   color: #4ade80;
   font-weight: 600;
+}
+
+.annotations-panel {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #333;
+}
+
+.annotations-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.annotations-header h3 {
+  flex: 1;
+  margin: 0;
+}
+
+.annotations-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #bbb;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.annotations-empty {
+  color: #888;
+  font-size: 0.75rem;
+}
+
+.annotations-copy-panes {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.roi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 132px;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+
+.roi-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.roi-select {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid #2a2a2a;
+  border-radius: 4px;
+  background: #181818;
+  color: #ddd;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.roi-select:hover {
+  background: #222;
+}
+
+.roi-row.active .roi-select {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.roi-swatch {
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+}
+
+.roi-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roi-status {
+  color: #888;
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.roi-status.complete {
+  color: #4ade80;
+}
+
+.roi-status.running,
+.roi-status.pending {
+  color: #fbbf24;
+}
+
+.roi-status.error {
+  color: #f87171;
+}
+
+.roi-delete {
+  flex: 0 0 22px;
+  width: 22px;
+  padding: 0;
+}
+
+.roi-details {
+  margin-top: 8px;
+  padding: 6px;
+  border: 1px solid #222;
+  border-radius: 4px;
+  background: #181818;
+}
+
+.roi-details-title {
+  margin-bottom: 6px;
+  color: #eee;
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roi-stats-grid {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(0, 1.4fr);
+  gap: 3px 8px;
+  margin-bottom: 8px;
+  color: #aaa;
+  font-size: 0.72rem;
+}
+
+.roi-stats-grid strong {
+  min-width: 0;
+  color: #eee;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.roi-channel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 8px;
+}
+
+.roi-channel-action-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px;
+  align-items: center;
+}
+
+.roi-channel-action-row > span {
+  min-width: 0;
+  overflow: hidden;
+  color: #bbb;
+  font-size: 0.68rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roi-channel-action-row .btn-compact {
+  min-width: 48px;
+  padding: 3px 6px;
+  font-size: 0.68rem;
+}
+
+.roi-channel-stats {
+  overflow-x: hidden;
+}
+
+.roi-channel-header,
+.roi-channel-row {
+  display: grid;
+  grid-template-columns: minmax(56px, 1fr) repeat(4, minmax(34px, max-content));
+  gap: 4px;
+  align-items: baseline;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.roi-channel-header {
+  padding-bottom: 3px;
+  color: #888;
+  font-weight: 600;
+}
+
+.roi-channel-row {
+  padding: 2px 0;
+  color: #ddd;
+}
+
+.roi-channel-row span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  color: #bbb;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .segmentation-panel {

@@ -89,9 +89,12 @@ export async function computeHistogramsForChannels(
 // raw pixel units (so it matches the contrast inputs directly). Integer
 // domains yield integer bin lows (0,1,2,…,255 for uint8); float domains use
 // fractional widths.
-export function histogramToCsv(h: ChannelHistogram): string {
+// `channelName`, when given, labels the count column with the channel it came
+// from (e.g. `pixel_value\tDAPI`) so a pasted/exported histogram is self-
+// describing; without it the column falls back to the generic `count` header.
+export function histogramToCsv(h: ChannelHistogram, channelName?: string): string {
   // NOTE: add this to some sort of settings as customization of the export/copy
-  const lines: string[] = ['pixel_value\tcount']
+  const lines: string[] = [`pixel_value\t${channelName ?? 'count'}`]
   // const lines: string[] = []
   const width = h.binWidth
   const integer = Number.isInteger(width)

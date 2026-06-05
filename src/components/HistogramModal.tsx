@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChannelHistogram } from "../lib/histogram";
 import { histogramToCsv } from "../lib/histogram";
 
@@ -13,6 +13,7 @@ type Props = {
   // Round drag results to integers for integer-typed images (uint8/uint16);
   // float images get fractional values.
   integerValues?: boolean;
+  showContrastWindow?: boolean;
   onChangeContrast?: (min: number, max: number) => void;
   onReset?: () => void;
   // Custom Copy CSV implementation supplied by Pane — walks every tile of
@@ -61,6 +62,7 @@ export function HistogramModal(props: Props) {
     contrastMax,
     domainMax,
     integerValues = true,
+    showContrastWindow = true,
     onChangeContrast,
     onReset,
     onCopyCsv,
@@ -329,41 +331,42 @@ export function HistogramModal(props: Props) {
       ctx.fillRect(x, plotY + plotH - h, Math.max(1, barW), h);
     }
 
-    // Contrast window overlay
-    const xForValue = (val: number) => {
-      const t = Math.max(0, Math.min(1, val / domainMax));
-      return plotX + t * plotW;
-    };
-    const minX = xForValue(contrastMin);
-    const maxX = xForValue(contrastMax);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-    if (minX > plotX) ctx.fillRect(plotX, plotY, minX - plotX, plotH);
-    if (maxX < plotX + plotW) {
-      ctx.fillRect(maxX, plotY, plotX + plotW - maxX, plotH);
+    if (showContrastWindow) {
+      const xForValue = (val: number) => {
+        const t = Math.max(0, Math.min(1, val / domainMax));
+        return plotX + t * plotW;
+      };
+      const minX = xForValue(contrastMin);
+      const maxX = xForValue(contrastMax);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+      if (minX > plotX) ctx.fillRect(plotX, plotY, minX - plotX, plotH);
+      if (maxX < plotX + plotW) {
+        ctx.fillRect(maxX, plotY, plotX + plotW - maxX, plotH);
+      }
+      ctx.strokeStyle = "#f8d44b";
+      // Thicken the hovered/dragged marker so the user sees which one they'll
+      // grab. Drawn as two passes so the unhovered line stays a hair thinner.
+      ctx.lineWidth = hoverMarker === "min" ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(minX) + 0.5, plotY);
+      ctx.lineTo(Math.round(minX) + 0.5, plotY + plotH);
+      ctx.stroke();
+      ctx.lineWidth = hoverMarker === "max" ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(maxX) + 0.5, plotY);
+      ctx.lineTo(Math.round(maxX) + 0.5, plotY + plotH);
+      ctx.stroke();
     }
-    ctx.strokeStyle = "#f8d44b";
-    // Thicken the hovered/dragged marker so the user sees which one they'll
-    // grab. Drawn as two passes so the unhovered line stays a hair thinner.
-    ctx.lineWidth = hoverMarker === "min" ? 2.5 : 1.5;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(minX) + 0.5, plotY);
-    ctx.lineTo(Math.round(minX) + 0.5, plotY + plotH);
-    ctx.stroke();
-    ctx.lineWidth = hoverMarker === "max" ? 2.5 : 1.5;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(maxX) + 0.5, plotY);
-    ctx.lineTo(Math.round(maxX) + 0.5, plotY + plotH);
-    ctx.stroke();
-  }, [histogram, color, contrastMin, contrastMax, domainMax, logScale, hoverMarker, canvasDims.width, canvasDims.height]);
+  }, [histogram, color, contrastMin, contrastMax, domainMax, logScale, hoverMarker, showContrastWindow, canvasDims.width, canvasDims.height]);
 
   // Translate a canvas-local px coordinate to a value in the histogram domain,
   // clamped to [0, domainMax] and (optionally) rounded to integers.
-  const pxToValue = (px: number, plotX: number, plotW: number) => {
+  const pxToValue = useCallback((px: number, plotX: number, plotW: number) => {
     const t = (px - plotX) / plotW;
     const clamped = Math.max(0, Math.min(1, t));
     const raw = clamped * domainMax;
     return integerValues ? Math.round(raw) : raw;
-  };
+  }, [domainMax, integerValues]);
 
   const valueToPx = (v: number, plotX: number, plotW: number) => {
     const t = Math.max(0, Math.min(1, v / domainMax));
@@ -439,7 +442,7 @@ export function HistogramModal(props: Props) {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [domainMax, integerValues, onChangeContrast]);
+  }, [domainMax, integerValues, onChangeContrast, pxToValue]);
 
   const onCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!onChangeContrast) return;
@@ -532,8 +535,8 @@ export function HistogramModal(props: Props) {
           {stats && (
             <div className="histogram-modal-stats">
               pixels {stats.total.toLocaleString()} | mean{" "}
-              {stats.mean.toFixed(1)} | mode {stats.mode.toFixed(1)} |
-              contrast [{contrastMin}, {contrastMax}]
+              {stats.mean.toFixed(1)} | mode {stats.mode.toFixed(1)}
+              {showContrastWindow && <> | contrast [{contrastMin}, {contrastMax}]</>}
             </div>
           )}
         </div>
