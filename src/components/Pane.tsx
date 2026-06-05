@@ -41,6 +41,7 @@ import {
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
+import { RoiInspector } from './RoiInspector'
 import { HistogramModal } from './HistogramModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
@@ -760,6 +761,20 @@ export function Pane(props: {
     setSelectedRoiId(id)
   }, [paneId, selectedRoiId, visibleChannelIndices])
 
+  // Selecting an ROI from the sidebar list pops the floating RoiInspector;
+  // clear any picked cell so its inspector (same bottom-left slot) doesn't
+  // stack on top. The viewer's click path already clears the other way around.
+  const selectRoiFromList = useCallback((id: string | null) => {
+    setSelectedRoiId(id)
+    if (id) setPickedSegmentation(null)
+  }, [])
+
+  const renameRoi = useCallback((id: string, name: string) => {
+    setRois((prev) =>
+      prev.map((roi) => (roi.id === id ? { ...roi, name } : roi)),
+    )
+  }, [])
+
   const deleteRoi = useCallback((id: string) => {
     const index = rois.findIndex((roi) => roi.id === id)
     if (index < 0) return
@@ -1324,6 +1339,9 @@ export function Pane(props: {
     setIsDragSource(false)
   }
 
+  const selectedRoi = selectedRoiId
+    ? rois.find((roi) => roi.id === selectedRoiId) ?? null
+    : null
   const roiHistogramRoi = roiHistogramModal
     ? rois.find((roi) => roi.id === roiHistogramModal.roiId) ?? null
     : null
@@ -1457,6 +1475,16 @@ export function Pane(props: {
         />
       )}
 
+      {hasImage && selectedRoi && (
+        <RoiInspector
+          roi={selectedRoi}
+          onClose={() => setSelectedRoiId(null)}
+          onRename={renameRoi}
+          onCopyRoiHistogram={copyRoiHistogramCsv}
+          onExpandRoiHistogram={openRoiHistogramModal}
+        />
+      )}
+
       {hasImage && !controlsOpen && (
         <button
           className="controls-toggle"
@@ -1563,10 +1591,8 @@ export function Pane(props: {
           onSetChannelColor={setChannelColor}
           onSetChannelContrast={setChannelContrast}
           onSetFreehandMode={setFreehandModeActive}
-          onSelectRoi={setSelectedRoiId}
+          onSelectRoi={selectRoiFromList}
           onDeleteRoi={deleteRoi}
-          onCopyRoiHistogram={copyRoiHistogramCsv}
-          onExpandRoiHistogram={openRoiHistogramModal}
           onToggleSegmentation={() => setSegmentationVisible((prev) => !prev)}
           onSetSegmentationMode={setSegmentationMode}
           onSetSegmentationColorMode={setSegmentationColorMode}

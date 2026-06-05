@@ -402,19 +402,11 @@ html, body, #root {
   white-space: nowrap;
 }
 
+/* Only the error state is surfaced in the ROI list now (quantification is fast
+   enough that pending/running/done badges were just noise). */
 .roi-status {
-  color: #888;
   font-size: 0.65rem;
   font-variant-numeric: tabular-nums;
-}
-
-.roi-status.complete {
-  color: #4ade80;
-}
-
-.roi-status.running,
-.roi-status.pending {
-  color: #fbbf24;
 }
 
 .roi-status.error {
@@ -425,24 +417,6 @@ html, body, #root {
   flex: 0 0 22px;
   width: 22px;
   padding: 0;
-}
-
-.roi-details {
-  margin-top: 8px;
-  padding: 6px;
-  border: 1px solid #222;
-  border-radius: 4px;
-  background: #181818;
-}
-
-.roi-details-title {
-  margin-bottom: 6px;
-  color: #eee;
-  font-size: 0.78rem;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .roi-stats-grid {
@@ -498,11 +472,25 @@ html, body, #root {
 .roi-channel-header,
 .roi-channel-row {
   display: grid;
-  grid-template-columns: minmax(56px, 1fr) repeat(4, minmax(34px, max-content));
-  gap: 4px;
+  /* Fixed fr tracks (not max-content): the header and every row are separate
+     grids, so content-sized tracks would each compute their own widths and
+     never line up. Equal fr columns over the same container width give every
+     row identical tracks, so the numeric columns align top-to-bottom. */
+  grid-template-columns: minmax(0, 1.3fr) repeat(4, minmax(0, 1fr));
+  gap: 6px;
   align-items: baseline;
   font-size: 0.66rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* Right-align the numeric columns (everything past the channel name) so the
+   digits stack into clean columns. */
+.roi-channel-header > span:not(:first-child),
+.roi-channel-row > span:not(:first-child) {
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .roi-channel-header {
@@ -876,6 +864,43 @@ html, body, #root {
   margin-bottom: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid #333;
+}
+
+/* ROI inspector reuses the cell-inspector chrome but is wider to fit the
+   5-column channel stats table; capped to the pane so it doesn't overflow when
+   many panes are open. Its header carries the ROI color swatch. */
+.roi-inspector {
+  width: 340px;
+  max-width: calc(100% - 24px);
+}
+
+.roi-inspector .seg-inspector-header .roi-swatch {
+  flex: 0 0 12px;
+}
+
+/* Name reads like a title but is an inline text field — borderless until
+   hover/focus so the edit affordance is discoverable without adding chrome. */
+.roi-inspector-name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #eee;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.roi-inspector-name:hover {
+  border-color: #333;
+}
+
+.roi-inspector-name:focus {
+  border-color: #4ade80;
+  background: #181818;
+  outline: none;
 }
 
 .seg-inspector-header strong {
