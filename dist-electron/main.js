@@ -30,7 +30,9 @@ let menuState = {
   downcastEnabled: false,
   canDowncast: false,
   canClosePane: false,
-  canMirror: false
+  canMirror: false,
+  canLink: false,
+  synchronized: false
 };
 const IMAGE_FILTERS = [{ name: "TIFF / OME-TIFF", extensions: ["tif", "tiff", "ome.tif", "ome.tiff"] }];
 const SEGMENTATION_FILTERS = [{ name: "GeoJSON", extensions: ["geojson", "json"] }];
@@ -129,6 +131,19 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+Shift+M",
         enabled: menuState.canMirror,
         click: () => win == null ? void 0 : win.webContents.send("menu:mirror")
+      },
+      { type: "separator" },
+      {
+        label: "Match to First",
+        enabled: menuState.canLink,
+        click: () => win == null ? void 0 : win.webContents.send("menu:match-to-first")
+      },
+      {
+        label: "Synchronize Movement",
+        type: "checkbox",
+        checked: menuState.synchronized,
+        enabled: menuState.canLink,
+        click: () => win == null ? void 0 : win.webContents.send("menu:toggle-sync")
       },
       { type: "separator" },
       {

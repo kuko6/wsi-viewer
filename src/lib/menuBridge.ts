@@ -3,13 +3,14 @@
 // Two directions:
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
-//     'menu:set-type' / 'menu:split' / 'menu:mirror'. These are re-emitted on
-//     a local EventTarget so multiple React components can subscribe without
-//     each touching ipcRenderer directly.
+//     'menu:set-type' / 'menu:split' / 'menu:mirror' / 'menu:match-to-first' /
+//     'menu:toggle-sync'. These are re-emitted on a local EventTarget so
+//     multiple React components can subscribe without each touching
+//     ipcRenderer directly.
 //   * renderer → main: menu state for the *active* pane (hasImage /
 //     hasSegmentation / downcastEnabled / canDowncast) plus app-global flags
-//     (canClosePane). Each pane reports its own slice via
-//     `reportPaneMenuState`; the App reports which pane is active via
+//     (canClosePane / canLink / synchronized). Each pane reports its own slice
+//     via `reportPaneMenuState`; the App reports which pane is active via
 //     `reportActivePane`. publish() then surfaces only the active pane's
 //     state so pane-scoped menu items (Image ▸ Type, Close Image, …) target
 //     the right pane.
@@ -24,6 +25,8 @@ type PaneMenuState = {
 const paneStates = new Map<string, PaneMenuState>()
 let activePaneId: string | null = null
 let appCanClosePane = false
+let appCanLink = false
+let appSynchronized = false
 
 function publish() {
   const active = activePaneId ? paneStates.get(activePaneId) : undefined
@@ -34,6 +37,8 @@ function publish() {
     canDowncast: active?.canDowncast ?? false,
     canClosePane: appCanClosePane,
     canMirror: active?.hasImage ?? false,
+    canLink: appCanLink,
+    synchronized: appSynchronized,
   })
 }
 
@@ -56,6 +61,20 @@ export function reportActivePane(id: string | null) {
 export function reportCanClosePane(value: boolean) {
   if (appCanClosePane === value) return
   appCanClosePane = value
+  publish()
+}
+
+// Whether "Match to First" / "Synchronize Movement" apply: more than one pane
+// and every pane has an image loaded. Mirrors the FAB visibility in App.
+export function reportCanLink(value: boolean) {
+  if (appCanLink === value) return
+  appCanLink = value
+  publish()
+}
+
+export function reportSynchronized(value: boolean) {
+  if (appSynchronized === value) return
+  appSynchronized = value
   publish()
 }
 
@@ -89,6 +108,12 @@ ipc?.on('menu:split', () => {
 ipc?.on('menu:mirror', () => {
   target.dispatchEvent(new Event('mirror'))
 })
+ipc?.on('menu:match-to-first', () => {
+  target.dispatchEvent(new Event('match-to-first'))
+})
+ipc?.on('menu:toggle-sync', () => {
+  target.dispatchEvent(new Event('toggle-sync'))
+})
 
 export type MenuEventMap = {
   'open-image': string
@@ -99,6 +124,8 @@ export type MenuEventMap = {
   'set-type': 'uint8' | 'uint16'
   'split': void
   'mirror': void
+  'match-to-first': void
+  'toggle-sync': void
 }
 
 export function onMenuEvent<K extends keyof MenuEventMap>(

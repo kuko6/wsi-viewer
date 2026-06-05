@@ -15,6 +15,8 @@ import {
   pathToLocalUrl,
   reportActivePane,
   reportCanClosePane,
+  reportCanLink,
+  reportSynchronized,
 } from './lib/menuBridge'
 
 // Each pane carries a stable id; React keys by it so internal state
@@ -460,6 +462,12 @@ export default function App() {
       const target = activeOr((p) => p.image !== null)
       if (target) mirrorPane(target.id)
     })
+    const offMatch = onMenuEvent('match-to-first', () => {
+      matchToFirst()
+    })
+    const offSync = onMenuEvent('toggle-sync', () => {
+      setSynchronized((p) => !p)
+    })
     return () => {
       offOpen()
       offSeg()
@@ -467,6 +475,8 @@ export default function App() {
       offClosePane()
       offSplit()
       offMirror()
+      offMatch()
+      offSync()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOr])
@@ -484,6 +494,16 @@ export default function App() {
   }
 
   const canLink = panes.length > 1 && panes.every((p) => p.image !== null)
+
+  // Keep the native Pane menu's "Match to First" / "Synchronize Movement"
+  // items in sync with the FAB state: enabled iff linking applies, and the
+  // checkbox reflecting whether movement is currently synchronized.
+  useEffect(() => {
+    reportCanLink(canLink)
+  }, [canLink])
+  useEffect(() => {
+    reportSynchronized(synchronized)
+  }, [synchronized])
 
   // The source pane keeps the plain file name; only panes that received the
   // image via the Mirror button get the "(mirrored)" tag.
