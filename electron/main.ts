@@ -148,6 +148,12 @@ function buildMenu() {
           },
         ],
       },
+      { type: 'separator' },
+      {
+        label: 'Morphology…',
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:morphology'),
+      },
     ],
   })
 

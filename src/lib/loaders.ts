@@ -86,6 +86,13 @@ export type TiffSource = File | { url: string; name: string }
 export async function loadAnyTiff(source: TiffSource) {
   const sourceArg: File | string = source instanceof File ? source : source.url
   const displayName = source instanceof File ? source.name : source.name
+  // loadMultiTiff derives each channel's Name from the source's *filename* via
+  // `path.split('/').pop()`. For a viv-file:// URL the entire absolute path is
+  // percent-encoded into a single path segment, so that pop() returns the ugly
+  // "%2FUsers%2F…" string and it ends up as the channel name. Pass an explicit
+  // clean name (the basename minus its extension) so single-channel TIFFs read
+  // sensibly whether opened as a File (drag-drop) or a URL (menu).
+  const channelName = displayName.replace(/\.[^./\\]+$/, '')
   try {
     return await loadOmeTiffStripNs(sourceArg)
   } catch (omeErr) {
@@ -93,7 +100,7 @@ export async function loadAnyTiff(source: TiffSource) {
     if (typeof sourceArg === 'string') {
       return await loadMultiTiff(
         [[{ c: 0, t: 0, z: 0 }, sourceArg]],
-        { name: displayName, pool: getTilePool() },
+        { name: displayName, channelNames: [channelName], pool: getTilePool() },
       )
     }
     const ef = sourceArg as ElectronFile
@@ -102,7 +109,7 @@ export async function loadAnyTiff(source: TiffSource) {
     }
     return await loadMultiTiff(
       [[{ c: 0, t: 0, z: 0 }, ef]],
-      { name: displayName, pool: getTilePool() },
+      { name: displayName, channelNames: [channelName], pool: getTilePool() },
     )
   }
 }

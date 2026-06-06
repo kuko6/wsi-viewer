@@ -3,10 +3,10 @@
 // Two directions:
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
-//     'menu:set-type' / 'menu:split' / 'menu:mirror' / 'menu:match-to-first' /
-//     'menu:toggle-sync'. These are re-emitted on a local EventTarget so
-//     multiple React components can subscribe without each touching
-//     ipcRenderer directly.
+//     'menu:set-type' / 'menu:morphology' / 'menu:split' / 'menu:mirror' /
+//     'menu:match-to-first' / 'menu:toggle-sync'. These are re-emitted on a
+//     local EventTarget so multiple React components can subscribe without each
+//     touching ipcRenderer directly.
 //   * renderer → main: menu state for the *active* pane (hasImage /
 //     hasSegmentation / downcastEnabled / canDowncast) plus app-global flags
 //     (canClosePane / canLink / synchronized). Each pane reports its own slice
@@ -102,6 +102,9 @@ ipc?.on('menu:close-pane', () => {
 ipc?.on('menu:set-type', (_e: unknown, t: 'uint8' | 'uint16') => {
   target.dispatchEvent(new CustomEvent('set-type', { detail: t }))
 })
+ipc?.on('menu:morphology', () => {
+  target.dispatchEvent(new Event('morphology'))
+})
 ipc?.on('menu:split', () => {
   target.dispatchEvent(new Event('split'))
 })
@@ -122,6 +125,7 @@ export type MenuEventMap = {
   'close-image': void
   'close-pane': void
   'set-type': 'uint8' | 'uint16'
+  'morphology': void
   'split': void
   'mirror': void
   'match-to-first': void

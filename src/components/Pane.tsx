@@ -21,6 +21,7 @@ import {
   type SegmentationSource,
 } from '../lib/geojson'
 import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
+import { buildMorphologyLoader, type MorphologyConfig } from '../lib/morphology'
 import {
   computeFullResHistogramForChannel,
   computeHistogramsForChannels,
@@ -36,6 +37,7 @@ import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
 import { HistogramModal } from './HistogramModal'
+import { MorphologyModal } from './MorphologyModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 
@@ -123,6 +125,15 @@ export function Pane(props: {
   // Reset button in the histogram window can put a channel back to its first
   // good guess after the user has dragged the markers around.
   const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
+  // Morphology view filter, opened from the native menu (Image ▸ Morphology…).
+  // `morphologyStack` is the in-memory list of *saved* ops, baked one on top of
+  // the next so you can stack (e.g. close then threshold). `morphologyPreview`
+  // is the unsaved op currently being tuned, drawn on top of the stack. Both are
+  // applied as loader wrappers after downcast; see activeLoader. Reset clears
+  // the stack back to the original.
+  const [morphologyStack, setMorphologyStack] = useState<MorphologyConfig[]>([])
+  const [morphologyPreview, setMorphologyPreview] = useState<MorphologyConfig | null>(null)
+  const [morphologyOpen, setMorphologyOpen] = useState(false)
 
   // Recomputed only when the segmentation changes; passed to the controls so
   // the user can override individual classes. The list is sorted by count so
@@ -263,6 +274,9 @@ export function Pane(props: {
       setDowncastWindows(null)
       setPreDowncastLimits(null)
       setAutoContrastLimits(null)
+      setMorphologyStack([])
+      setMorphologyPreview(null)
+      setMorphologyOpen(false)
       return
     }
     const meta = image.metadata
@@ -310,6 +324,9 @@ export function Pane(props: {
     // Start with just channel 0 in a slot — the only one initially visible.
     setLoadedChannels([0])
     setRenderTime(null)
+    setMorphologyStack([])
+    setMorphologyPreview(null)
+    setMorphologyOpen(false)
     renderStartRef.current = performance.now()
 
     // Pass only the lowest pyramid level — keeping the whole `loader` array as
@@ -540,11 +557,23 @@ export function Pane(props: {
   // overridden. Recomputed only when downcast flips or the user reloads.
   const activeLoader = useMemo(() => {
     if (!image) return null
+    let base = image.loader
     if (downcastEnabled && downcastWindows) {
-      return buildDowncastLoader(image.loader, downcastWindows)
+      base = buildDowncastLoader(image.loader, downcastWindows)
     }
-    return image.loader
-  }, [image, downcastEnabled, downcastWindows])
+    // Morphology wraps outermost so it filters the displayed (post-downcast)
+    // pixels. Saved ops chain in order (stack[0] applied first), then the
+    // unsaved preview on top. Re-wrapping changes the loader identity, so Viv
+    // refetches tiles via its [loader, selections] cache trigger — the same
+    // refresh path downcast relies on.
+    for (const op of morphologyStack) {
+      base = buildMorphologyLoader(base, op)
+    }
+    if (morphologyPreview) {
+      base = buildMorphologyLoader(base, morphologyPreview)
+    }
+    return base
+  }, [image, downcastEnabled, downcastWindows, morphologyStack, morphologyPreview])
 
   // The displayed domain shrinks to [0, 255] when downcast is on so the
   // contrast UI's number inputs and sliders snap to the new range.
@@ -643,6 +672,29 @@ export function Pane(props: {
     })
     return () => offType()
   }, [image, downcastEnabled, canDowncast, toggleDowncast])
+
+  useEffect(() => {
+    const offMorph = onMenuEvent('morphology', () => {
+      if (isActiveRef.current && image) setMorphologyOpen(true)
+    })
+    return () => offMorph()
+  }, [image])
+
+  // Stable identities so the modal's debounced live-preview effect doesn't
+  // re-fire on every Pane render (Pane re-renders on every pan via viewState).
+  const handleMorphologyChange = useCallback((cfg: MorphologyConfig | null) => {
+    setMorphologyPreview(cfg)
+  }, [])
+  const handleMorphologySave = useCallback((cfg: MorphologyConfig) => {
+    // Bake the op into the stack; clear the preview so it isn't double-counted
+    // on top of the copy we just committed.
+    setMorphologyStack((prev) => [...prev, cfg])
+    setMorphologyPreview(null)
+  }, [])
+  const handleMorphologyReset = useCallback(() => {
+    setMorphologyStack([])
+    setMorphologyPreview(null)
+  }, [])
 
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
@@ -958,6 +1010,29 @@ export function Pane(props: {
             copyFullResHistogramCsv(histogramModalChannel, onProgress, signal)
           }
           onClose={() => setHistogramModalChannel(null)}
+        />
+      )}
+
+      {hasImage && morphologyOpen && image && (
+        <MorphologyModal
+          channelNames={colors.map(
+            (_, i) =>
+              image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`,
+          )}
+          visibleChannels={channelsVisible}
+          domainMax={effectiveDomainMax}
+          integerValues={
+            sourcePixelType !== 'float' && sourcePixelType !== 'double'
+          }
+          appliedCount={morphologyStack.length}
+          onChange={handleMorphologyChange}
+          onSave={handleMorphologySave}
+          onReset={handleMorphologyReset}
+          onClose={() => {
+            // Closing discards the unsaved preview; saved ops stay baked.
+            setMorphologyPreview(null)
+            setMorphologyOpen(false)
+          }}
         />
       )}
 

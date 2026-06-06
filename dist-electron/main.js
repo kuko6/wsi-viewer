@@ -115,6 +115,12 @@ function buildMenu() {
             click: () => win == null ? void 0 : win.webContents.send("menu:set-type", "uint16")
           }
         ]
+      },
+      { type: "separator" },
+      {
+        label: "Morphology…",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:morphology")
       }
     ]
   });
