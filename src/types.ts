@@ -11,6 +11,65 @@ export type LoadedImage = {
   loadTime: number
 }
 
+export type AnnotationPoint = [number, number]
+
+export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
+
+export type RoiBoundingBox = {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  width: number
+  height: number
+}
+
+export type RoiGeometryStats = {
+  area: number
+  perimeter: number
+  bbox: RoiBoundingBox
+  vertexCount: number
+  pixelCount: number
+}
+
+export type RoiChannelStats = {
+  channelIndex: number
+  channelName: string
+  count: number
+  min: number
+  max: number
+  mean: number
+  median: number
+}
+
+export type RoiQuantification =
+  | {
+      status: 'pending' | 'running'
+      visibleChannels: number[]
+    }
+  | {
+      status: 'complete'
+      visibleChannels: number[]
+      geometry: RoiGeometryStats
+      channels: RoiChannelStats[]
+      elapsedMs: number
+    }
+  | {
+      status: 'error'
+      visibleChannels: number[]
+      error: string
+    }
+
+export type FreehandRoiAnnotation = {
+  id: string
+  name: string
+  tool?: AnnotationTool
+  points: AnnotationPoint[]
+  color: [number, number, number]
+  createdAt: number
+  quantification: RoiQuantification
+}
+
 export type SegmentationProperties = {
   objectType?: string
   measurements?: Record<string, number | string>

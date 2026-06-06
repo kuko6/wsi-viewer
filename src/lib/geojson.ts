@@ -1,5 +1,6 @@
 import { geojsonToBinary } from '@loaders.gl/gis'
 import type { BinaryFeatureCollection } from '@loaders.gl/schema'
+import type { FeatureCollection, Geometry } from 'geojson'
 import type {
   LoadedSegmentation,
   PolygonHitIndex,
@@ -7,6 +8,7 @@ import type {
   SegmentationColorMode,
   SegmentationFeature,
   SegmentationFeatureWithNucleus,
+  SegmentationProperties,
 } from '../types'
 
 export function isGeoJsonFile(file: File) {
@@ -27,6 +29,44 @@ function isFeatureCollection(value: unknown): value is LoadedSegmentation['data'
   if (!value || typeof value !== 'object') return false
   const candidate = value as { type?: unknown; features?: unknown }
   return candidate.type === 'FeatureCollection' && Array.isArray(candidate.features)
+}
+
+// File (drag-drop) or { url, name } (native menu, via viv-file://). GeoJSON is
+// small enough to read in one pass, unlike the range-loaded image source.
+export type GeoJsonSource = File | { url: string; name: string }
+export type SegmentationSource = GeoJsonSource
+
+export async function readGeoJsonFeatureCollection(
+  source: GeoJsonSource,
+): Promise<{ data: FeatureCollection<Geometry, SegmentationProperties>; fileName: string }> {
+  const text =
+    source instanceof File
+      ? await source.text()
+      : await (await fetch(source.url)).text()
+  const parsed = JSON.parse(text) as unknown
+  if (!isFeatureCollection(parsed)) {
+    throw new Error('GeoJSON must be a FeatureCollection')
+  }
+  return { data: parsed, fileName: source.name }
+}
+
+export function partitionGeoJsonFeatures(
+  data: FeatureCollection<Geometry, SegmentationProperties>,
+): {
+  annotations: SegmentationFeature[]
+  segmentations: SegmentationFeature[]
+} {
+  const annotations: SegmentationFeature[] = []
+  const segmentations: SegmentationFeature[] = []
+  for (const feature of data.features) {
+    const objectType = feature.properties?.objectType
+    if (typeof objectType === 'string' && objectType.toLowerCase() === 'annotation') {
+      annotations.push(feature)
+    } else {
+      segmentations.push(feature)
+    }
+  }
+  return { annotations, segmentations }
 }
 
 // `geojsonToBinary` flattens features into typed-array buffers (positions,
@@ -181,34 +221,20 @@ export function hitTestPolygon(
   return -1
 }
 
-// File (drag-drop) or { url, name } (menu open, via viv-file://). For
-// GeoJSON the file is small enough that fetching the whole body is fine —
-// the URL path doesn't need to be incremental like the OME-TIFF one.
-export type SegmentationSource = File | { url: string; name: string }
-
-export async function loadGeoJsonSegmentation(
-  source: SegmentationSource,
-): Promise<LoadedSegmentation> {
-  const start = performance.now()
-  const displayName = source instanceof File ? source.name : source.name
-  const text =
-    source instanceof File
-      ? await source.text()
-      : await (await fetch(source.url)).text()
-  const parsed = JSON.parse(text) as unknown
-  if (!isFeatureCollection(parsed)) {
-    throw new Error('GeoJSON segmentation must be a FeatureCollection')
-  }
-
+export function buildGeoJsonSegmentation(
+  data: FeatureCollection<Geometry, SegmentationProperties>,
+  fileName: string,
+  start = performance.now(),
+): LoadedSegmentation {
   // Walk the cells once and split out nucleus features while remembering the
   // back-and-forth mapping. The mappings let the picked state survive a mode
   // switch — if you click a nucleus then switch to cell view, we can still
   // resolve which cell to highlight.
   const nucleusFeatures: SegmentationFeature[] = []
   const nucleusToCellIdxList: number[] = []
-  const cellToNucleusIdxList = new Int32Array(parsed.features.length).fill(-1)
-  for (let cellIdx = 0; cellIdx < parsed.features.length; cellIdx++) {
-    const f = parsed.features[cellIdx]
+  const cellToNucleusIdxList = new Int32Array(data.features.length).fill(-1)
+  for (let cellIdx = 0; cellIdx < data.features.length; cellIdx++) {
+    const f = data.features[cellIdx]
     const nuc = (f as SegmentationFeatureWithNucleus).nucleusGeometry
     if (!nuc) continue
     cellToNucleusIdxList[cellIdx] = nucleusFeatures.length
@@ -221,7 +247,7 @@ export async function loadGeoJsonSegmentation(
     })
   }
 
-  const cellBinary = toBinary(parsed.features as SegmentationFeature[])
+  const cellBinary = toBinary(data.features as SegmentationFeature[])
   const nucleusBinary = nucleusFeatures.length > 0 ? toBinary(nucleusFeatures) : null
   const cellHitIndex = buildHitIndex(cellBinary)
   const nucleusHitIndex = nucleusBinary ? buildHitIndex(nucleusBinary) : null
@@ -230,7 +256,7 @@ export async function loadGeoJsonSegmentation(
   const avgCellSize = avgCellSizeFromHitIndex(cellHitIndex)
 
   return {
-    data: parsed,
+    data,
     cellBinary,
     cellHitIndex,
     nucleusBinary,
@@ -242,11 +268,19 @@ export async function loadGeoJsonSegmentation(
     cellCentroids,
     nucleusCentroids,
     avgCellSize,
-    fileName: displayName,
-    featureCount: parsed.features.length,
+    fileName,
+    featureCount: data.features.length,
     nucleusCount: nucleusFeatures.length,
     loadTime: performance.now() - start,
   }
+}
+
+export async function loadGeoJsonSegmentation(
+  source: SegmentationSource,
+): Promise<LoadedSegmentation> {
+  const start = performance.now()
+  const { data, fileName } = await readGeoJsonFeatureCollection(source)
+  return buildGeoJsonSegmentation(data, fileName, start)
 }
 
 // Per-feature color accessors return alpha=255; the layer-level `opacity` prop

@@ -3,6 +3,9 @@ import { flushSync } from 'react-dom'
 import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
 import type {
+  AnnotationPoint,
+  AnnotationTool,
+  FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
   PickedSegmentation,
@@ -15,9 +18,11 @@ import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff, type TiffSource } from '../lib/loaders'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
+  buildGeoJsonSegmentation,
   DEFAULT_SEGMENTATION_COLOR,
   enumerateSegmentationClasses,
-  loadGeoJsonSegmentation,
+  partitionGeoJsonFeatures,
+  readGeoJsonFeatureCollection,
   type SegmentationSource,
 } from '../lib/geojson'
 import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
@@ -28,16 +33,146 @@ import {
   type ChannelHistogram,
 } from '../lib/histogram'
 import {
+  computeRoiHistogramForChannel,
+  quantifyFreehandRoi,
+} from '../lib/roiQuantification'
+import {
   onMenuEvent,
   removePaneMenuState,
   reportPaneMenuState,
 } from '../lib/menuBridge'
+import {
+  annotationsFromGeoJson,
+  downloadAnnotationsGeoJson,
+} from '../lib/annotationExport'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
+import { RoiInspector } from './RoiInspector'
 import { HistogramModal } from './HistogramModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
+const FREEHAND_MIN_VERTEX_COUNT = 3
+const FREEHAND_SIMPLIFY_TOLERANCE = 2
+const FREEHAND_MAX_VERTEX_COUNT = 160
+const ROI_COLORS: [number, number, number][] = [
+  [74, 222, 128],
+  [96, 165, 250],
+  [251, 191, 36],
+  [248, 113, 113],
+  [192, 132, 252],
+]
+
+const ANNOTATION_TOOLS: AnnotationTool[] = ['freehand', 'rectangle', 'polygon', 'ellipse']
+
+type RoiHistogramModalState = {
+  roiId: string
+  channelIndex: number
+}
+
+type RoiUndoAction =
+  | {
+      type: 'create'
+      roi: FreehandRoiAnnotation
+      previousSelectedRoiId: string | null
+    }
+  | {
+      type: 'delete'
+      roi: FreehandRoiAnnotation
+      index: number
+    }
+  | {
+      type: 'update'
+      previous: FreehandRoiAnnotation
+    }
+
+function cleanRoiPoints(points: AnnotationPoint[]): AnnotationPoint[] {
+  const out: AnnotationPoint[] = []
+  for (const p of points) {
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue
+    const prev = out[out.length - 1]
+    if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1]) < 0.5) continue
+    out.push([p[0], p[1]])
+  }
+  const first = out[0]
+  const last = out[out.length - 1]
+  if (first && last && out.length > 1 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.5) {
+    out.pop()
+  }
+  return out
+}
+
+function squaredDistanceToSegment(
+  point: AnnotationPoint,
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+): number {
+  const dx = end[0] - start[0]
+  const dy = end[1] - start[1]
+  if (dx === 0 && dy === 0) {
+    return (point[0] - start[0]) ** 2 + (point[1] - start[1]) ** 2
+  }
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) /
+        (dx * dx + dy * dy),
+    ),
+  )
+  const projectionX = start[0] + t * dx
+  const projectionY = start[1] + t * dy
+  return (point[0] - projectionX) ** 2 + (point[1] - projectionY) ** 2
+}
+
+function simplifyRoiPoints(points: AnnotationPoint[], tolerance: number): AnnotationPoint[] {
+  if (points.length <= 2) return points.map((p) => [p[0], p[1]] as AnnotationPoint)
+  let maxDistance = 0
+  let maxIndex = 0
+  const threshold = tolerance * tolerance
+  const start = points[0]
+  const end = points[points.length - 1]
+  for (let i = 1; i < points.length - 1; i++) {
+    const distance = squaredDistanceToSegment(points[i], start, end)
+    if (distance > maxDistance) {
+      maxDistance = distance
+      maxIndex = i
+    }
+  }
+  if (maxDistance <= threshold) return [[start[0], start[1]], [end[0], end[1]]]
+  const before = simplifyRoiPoints(points.slice(0, maxIndex + 1), tolerance)
+  const after = simplifyRoiPoints(points.slice(maxIndex), tolerance)
+  return [...before.slice(0, -1), ...after]
+}
+
+function simplifyFreehandRoiPoints(points: AnnotationPoint[]): AnnotationPoint[] {
+  let tolerance = FREEHAND_SIMPLIFY_TOLERANCE
+  let simplified = simplifyRoiPoints(points, tolerance)
+  if (simplified.length < FREEHAND_MIN_VERTEX_COUNT) return points
+  while (simplified.length > FREEHAND_MAX_VERTEX_COUNT && tolerance < 32) {
+    tolerance *= 1.5
+    simplified = simplifyRoiPoints(points, tolerance)
+  }
+  return simplified.length >= FREEHAND_MIN_VERTEX_COUNT ? simplified : points
+}
+
+// Coordinate-only fingerprint of an annotation's outline, used to skip re-adding a
+// shape that a pane already has (so re-running "copy to other panes" doesn't
+// pile up duplicates). Ignores id/name/color — only the geometry identifies it.
+function roiPointsKey(points: AnnotationPoint[]): string {
+  return points.map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).join(';')
+}
+
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName.toLowerCase()
+  return (
+    target.isContentEditable ||
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select'
+  )
+}
 
 export function Pane(props: {
   paneId: string
@@ -54,9 +189,17 @@ export function Pane(props: {
   onActivate: () => void
   pendingFile?: TiffSource
   pendingSegmentationFile?: SegmentationSource
+  // One-shot list of annotations copied here from another pane (see App's
+  // copyRoisToOtherPanes); consumed and cleared via onPendingRoisConsumed.
+  pendingRois?: FreehandRoiAnnotation[]
+  // Whether at least one other pane has an image — gates the "copy to other
+  // panes" affordance, which is meaningless with nowhere to copy to.
+  canCopyRois: boolean
   onLoadFiles: (files: File[]) => void
   onPendingFileConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
+  onPendingRoisConsumed: () => void
+  onCopyRoisToOtherPanes: (rois: FreehandRoiAnnotation[]) => void
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
   onSplit: () => void
@@ -76,9 +219,13 @@ export function Pane(props: {
     onActivate,
     pendingFile,
     pendingSegmentationFile,
+    pendingRois,
+    canCopyRois,
     onLoadFiles,
     onPendingFileConsumed,
     onPendingSegmentationFileConsumed,
+    onPendingRoisConsumed,
+    onCopyRoisToOtherPanes,
     onViewStateChange,
     onComputedViewState,
     onSplit,
@@ -110,8 +257,15 @@ export function Pane(props: {
   const [segmentationFillMode, setSegmentationFillMode] = useState<SegmentationFillMode>('outline')
   const [segmentationOpacity, setSegmentationOpacity] = useState(1)
   const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
+  const [annotationTool, setAnnotationTool] = useState<AnnotationTool | null>(null)
+  const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
+  const [selectedRoiId, setSelectedRoiId] = useState<string | null>(null)
+  const [canUndoRoiAction, setCanUndoRoiAction] = useState(false)
   const [histograms, setHistograms] = useState<(ChannelHistogram | null)[]>([])
   const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
+  const [roiHistogramModal, setRoiHistogramModal] =
+    useState<RoiHistogramModalState | null>(null)
+  const [roiModalHistogram, setRoiModalHistogram] = useState<ChannelHistogram | null>(null)
   // When downcast is on we render an in-memory uint8 loader that bakes the
   // snapshotted contrast windows into the pixel data. preDowncastLimits is
   // restored when the user toggles back off so the original uint16 view picks
@@ -144,11 +298,15 @@ export function Pane(props: {
   const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
+  const freehandMode = annotationTool === 'freehand'
+  const annotationMode = annotationTool !== null
 
   const containerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
+  const roiCounterRef = useRef(1)
+  const roiUndoRef = useRef<RoiUndoAction[]>([])
   // Consulted inside the async auto-contrast resolution to discard a stale
   // estimate if the user toggled downcast on while it was in flight — we want
   // [0, 255] from the toggle, not the original-range estimate.
@@ -168,6 +326,24 @@ export function Pane(props: {
   useEffect(() => {
     loadedChannelsRef.current = loadedChannels
   }, [loadedChannels])
+
+  // Read by importRois (consumes a one-shot copy from another pane) so it can
+  // dedupe against the current annotations and restore the prior selection on undo
+  // without taking `rois`/`selectedRoiId` as deps — which would churn its
+  // identity on every quantification status flip.
+  const roisRef = useRef(rois)
+  const selectedRoiIdRef = useRef(selectedRoiId)
+  useEffect(() => {
+    roisRef.current = rois
+  }, [rois])
+  useEffect(() => {
+    selectedRoiIdRef.current = selectedRoiId
+  }, [selectedRoiId])
+
+  const pushRoiUndoAction = useCallback((action: RoiUndoAction) => {
+    roiUndoRef.current.push(action)
+    setCanUndoRoiAction(true)
+  }, [])
 
   // When `segmentation` is swapped to a different one (or to null, including on
   // pane unmount), release the *previous* one's binary buffers. deck.gl's
@@ -247,6 +423,14 @@ export function Pane(props: {
 
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
+    setAnnotationTool(null)
+    setRois([])
+    setSelectedRoiId(null)
+    setRoiHistogramModal(null)
+    setRoiModalHistogram(null)
+    roiUndoRef.current = []
+    setCanUndoRoiAction(false)
+    roiCounterRef.current = 1
     if (!image) {
       setSelections([])
       setColors([])
@@ -259,6 +443,8 @@ export function Pane(props: {
       setPickedSegmentation(null)
       setHistograms([])
       setHistogramModalChannel(null)
+      setRoiHistogramModal(null)
+      setRoiModalHistogram(null)
       setDowncastEnabled(false)
       setDowncastWindows(null)
       setPreDowncastLimits(null)
@@ -429,30 +615,6 @@ export function Pane(props: {
     }
   }
 
-  const loadSegmentationFile = async (source: SegmentationSource) => {
-    setSegmentationLoading(true)
-    setSegmentationError(null)
-    try {
-      const loaded = await loadGeoJsonSegmentation(source)
-      setSegmentation(loaded)
-      setSegmentationVisible(true)
-      setSegmentationMode('cell')
-      setSegmentationColorMode('class')
-      setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
-      setSegmentationClassOverrides({})
-      setSegmentationFillMode('outline')
-      setSegmentationOpacity(1)
-      setPickedSegmentation(null)
-    } catch (err) {
-      console.error(err)
-      setSegmentationError(
-        err instanceof Error ? err.message : 'Failed to load GeoJSON segmentation',
-      )
-    } finally {
-      setSegmentationLoading(false)
-    }
-  }
-
   // App hands the pane a `pendingFile` when a multi-file selection routes one
   // of the picked files here. Consume + clear in one shot.
   useEffect(() => {
@@ -462,14 +624,6 @@ export function Pane(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFile])
-
-  useEffect(() => {
-    if (pendingSegmentationFile) {
-      loadSegmentationFile(pendingSegmentationFile)
-      onPendingSegmentationFileConsumed()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingSegmentationFile])
 
   // These are passed to the memoized ChannelsList — they must have stable
   // references across renders or the memo won't skip work during pan.
@@ -551,6 +705,14 @@ export function Pane(props: {
   const sourcePixelType: string = image?.metadata?.Pixels?.Type ?? 'uint16'
   const effectiveDomainMax = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
   const canDowncast = !!image && sourcePixelType !== 'uint8'
+  const visibleChannelIndices = useMemo(
+    () =>
+      channelsVisible
+        .map((visible, index) => (visible ? index : -1))
+        .filter((index) => index >= 0),
+    [channelsVisible],
+  )
+  const visibleChannelSignature = visibleChannelIndices.join(',')
 
   // Recompute per-channel histograms from the active loader. Walks the lowest
   // pyramid level once per channel — same cost as the auto-contrast pass and
@@ -617,6 +779,419 @@ export function Pane(props: {
     setPickedSegmentation(null)
   }, [])
 
+  const setAnnotationToolActive = useCallback((tool: AnnotationTool | null) => {
+    setAnnotationTool(tool)
+    if (tool) setPickedSegmentation(null)
+  }, [])
+
+  const addFreehandRoi = useCallback((points: AnnotationPoint[], tool: AnnotationTool = 'freehand') => {
+    const cleaned = cleanRoiPoints(points)
+    const editablePoints = tool === 'freehand' ? simplifyFreehandRoiPoints(cleaned) : cleaned
+    if (editablePoints.length < FREEHAND_MIN_VERTEX_COUNT) return
+    const index = roiCounterRef.current++
+    const previousSelectedRoiId = selectedRoiId
+    const id = `${paneId}-roi-${index}-${Date.now()}`
+    const color = ROI_COLORS[(index - 1) % ROI_COLORS.length]
+    const roi: FreehandRoiAnnotation = {
+      id,
+      name: `Annotation ${index}`,
+      tool,
+      points: editablePoints,
+      color,
+      createdAt: Date.now(),
+      quantification: {
+        status: 'pending',
+        visibleChannels: visibleChannelIndices,
+      },
+    }
+    pushRoiUndoAction({ type: 'create', roi, previousSelectedRoiId })
+    setRois((prev) => [...prev, roi])
+    setSelectedRoiId(id)
+  }, [paneId, pushRoiUndoAction, selectedRoiId, visibleChannelIndices])
+
+  // Selecting an annotation from the sidebar list pops the floating RoiInspector;
+  // clear any picked cell so its inspector (same bottom-left slot) doesn't
+  // stack on top. The viewer's click path already clears the other way around.
+  const selectRoiFromList = useCallback((id: string | null) => {
+    setSelectedRoiId(id)
+    if (id) setPickedSegmentation(null)
+  }, [])
+
+  const renameRoi = useCallback((id: string, name: string) => {
+    setRois((prev) =>
+      prev.map((roi) => (roi.id === id ? { ...roi, name } : roi)),
+    )
+  }, [])
+
+  const deleteRoi = useCallback((id: string) => {
+    const index = rois.findIndex((roi) => roi.id === id)
+    if (index < 0) return
+    pushRoiUndoAction({ type: 'delete', roi: rois[index], index })
+    setRois((prev) => prev.filter((roi) => roi.id !== id))
+    setSelectedRoiId((prev) => (prev === id ? null : prev))
+    setRoiHistogramModal((prev) => (prev?.roiId === id ? null : prev))
+  }, [pushRoiUndoAction, rois])
+
+  const undoLastRoiAction = useCallback(() => {
+    const action = roiUndoRef.current.pop()
+    if (!action) return
+    setCanUndoRoiAction(roiUndoRef.current.length > 0)
+    if (action.type === 'create') {
+      setRois((prev) => prev.filter((roi) => roi.id !== action.roi.id))
+      setSelectedRoiId(action.previousSelectedRoiId)
+      setRoiHistogramModal((prev) =>
+        prev?.roiId === action.roi.id ? null : prev,
+      )
+      return
+    }
+    setRois((prev) => {
+      if (action.type === 'update') {
+        return prev.map((roi) =>
+          roi.id === action.previous.id ? action.previous : roi,
+        )
+      }
+      if (prev.some((roi) => roi.id === action.roi.id)) return prev
+      const next = [...prev]
+      next.splice(Math.min(action.index, next.length), 0, action.roi)
+      return next
+    })
+    setSelectedRoiId(action.type === 'update' ? action.previous.id : action.roi.id)
+  }, [])
+
+  const updateRoiPoints = useCallback((id: string, points: AnnotationPoint[]) => {
+    const cleaned = cleanRoiPoints(points)
+    if (cleaned.length < FREEHAND_MIN_VERTEX_COUNT) return
+    setRois((prev) =>
+      prev.map((roi) =>
+        roi.id === id
+          ? {
+              ...roi,
+              points: cleaned,
+              quantification: {
+                status: 'pending',
+                visibleChannels: visibleChannelIndices,
+              },
+            }
+          : roi,
+      ),
+    )
+  }, [visibleChannelIndices])
+
+  const commitRoiPointsEdit = useCallback((previous: FreehandRoiAnnotation) => {
+    pushRoiUndoAction({ type: 'update', previous })
+  }, [pushRoiUndoAction])
+
+  // Merge annotations copied from another pane into this one. Each incoming shape gets
+  // a fresh pane-scoped id and starts `pending`, so the quantification effect
+  // (keyed on roiGeometrySignature) picks it up and measures it against *this*
+  // pane's image and visible channels. Shapes whose geometry this pane already
+  // has are skipped, so re-issuing the copy is idempotent. Each addition is
+  // pushed onto the undo stack, mirroring a freehand draw.
+  const importRois = useCallback(
+    (incoming: FreehandRoiAnnotation[]) => {
+      if (!image || incoming.length === 0) return
+      const seen = new Set(roisRef.current.map((roi) => roiPointsKey(roi.points)))
+      const additions: FreehandRoiAnnotation[] = []
+      let previousSelectedRoiId = selectedRoiIdRef.current
+      for (const roi of incoming) {
+        const key = roiPointsKey(roi.points)
+        if (seen.has(key)) continue
+        seen.add(key)
+        const index = roiCounterRef.current++
+        const copy: FreehandRoiAnnotation = {
+          ...roi,
+          id: `${paneId}-roi-${index}-${Date.now()}`,
+          points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+          quantification: {
+            status: 'pending',
+            visibleChannels: visibleChannelIndices,
+          },
+        }
+        pushRoiUndoAction({ type: 'create', roi: copy, previousSelectedRoiId })
+        previousSelectedRoiId = copy.id
+        additions.push(copy)
+      }
+      if (additions.length === 0) return
+      setRois((prev) => [...prev, ...additions])
+      setSelectedRoiId(additions[additions.length - 1].id)
+    },
+    [image, paneId, pushRoiUndoAction, visibleChannelIndices],
+  )
+
+  // Parse GeoJSON once, then route QuPath annotation objects into the existing
+  // ROI merge path and all remaining features into the segmentation overlay.
+  // Mixed QuPath exports therefore load both kinds of object from one file.
+  const loadGeoJsonFile = useCallback(
+    async (source: SegmentationSource) => {
+      setSegmentationLoading(true)
+      setSegmentationError(null)
+      try {
+        const start = performance.now()
+        const { data, fileName } = await readGeoJsonFeatureCollection(source)
+        const { annotations, segmentations } = partitionGeoJsonFeatures(data)
+        const importedRois = annotationsFromGeoJson(annotations)
+        if (importedRois.length > 0) importRois(importedRois)
+
+        if (segmentations.length > 0) {
+          const loaded = buildGeoJsonSegmentation(
+            { type: 'FeatureCollection', features: segmentations },
+            fileName,
+            start,
+          )
+          setSegmentation(loaded)
+          setSegmentationVisible(true)
+          setSegmentationMode('cell')
+          setSegmentationColorMode('class')
+          setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
+          setSegmentationClassOverrides({})
+          setSegmentationFillMode('outline')
+          setSegmentationOpacity(1)
+          setPickedSegmentation(null)
+        }
+
+        if (importedRois.length === 0 && segmentations.length === 0) {
+          throw new Error('GeoJSON contains no supported polygon features')
+        }
+      } catch (err) {
+        console.error(err)
+        setSegmentationError(
+          err instanceof Error ? err.message : 'Failed to load GeoJSON',
+        )
+      } finally {
+        setSegmentationLoading(false)
+      }
+    },
+    [importRois],
+  )
+
+  useEffect(() => {
+    if (!image || !pendingSegmentationFile) return
+    void loadGeoJsonFile(pendingSegmentationFile)
+    onPendingSegmentationFileConsumed()
+  }, [
+    image,
+    loadGeoJsonFile,
+    onPendingSegmentationFileConsumed,
+    pendingSegmentationFile,
+  ])
+
+  // Consume the one-shot copy handed down by App when another pane copies its
+  // annotations across (see App.copyRoisToOtherPanes), then clear the slot.
+  useEffect(() => {
+    if (!pendingRois) return
+    importRois(pendingRois)
+    onPendingRoisConsumed()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRois])
+
+  const copyRoisToOtherPanes = useCallback(() => {
+    onCopyRoisToOtherPanes(roisRef.current)
+  }, [onCopyRoisToOtherPanes])
+
+  // Dump this pane's annotations to a QuPath-style GeoJSON FeatureCollection and
+  // hand it to a save dialog. Reads annotations through a ref so the identity only
+  // tracks the image (for the suggested filename), not every quantification flip.
+  const exportAnnotations = useCallback(() => {
+    downloadAnnotationsGeoJson(roisRef.current, image?.fileName)
+  }, [image])
+
+  // Cmd/Ctrl+C on the selected annotation: copy its pixel values — the same per-channel
+  // histograms (pixel_value → count) the row "Copy" buttons produce, but for
+  // every visible channel at once, as one tab-separated table with a column per
+  // channel (the pixel_value column is shared since all channels use the same
+  // bins). Reads the annotation through refs so its identity only tracks the loader /
+  // channel inputs the histogram actually depends on.
+  const copySelectedRoiHistogramCsv = useCallback(async () => {
+    if (!image || !activeLoader) return
+    const roi = roisRef.current.find((r) => r.id === selectedRoiIdRef.current)
+    if (!roi || visibleChannelIndices.length === 0) return
+    const domain = effectiveDomainMax
+    const integer =
+      downcastEnabled ||
+      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+    const sourceChannels = image.metadata?.Pixels?.Channels ?? []
+    const histograms: ChannelHistogram[] = []
+    for (const channelIndex of visibleChannelIndices) {
+      histograms.push(
+        await computeRoiHistogramForChannel({
+          loader: activeLoader,
+          points: roi.points,
+          channelIndex,
+          domainMax: domain,
+          binCount: 256,
+          integerDomain: integer,
+        }),
+      )
+    }
+    const first = histograms[0]
+    if (!first) return
+    const names = visibleChannelIndices.map(
+      (c) => sourceChannels[c]?.Name ?? `Channel ${c}`,
+    )
+    const width = first.binWidth
+    const integerWidth = Number.isInteger(width)
+    const lines = [['pixel_value', ...names].join('\t')]
+    for (let i = 0; i < first.binCount; i++) {
+      const low = i * width
+      const lowStr = integerWidth ? String(low) : low.toFixed(4)
+      lines.push([lowStr, ...histograms.map((h) => h.bins[i])].join('\t'))
+    }
+    await navigator.clipboard.writeText(lines.join('\n'))
+  }, [
+    image,
+    activeLoader,
+    visibleChannelIndices,
+    effectiveDomainMax,
+    downcastEnabled,
+    sourcePixelType,
+  ])
+
+  const copyRoiHistogramCsv = useCallback(
+    async (
+      roiId: string,
+      channelIndex: number,
+      onProgress?: (frac: number) => void,
+      signal?: AbortSignal,
+    ) => {
+      if (!image || !activeLoader) return
+      const roi = rois.find((r) => r.id === roiId)
+      if (!roi) return
+      const domain = effectiveDomainMax
+      const integer =
+        downcastEnabled ||
+        (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+      const histogram = await computeRoiHistogramForChannel({
+        loader: activeLoader,
+        points: roi.points,
+        channelIndex,
+        domainMax: domain,
+        binCount: 256,
+        integerDomain: integer,
+        signal,
+        onProgress: (done, total) => onProgress?.(total > 0 ? done / total : 0),
+      })
+      if (signal?.aborted) return
+      const channelName =
+        image.metadata?.Pixels?.Channels?.[channelIndex]?.Name ??
+        `Channel ${channelIndex}`
+      await navigator.clipboard.writeText(histogramToCsv(histogram, channelName))
+    },
+    [activeLoader, downcastEnabled, effectiveDomainMax, image, rois, sourcePixelType],
+  )
+
+  useEffect(() => {
+    if (!image || !isActive) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableShortcutTarget(event.target)) return
+      const key = event.key.toLowerCase()
+      const command = event.metaKey || event.ctrlKey
+      if (command && !event.shiftKey && !event.altKey && key === 'z') {
+        event.preventDefault()
+        undoLastRoiAction()
+        return
+      }
+      if (command && !event.shiftKey && event.altKey && key === 'z') {
+        event.preventDefault()
+        undoLastRoiAction()
+        return
+      }
+      if (command && !event.shiftKey && !event.altKey && key === 'c') {
+        // Only intercept the copy when there's a selected annotation with visible
+        // channels to read; otherwise leave the OS copy (e.g. of a text
+        // selection) alone.
+        if (selectedRoiId && visibleChannelIndices.length > 0) {
+          event.preventDefault()
+          void copySelectedRoiHistogramCsv()
+        }
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'c') {
+        if (selectedRoiId && visibleChannelIndices.length > 0) {
+          event.preventDefault()
+          void copySelectedRoiHistogramCsv()
+        }
+        return
+      }
+      if (command && !event.shiftKey && event.altKey && key === 'c') {
+        if (rois.length > 0 && canCopyRois) {
+          event.preventDefault()
+          copyRoisToOtherPanes()
+        }
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'h') {
+        event.preventDefault()
+        setAnnotationToolActive(null)
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'f') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'freehand' ? null : 'freehand')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'r') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'rectangle' ? null : 'rectangle')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'p') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'polygon' ? null : 'polygon')
+        return
+      }
+      if (command && event.shiftKey && !event.altKey && key === 'e') {
+        event.preventDefault()
+        setAnnotationToolActive(annotationTool === 'ellipse' ? null : 'ellipse')
+        return
+      }
+      if (!command && event.shiftKey && !event.altKey && event.key === 'Delete' && selectedRoiId) {
+        event.preventDefault()
+        deleteRoi(selectedRoiId)
+        return
+      }
+      if (command || event.altKey || event.shiftKey) return
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedRoiId) {
+        event.preventDefault()
+        deleteRoi(selectedRoiId)
+        return
+      }
+      if (ANNOTATION_TOOLS.includes(key as AnnotationTool)) {
+        event.preventDefault()
+        const tool = key as AnnotationTool
+        setAnnotationToolActive(annotationTool === tool ? null : tool)
+        return
+      }
+      if (event.key === 'Escape') {
+        if (annotationTool) {
+          event.preventDefault()
+          setAnnotationToolActive(null)
+          return
+        }
+        if (selectedRoiId) {
+          event.preventDefault()
+          setSelectedRoiId(null)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [
+    copySelectedRoiHistogramCsv,
+    copyRoisToOtherPanes,
+    deleteRoi,
+    canCopyRois,
+    annotationTool,
+    image,
+    isActive,
+    rois.length,
+    selectedRoiId,
+    visibleChannelIndices,
+    setAnnotationToolActive,
+    undoLastRoiAction,
+  ])
+
   // Native menu actions are broadcast to every pane; only the active one
   // should act. isActiveRef lets the handlers read the current active flag
   // without resubscribing each time activation changes.
@@ -644,6 +1219,37 @@ export function Pane(props: {
     return () => offType()
   }, [image, downcastEnabled, canDowncast, toggleDowncast])
 
+  // The channel set offered in the native "Selected Annotation Channel
+  // Histograms" submenu. We only read it from a *complete* quantification, but
+  // we retain the last known set while quantification is recomputing. Dragging
+  // a vertex re-pends quantification every frame, so without this retention the
+  // list would collapse to [] and snap back as edits settle — each flip
+  // rebuilds the native menu and makes the macOS menubar blink. The channel set
+  // itself doesn't change when you move a vertex (only the measured values do),
+  // so holding the previous set is correct as well as flicker-free.
+  const lastSelectedRoiChannelsRef = useRef<
+    { channelIndex: number; channelName: string }[]
+  >([])
+  const selectedRoiMenuChannels = useMemo(() => {
+    const roi = selectedRoiId
+      ? rois.find((candidate) => candidate.id === selectedRoiId)
+      : null
+    if (!roi) {
+      lastSelectedRoiChannelsRef.current = []
+      return lastSelectedRoiChannelsRef.current
+    }
+    if (roi.quantification.status !== 'complete') {
+      return lastSelectedRoiChannelsRef.current
+    }
+    lastSelectedRoiChannelsRef.current = roi.quantification.channels.map(
+      (channel) => ({
+        channelIndex: channel.channelIndex,
+        channelName: channel.channelName,
+      }),
+    )
+    return lastSelectedRoiChannelsRef.current
+  }, [rois, selectedRoiId])
+
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
   // the native menu's checkmarks and enabled states stay current.
@@ -653,11 +1259,34 @@ export function Pane(props: {
       hasSegmentation: segmentation !== null,
       downcastEnabled,
       canDowncast,
+      annotationTool,
+      freehandMode,
+      hasRois: rois.length > 0,
+      hasSelectedRoi: selectedRoiId !== null,
+      canCopyRoisToPanes: canCopyRois,
+      canUndoRoiAction,
+      canCopySelectedRoiHistogram:
+        image !== null && selectedRoiId !== null && visibleChannelIndices.length > 0,
+      selectedRoiChannels: selectedRoiMenuChannels,
     })
     return () => {
       removePaneMenuState(paneId)
     }
-  }, [paneId, image, segmentation, downcastEnabled, canDowncast])
+  }, [
+    paneId,
+    image,
+    segmentation,
+    downcastEnabled,
+    canDowncast,
+    annotationTool,
+    freehandMode,
+    rois.length,
+    selectedRoiId,
+    canCopyRois,
+    canUndoRoiAction,
+    selectedRoiMenuChannels,
+    visibleChannelIndices.length,
+  ])
 
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
@@ -682,8 +1311,89 @@ export function Pane(props: {
   // Stable callbacks for the histogram strip — passed through the memoized
   // ChannelsList, so they must not change identity per render.
   const openHistogramModal = useCallback((index: number) => {
+    setRoiHistogramModal(null)
     setHistogramModalChannel(index)
   }, [])
+
+  const openRoiHistogramModal = useCallback((roiId: string, channelIndex: number) => {
+    setHistogramModalChannel(null)
+    setRoiModalHistogram(null)
+    setRoiHistogramModal({ roiId, channelIndex })
+  }, [])
+
+  useEffect(() => {
+    const offAnnotationTool = onMenuEvent('set-annotation-tool', (tool) => {
+      if (!isActiveRef.current || !image) return
+      setAnnotationToolActive(tool)
+    })
+    const offFreehand = onMenuEvent('set-freehand-mode', (active) => {
+      if (!isActiveRef.current || !image) return
+      setAnnotationToolActive(active ? 'freehand' : null)
+    })
+    const offUndo = onMenuEvent('undo-roi-action', () => {
+      if (!isActiveRef.current) return
+      undoLastRoiAction()
+    })
+    const offDelete = onMenuEvent('delete-selected-roi', () => {
+      if (!isActiveRef.current) return
+      const selected = selectedRoiIdRef.current
+      if (selected) deleteRoi(selected)
+    })
+    const offClearSelection = onMenuEvent('clear-roi-selection', () => {
+      if (!isActiveRef.current) return
+      setSelectedRoiId(null)
+    })
+    const offCopyHistogram = onMenuEvent('copy-selected-roi-histogram', () => {
+      if (!isActiveRef.current) return
+      void copySelectedRoiHistogramCsv()
+    })
+    const offCopyChannelHistogram = onMenuEvent(
+      'copy-selected-roi-channel-histogram',
+      (channelIndex) => {
+        if (!isActiveRef.current) return
+        const selected = selectedRoiIdRef.current
+        if (selected) void copyRoiHistogramCsv(selected, channelIndex)
+      },
+    )
+    const offOpenChannelHistogram = onMenuEvent(
+      'open-selected-roi-channel-histogram',
+      (channelIndex) => {
+        if (!isActiveRef.current) return
+        const selected = selectedRoiIdRef.current
+        if (selected) openRoiHistogramModal(selected, channelIndex)
+      },
+    )
+    const offCopyToPanes = onMenuEvent('copy-rois-to-panes', () => {
+      if (!isActiveRef.current || roisRef.current.length === 0) return
+      copyRoisToOtherPanes()
+    })
+    const offExport = onMenuEvent('export-annotations', () => {
+      if (!isActiveRef.current || roisRef.current.length === 0) return
+      exportAnnotations()
+    })
+    return () => {
+      offAnnotationTool()
+      offFreehand()
+      offUndo()
+      offDelete()
+      offClearSelection()
+      offCopyHistogram()
+      offCopyChannelHistogram()
+      offOpenChannelHistogram()
+      offCopyToPanes()
+      offExport()
+    }
+  }, [
+    copyRoiHistogramCsv,
+    copyRoisToOtherPanes,
+    copySelectedRoiHistogramCsv,
+    deleteRoi,
+    exportAnnotations,
+    image,
+    openRoiHistogramModal,
+    setAnnotationToolActive,
+    undoLastRoiAction,
+  ])
 
   // Cache for full-res histograms: keyed by channel index, scoped to the
   // current activeLoader. Cleared whenever the loader identity changes
@@ -724,9 +1434,12 @@ export function Pane(props: {
       } else {
         onProgress?.(1)
       }
-      await navigator.clipboard.writeText(histogramToCsv(h))
+      const channelName =
+        image?.metadata?.Pixels?.Channels?.[channelIndex]?.Name ??
+        `Channel ${channelIndex}`
+      await navigator.clipboard.writeText(histogramToCsv(h, channelName))
     },
-    [activeLoader, downcastEnabled, sourcePixelType],
+    [activeLoader, downcastEnabled, image, sourcePixelType],
   )
 
   // What we hand to Viv: the *loaded slot set* (not just the visible channels),
@@ -769,6 +1482,143 @@ export function Pane(props: {
   // What the user sees as "on" — drives the N/MAX cap label and toggle gating
   // in the controls. Counts visible channels, not loaded slots.
   const activeCount = channelsVisible.reduce((n, v) => (v ? n + 1 : n), 0)
+  const roiGeometrySignature = useMemo(
+    () =>
+      rois
+        .map((roi) =>
+          `${roi.id}:${roi.points
+            .map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`)
+            .join(';')}`,
+        )
+        .join('|'),
+    [rois],
+  )
+  const roiHistogramSignature = useMemo(() => {
+    if (!roiHistogramModal) return ''
+    const roi = rois.find((r) => r.id === roiHistogramModal.roiId)
+    if (!roi) return ''
+    return `${roi.id}:${roiHistogramModal.channelIndex}:${roi.points
+      .map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`)
+      .join(';')}`
+  }, [roiHistogramModal, rois])
+
+  useEffect(() => {
+    if (!image || rois.length === 0) return
+    const controller = new AbortController()
+    const visibleChannels = visibleChannelIndices
+    const sourceChannels = image.metadata?.Pixels?.Channels ?? []
+    const sizeC = image.metadata?.Pixels?.SizeC ?? selections.length
+    const channelNames = Array.from(
+      { length: sizeC },
+      (_, i) => sourceChannels[i]?.Name ?? `Channel ${i}`,
+    )
+    const pixelType =
+      image.metadata?.Pixels?.Type ??
+      ((image.loader[0] as { dtype?: string } | undefined)?.dtype ?? undefined)
+
+    setRois((prev) =>
+      prev.map((roi) => ({
+        ...roi,
+        quantification: { status: 'running', visibleChannels },
+      })),
+    )
+
+    ;(async () => {
+      for (const roi of rois) {
+        try {
+          const result = await quantifyFreehandRoi({
+            loader: image.loader,
+            points: roi.points,
+            visibleChannels,
+            channelNames,
+            pixelType,
+            signal: controller.signal,
+          })
+          if (controller.signal.aborted) return
+          setRois((prev) =>
+            prev.map((current) =>
+              current.id === roi.id
+                ? {
+                    ...current,
+                    quantification: {
+                      status: 'complete',
+                      visibleChannels,
+                      geometry: result.geometry,
+                      channels: result.channels,
+                      elapsedMs: result.elapsedMs,
+                    },
+                  }
+                : current,
+            ),
+          )
+        } catch (err) {
+          if (controller.signal.aborted) return
+          setRois((prev) =>
+            prev.map((current) =>
+              current.id === roi.id
+                ? {
+                    ...current,
+                    quantification: {
+                      status: 'error',
+                      visibleChannels,
+                      error:
+                        err instanceof Error
+                          ? err.message
+                          : 'Annotation quantification failed',
+                    },
+                  }
+                : current,
+            ),
+          )
+        }
+      }
+    })()
+
+    return () => {
+      controller.abort()
+    }
+    // `roiGeometrySignature` ignores quantification status, so marking annotations as
+    // running/complete does not restart this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image, roiGeometrySignature, visibleChannelSignature])
+
+  useEffect(() => {
+    if (!image || !activeLoader || !roiHistogramModal) {
+      setRoiModalHistogram(null)
+      return
+    }
+    const roi = rois.find((r) => r.id === roiHistogramModal.roiId)
+    if (!roi) {
+      setRoiModalHistogram(null)
+      return
+    }
+    const controller = new AbortController()
+    const domain = effectiveDomainMax
+    const integer =
+      downcastEnabled ||
+      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+    setRoiModalHistogram(null)
+    computeRoiHistogramForChannel({
+      loader: activeLoader,
+      points: roi.points,
+      channelIndex: roiHistogramModal.channelIndex,
+      domainMax: domain,
+      binCount: 256,
+      integerDomain: integer,
+      signal: controller.signal,
+    })
+      .then((histogram) => {
+        if (!controller.signal.aborted) setRoiModalHistogram(histogram)
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          console.warn('Annotation histogram failed:', err)
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [activeLoader, downcastEnabled, effectiveDomainMax, image, roiHistogramModal, roiHistogramSignature, rois, sourcePixelType])
   const hasImage = image !== null
 
   const isPaneDrag = (e: React.DragEvent) =>
@@ -811,12 +1661,29 @@ export function Pane(props: {
     setIsDragSource(false)
   }
 
+  const selectedRoi = selectedRoiId
+    ? rois.find((roi) => roi.id === selectedRoiId) ?? null
+    : null
+  const roiHistogramRoi = roiHistogramModal
+    ? rois.find((roi) => roi.id === roiHistogramModal.roiId) ?? null
+    : null
+  const roiHistogramDomainMax = effectiveDomainMax
+  const roiHistogramContrast =
+    roiHistogramModal === null
+      ? [0, roiHistogramDomainMax] as [number, number]
+      : downcastEnabled
+      ? preDowncastLimits?.[roiHistogramModal.channelIndex] ??
+        autoContrastLimits?.[roiHistogramModal.channelIndex] ??
+        [0, roiHistogramDomainMax] as [number, number]
+      : contrastLimits[roiHistogramModal.channelIndex] ??
+        [0, roiHistogramDomainMax] as [number, number]
+
   return (
     <div
       ref={containerRef}
       className={`pane${reorderTarget ? ' reorder-target' : ''}${
         showActive && isActive ? ' active' : ''
-      }`}
+      }${annotationMode ? ' annotating' : ''}`}
       style={{ flex: `${flex} 1 0` }}
       // Capture phase so a click anywhere in the pane (including the deck.gl
       // canvas) marks it active before the interaction it triggers. Skipped
@@ -912,9 +1779,16 @@ export function Pane(props: {
           segmentationFillMode={segmentationFillMode}
           segmentationOpacity={segmentationOpacity}
           pickedSegmentation={pickedSegmentation}
+          rois={rois}
+          selectedRoiId={selectedRoiId}
+          annotationTool={annotationTool}
           onViewportLoad={onViewportLoad}
           onViewStateChange={({ viewState: vs }) => onViewStateChange(vs)}
           onPickFeature={setPickedSegmentation}
+          onCreateRoi={addFreehandRoi}
+          onUpdateRoiPoints={updateRoiPoints}
+          onCommitRoiEdit={commitRoiPointsEdit}
+          onSelectRoi={setSelectedRoiId}
         />
       )}
 
@@ -922,6 +1796,16 @@ export function Pane(props: {
         <SegmentationInspector
           picked={pickedSegmentation}
           onClose={() => setPickedSegmentation(null)}
+        />
+      )}
+
+      {hasImage && selectedRoi && (
+        <RoiInspector
+          roi={selectedRoi}
+          onClose={() => setSelectedRoiId(null)}
+          onRename={renameRoi}
+          onCopyRoiHistogram={copyRoiHistogramCsv}
+          onExpandRoiHistogram={openRoiHistogramModal}
         />
       )}
 
@@ -949,7 +1833,10 @@ export function Pane(props: {
           domainMax={effectiveDomainMax}
           // Float images use fractional contrast values; integer images round
           // drags to whole numbers so the contrast inputs stay in step.
-          integerValues={sourcePixelType !== 'float' && sourcePixelType !== 'double'}
+          integerValues={
+            downcastEnabled ||
+            (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+          }
           onChangeContrast={(min, max) =>
             setChannelContrast(histogramModalChannel, min, max)
           }
@@ -958,6 +1845,38 @@ export function Pane(props: {
             copyFullResHistogramCsv(histogramModalChannel, onProgress, signal)
           }
           onClose={() => setHistogramModalChannel(null)}
+        />
+      )}
+
+      {hasImage && roiHistogramModal && roiHistogramRoi && image && (
+        <HistogramModal
+          channelIndex={roiHistogramModal.channelIndex}
+          channelName={`${roiHistogramRoi.name} · ${
+            image.metadata?.Pixels?.Channels?.[roiHistogramModal.channelIndex]?.Name ??
+            `Channel ${roiHistogramModal.channelIndex}`
+          }`}
+          histogram={roiModalHistogram}
+          color={colors[roiHistogramModal.channelIndex] ?? [255, 255, 255]}
+          contrastMin={roiHistogramContrast[0]}
+          contrastMax={roiHistogramContrast[1]}
+          domainMax={roiHistogramDomainMax}
+          integerValues={
+            downcastEnabled ||
+            (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+          }
+          showContrastWindow={false}
+          onCopyCsv={(onProgress, signal) =>
+            copyRoiHistogramCsv(
+              roiHistogramModal.roiId,
+              roiHistogramModal.channelIndex,
+              onProgress,
+              signal,
+            )
+          }
+          onClose={() => {
+            setRoiHistogramModal(null)
+            setRoiModalHistogram(null)
+          }}
         />
       )}
 
@@ -976,6 +1895,15 @@ export function Pane(props: {
           castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}
+          annotationTool={annotationTool}
+          rois={rois}
+          selectedRoiId={selectedRoiId}
+          canCopyRoisToPanes={canCopyRois}
+          onCopyRoisToPanes={copyRoisToOtherPanes}
+          onImportAnnotations={(file) => {
+            void loadGeoJsonFile(file)
+          }}
+          onExportAnnotations={exportAnnotations}
           segmentation={segmentation}
           segmentationVisible={segmentationVisible}
           segmentationMode={segmentationMode}
@@ -990,6 +1918,9 @@ export function Pane(props: {
           onToggleChannel={toggleChannel}
           onSetChannelColor={setChannelColor}
           onSetChannelContrast={setChannelContrast}
+          onSetAnnotationTool={setAnnotationToolActive}
+          onSelectRoi={selectRoiFromList}
+          onDeleteRoi={deleteRoi}
           onToggleSegmentation={() => setSegmentationVisible((prev) => !prev)}
           onSetSegmentationMode={setSegmentationMode}
           onSetSegmentationColorMode={setSegmentationColorMode}

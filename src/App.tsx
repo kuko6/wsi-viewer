@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
-import type { LoadedImage } from './types'
+import type { FreehandRoiAnnotation, LoadedImage } from './types'
 import {
   isGeoJsonFile,
   segmentationMatchKey,
@@ -26,6 +26,9 @@ import {
 // `pendingFile` is a one-shot "load this file" command; the pane consumes
 // it on mount/change and clears it via `onPendingFileConsumed`.
 // `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
+// `pendingRois` is the same one-shot pattern for annotations copied here from another
+// pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
+// and re-quantifies against its own image, then clears the slot.
 // `isMirror` is set when an image arrived here via the Mirror button rather
 // than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
 // stays plain.
@@ -36,6 +39,7 @@ type PaneSlot = {
   flex: number
   pendingFile?: TiffSource
   pendingSegmentationFile?: SegmentationSource
+  pendingRois?: FreehandRoiAnnotation[]
   isMirror: boolean
 }
 
@@ -375,6 +379,29 @@ export default function App() {
     )
   }
 
+  // Copy the source pane's annotations onto every other pane that has an image. The
+  // annotations are carried in image-pixel coordinates, so this assumes the panes show
+  // the same tissue (e.g. different treatments registered to the same frame) —
+  // the whole point of the feature. Each target consumes `pendingRois`, clones
+  // the shapes with fresh ids, and re-quantifies them against its own channels.
+  const copyRoisToOtherPanes = (
+    sourceId: string,
+    rois: FreehandRoiAnnotation[],
+  ) => {
+    if (rois.length === 0) return
+    setPanes((prev) =>
+      prev.map((p) =>
+        p.id !== sourceId && p.image ? { ...p, pendingRois: rois } : p,
+      ),
+    )
+  }
+
+  const clearPendingRois = (id: string) => {
+    setPanes((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, pendingRois: undefined } : p)),
+    )
+  }
+
   // Native menu wiring. The menu lives in the main process; here we listen for
   // its events and act on the *active* pane. panesRef / activeIdRef keep the
   // handlers reading current values without resubscribing every render.
@@ -528,6 +555,10 @@ export default function App() {
           seen.add(p.image.loader)
           others.push(p.image)
         }
+        // Copy-annotations targets aren't deduped by loader (unlike `others`, which
+        // feeds the Mirror buttons): a mirrored pane is a distinct view with
+        // its own annotation state, so it's a valid place to land copied annotations.
+        const canCopyRois = panes.some((p) => p.id !== slot.id && p.image)
         return (
           <Fragment key={slot.id}>
             <Pane
@@ -543,9 +574,13 @@ export default function App() {
               onActivate={() => setActivePaneId(slot.id)}
               pendingFile={slot.pendingFile}
               pendingSegmentationFile={slot.pendingSegmentationFile}
+              pendingRois={slot.pendingRois}
+              canCopyRois={canCopyRois}
               onLoadFiles={(files) => loadFilesIntoPanes(slot.id, files)}
               onPendingFileConsumed={() => clearPendingFile(slot.id)}
               onPendingSegmentationFileConsumed={() => clearPendingSegmentationFile(slot.id)}
+              onPendingRoisConsumed={() => clearPendingRois(slot.id)}
+              onCopyRoisToOtherPanes={(rois) => copyRoisToOtherPanes(slot.id, rois)}
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
               onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
               onSplit={() => splitRightOf(slot.id)}
