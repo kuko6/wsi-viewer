@@ -1,13 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import {
   ColorPaletteExtension,
   DetailView,
   DETAIL_VIEW_ID,
   VivViewer,
 } from '@hms-dbmi/viv'
-import { COORDINATE_SYSTEM, GeoJsonLayer, ScatterplotLayer } from 'deck.gl'
+import {
+  COORDINATE_SYSTEM,
+  GeoJsonLayer,
+  OrthographicView,
+  PathLayer,
+  ScatterplotLayer,
+} from 'deck.gl'
 import type { Layer } from 'deck.gl'
 import type {
+  AnnotationPoint,
+  AnnotationTool,
+  FreehandRoiAnnotation,
   LoadedSegmentation,
   PickedSegmentation,
   SegmentationColorMode,
@@ -21,6 +37,7 @@ import {
   hitTestPolygon,
   makeSegmentationColorAccessor,
 } from '../lib/geojson'
+import { isPointInAnnotationPolygon } from '../lib/roiQuantification'
 
 // Alpha used for the filled polygons in 'filled' mode. Lower than the outline
 // alpha so the underlying image stays readable, but high enough that adjacent
@@ -47,6 +64,186 @@ const HIGHLIGHT_RGB: [number, number, number] = [255, 235, 0]
 const HIGHLIGHT_LINE_ALPHA = 255
 const HIGHLIGHT_FILL_ALPHA = 90
 const HIGHLIGHT_LINE_WIDTH = 2.5
+const ROI_LINE_ALPHA = 230
+const ROI_FILL_ALPHA = 45
+const ROI_SELECTED_FILL_ALPHA = 70
+const ROI_DRAFT_COLOR: [number, number, number, number] = [255, 255, 255, 230]
+
+type ManualPanState = {
+  pointerId: number
+  screenX: number
+  screenY: number
+  viewState: any
+}
+
+type RoiFeature = {
+  type: 'Feature'
+  geometry: {
+    type: 'Polygon'
+    coordinates: AnnotationPoint[][]
+  }
+  properties: {
+    id: string
+    color: [number, number, number]
+    selected: boolean
+  }
+}
+
+type RoiVertexHandle = {
+  roiId: string
+  index: number
+  position: AnnotationPoint
+  color: [number, number, number]
+  tool: AnnotationTool
+  kind: 'vertex' | 'insert'
+}
+
+function validPoint(coordinate?: number[] | null): AnnotationPoint | null {
+  if (!coordinate || !Number.isFinite(coordinate[0]) || !Number.isFinite(coordinate[1])) {
+    return null
+  }
+  return [coordinate[0], coordinate[1]]
+}
+
+function isRightButtonEvent(event?: Event): boolean {
+  if (!event || (!('button' in event) && !('buttons' in event))) return false
+  const button = 'button' in event ? event.button : undefined
+  const buttons = 'buttons' in event ? event.buttons : undefined
+  return button === 2 || (typeof buttons === 'number' && (buttons & 2) !== 0)
+}
+
+function makeRectanglePoints(
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+  constrainSquare: boolean,
+): AnnotationPoint[] {
+  let endX = end[0]
+  let endY = end[1]
+  if (constrainSquare) {
+    const dx = endX - start[0]
+    const dy = endY - start[1]
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    endX = start[0] + Math.sign(dx || 1) * side
+    endY = start[1] + Math.sign(dy || 1) * side
+  }
+  if (Math.abs(endX - start[0]) < 0.5 || Math.abs(endY - start[1]) < 0.5) {
+    return []
+  }
+  return [
+    [start[0], start[1]],
+    [endX, start[1]],
+    [endX, endY],
+    [start[0], endY],
+  ]
+}
+
+function makeEllipsePoints(
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+  constrainCircle: boolean,
+): AnnotationPoint[] {
+  let endX = end[0]
+  let endY = end[1]
+  if (constrainCircle) {
+    const dx = endX - start[0]
+    const dy = endY - start[1]
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    endX = start[0] + Math.sign(dx || 1) * side
+    endY = start[1] + Math.sign(dy || 1) * side
+  }
+  const cx = (start[0] + endX) / 2
+  const cy = (start[1] + endY) / 2
+  const rx = Math.abs(endX - start[0]) / 2
+  const ry = Math.abs(endY - start[1]) / 2
+  if (rx < 0.25 || ry < 0.25) return []
+  const points: AnnotationPoint[] = []
+  const segments = 72
+  for (let i = 0; i < segments; i++) {
+    const theta = (i / segments) * Math.PI * 2
+    points.push([cx + Math.cos(theta) * rx, cy + Math.sin(theta) * ry])
+  }
+  return points
+}
+
+function makeShapePoints(
+  tool: AnnotationTool,
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+  shiftKey: boolean,
+): AnnotationPoint[] {
+  if (tool === 'rectangle') return makeRectanglePoints(start, end, shiftKey)
+  if (tool === 'ellipse') return makeEllipsePoints(start, end, shiftKey)
+  return []
+}
+
+function makeRectanglePointsFromDraggedCorner(
+  current: AnnotationPoint[],
+  draggedIndex: number,
+  dragged: AnnotationPoint,
+  constrainSquare: boolean,
+): AnnotationPoint[] {
+  if (current.length < 4) return []
+  const oppositeIndex = (draggedIndex + 2) % 4
+  const opposite = current[oppositeIndex]
+  const base = makeRectanglePoints(opposite, dragged, constrainSquare)
+  if (base.length < 4) return []
+  const next: AnnotationPoint[] = new Array(4) as AnnotationPoint[]
+  for (let i = 0; i < 4; i++) {
+    next[(oppositeIndex + i) % 4] = base[i]
+  }
+  return next
+}
+
+function editableRoiTool(roi: FreehandRoiAnnotation | null | undefined): AnnotationTool | null {
+  if (!roi) return null
+  const tool = roi.tool ?? 'freehand'
+  return tool === 'freehand' || tool === 'polygon' || tool === 'rectangle' ? tool : null
+}
+
+function panViewStateByScreenDelta(viewState: any, dx: number, dy: number): any {
+  const target = viewState?.target
+  if (!Array.isArray(target)) return viewState
+  const scale = Math.pow(2, viewState?.zoom ?? 0)
+  return {
+    ...viewState,
+    target: [
+      (target[0] ?? 0) - dx / scale,
+      (target[1] ?? 0) - dy / scale,
+      target[2] ?? 0,
+    ],
+  }
+}
+
+class AnnotatableDetailView extends DetailView {
+  annotationMode: boolean
+
+  constructor(args: { id: string; height: number; width: number; annotationMode: boolean }) {
+    const { annotationMode, ...viewArgs } = args
+    super(viewArgs)
+    this.annotationMode = annotationMode
+  }
+
+  getDeckGlView() {
+    return new OrthographicView({
+      controller: this.annotationMode
+        ? {
+            dragPan: false,
+            dragRotate: false,
+            scrollZoom: true,
+            doubleClickZoom: false,
+            touchZoom: true,
+            touchRotate: false,
+            keyboard: true,
+          }
+        : true,
+      id: this.id,
+      height: this.height,
+      width: this.width,
+      x: this.x,
+      y: this.y,
+    })
+  }
+}
 
 // Stand-in loader used whenever the pane is image-less. Satisfies Viv's
 // expectations (loader[0].shape/labels/dtype/tileSize) so VivViewer can stay
@@ -91,15 +288,30 @@ export function LowDprViewer(props: {
   segmentationFillMode: SegmentationFillMode
   segmentationOpacity: number
   pickedSegmentation: PickedSegmentation | null
+  rois: FreehandRoiAnnotation[]
+  selectedRoiId: string | null
+  annotationTool: AnnotationTool | null
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
   onPickFeature?: (picked: PickedSegmentation | null) => void
+  onCreateRoi?: (points: AnnotationPoint[], tool: AnnotationTool) => void
+  onUpdateRoiPoints?: (id: string, points: AnnotationPoint[]) => void
+  onCommitRoiEdit?: (previous: FreehandRoiAnnotation) => void
+  onSelectRoi?: (id: string | null) => void
 }) {
-  const { height, width, initialViewState, viewState, onViewStateChange } = props
-  const detailView = useMemo(
-    () => new DetailView({ id: DETAIL_VIEW_ID, height, width }),
-    [height, width],
-  )
+  const {
+    height,
+    width,
+    initialViewState,
+    viewState,
+    onViewStateChange,
+    annotationTool,
+    loader,
+    onCreateRoi,
+    onUpdateRoiPoints,
+    onCommitRoiEdit,
+  } = props
+  const annotationMode = annotationTool !== null
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
 
   // Segmentation layers are the most expensive thing in the scene at moderate
@@ -145,6 +357,358 @@ export function LowDprViewer(props: {
     }
     startSettle()
   }, [viewState, startSettle])
+
+  const [draftPoints, setDraftPoints] = useState<AnnotationPoint[]>([])
+  const [hoveringVertexHandle, setHoveringVertexHandle] = useState(false)
+  const [rightButtonPanning, setRightButtonPanning] = useState(false)
+  const draftRef = useRef<AnnotationPoint[]>([])
+  const draftStartRef = useRef<AnnotationPoint | null>(null)
+  const drawingRef = useRef(false)
+  const manualPanRef = useRef<ManualPanState | null>(null)
+  const editingHandleRef = useRef<{
+    roiId: string
+    index: number
+    tool: AnnotationTool
+    previous: FreehandRoiAnnotation
+  } | null>(null)
+
+  useEffect(() => {
+    if (!annotationMode || !loader) {
+      drawingRef.current = false
+      draftStartRef.current = null
+      draftRef.current = []
+      setDraftPoints([])
+    }
+  }, [annotationMode, loader])
+
+  useEffect(() => {
+    if (!rightButtonPanning) return
+    const stopRightButtonPanning = () => {
+      manualPanRef.current = null
+      setRightButtonPanning(false)
+    }
+    window.addEventListener('pointerup', stopRightButtonPanning)
+    window.addEventListener('mouseup', stopRightButtonPanning)
+    window.addEventListener('blur', stopRightButtonPanning)
+    return () => {
+      window.removeEventListener('pointerup', stopRightButtonPanning)
+      window.removeEventListener('mouseup', stopRightButtonPanning)
+      window.removeEventListener('blur', stopRightButtonPanning)
+    }
+  }, [rightButtonPanning])
+
+  const appendDraftPoint = useCallback((coordinate?: number[] | null) => {
+    const point = validPoint(coordinate)
+    if (!point) return
+    const prev = draftRef.current[draftRef.current.length - 1]
+    if (prev && Math.hypot(point[0] - prev[0], point[1] - prev[1]) < 0.5) {
+      return
+    }
+    const next = [...draftRef.current, point]
+    draftRef.current = next
+    setDraftPoints(next)
+  }, [])
+
+  const handleAnnotationDragStart = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (isRightButtonEvent(event.srcEvent)) return
+      if (editingHandleRef.current || !annotationTool || annotationTool === 'polygon' || !loader) return
+      const point = validPoint(info.coordinate)
+      if (!point) return
+      event.srcEvent?.preventDefault()
+      drawingRef.current = true
+      draftStartRef.current = point
+      draftRef.current = annotationTool === 'freehand' ? [point] : []
+      setDraftPoints(annotationTool === 'freehand' ? [point] : [])
+    },
+    [annotationTool, loader],
+  )
+
+  const handleAnnotationDrag = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (isRightButtonEvent(event.srcEvent)) return
+      if (!drawingRef.current || !annotationTool || annotationTool === 'polygon') return
+      event.srcEvent?.preventDefault()
+      if (annotationTool === 'freehand') {
+        appendDraftPoint(info.coordinate)
+        return
+      }
+      const start = draftStartRef.current
+      const end = validPoint(info.coordinate)
+      if (!start || !end) return
+      const shiftKey = !!(event.srcEvent && 'shiftKey' in event.srcEvent && event.srcEvent.shiftKey)
+      const next = makeShapePoints(annotationTool, start, end, shiftKey)
+      draftRef.current = next
+      setDraftPoints(next)
+    },
+    [annotationTool, appendDraftPoint],
+  )
+
+  const handleAnnotationDragEnd = useCallback(
+    (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
+      if (isRightButtonEvent(event.srcEvent) && !drawingRef.current) return
+      if (!drawingRef.current) return
+      event.srcEvent?.preventDefault()
+      if (annotationTool === 'freehand') {
+        appendDraftPoint(info.coordinate)
+      } else if (annotationTool && annotationTool !== 'polygon') {
+        const start = draftStartRef.current
+        const end = validPoint(info.coordinate)
+        if (start && end) {
+          const shiftKey = !!(event.srcEvent && 'shiftKey' in event.srcEvent && event.srcEvent.shiftKey)
+          const next = makeShapePoints(annotationTool, start, end, shiftKey)
+          draftRef.current = next
+          setDraftPoints(next)
+        }
+      }
+      drawingRef.current = false
+      draftStartRef.current = null
+      const completed = draftRef.current
+      draftRef.current = []
+      setDraftPoints([])
+      if (completed.length >= 3 && annotationTool) onCreateRoi?.(completed, annotationTool)
+    },
+    [annotationTool, appendDraftPoint, onCreateRoi],
+  )
+
+  const finishPolygonDraft = useCallback(() => {
+    if (draftRef.current.length < 3) return
+    const completed = draftRef.current
+    draftRef.current = []
+    setDraftPoints([])
+    onCreateRoi?.(completed, 'polygon')
+  }, [onCreateRoi])
+
+  useEffect(() => {
+    if (annotationTool !== 'polygon') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') {
+        if (draftRef.current.length >= 3) {
+          event.preventDefault()
+          finishPolygonDraft()
+        }
+      } else if (event.key === 'Escape' && draftRef.current.length > 0) {
+        event.preventDefault()
+        draftRef.current = []
+        setDraftPoints([])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [annotationTool, finishPolygonDraft])
+
+  const selectedEditableRoi = useMemo(() => {
+    if (!props.selectedRoiId) return null
+    const roi = props.rois.find((candidate) => candidate.id === props.selectedRoiId)
+    return editableRoiTool(roi) ? roi : null
+  }, [props.rois, props.selectedRoiId])
+
+  const vertexHandles = useMemo<RoiVertexHandle[]>(() => {
+    const tool = editableRoiTool(selectedEditableRoi)
+    if (!selectedEditableRoi || !tool) return []
+    const handles: RoiVertexHandle[] = selectedEditableRoi.points.map((position, index) => ({
+      roiId: selectedEditableRoi.id,
+      index,
+      position,
+      color: selectedEditableRoi.color,
+      tool,
+      kind: 'vertex',
+    }))
+    if (tool === 'freehand' || tool === 'polygon') {
+      for (let i = 0; i < selectedEditableRoi.points.length; i++) {
+        const current = selectedEditableRoi.points[i]
+        const next = selectedEditableRoi.points[(i + 1) % selectedEditableRoi.points.length]
+        handles.push({
+          roiId: selectedEditableRoi.id,
+          index: i + 1,
+          position: [(current[0] + next[0]) / 2, (current[1] + next[1]) / 2],
+          color: selectedEditableRoi.color,
+          tool,
+          kind: 'insert',
+        })
+      }
+    }
+    return handles
+  }, [selectedEditableRoi])
+
+  const panBlockedByVertexHandles = vertexHandles.length > 0 || hoveringVertexHandle
+  useEffect(() => {
+    if (vertexHandles.length === 0 && hoveringVertexHandle) {
+      setHoveringVertexHandle(false)
+    }
+  }, [hoveringVertexHandle, vertexHandles.length])
+  const controllerAnnotationMode = annotationMode || panBlockedByVertexHandles
+  const detailView = useMemo(
+    () =>
+      new AnnotatableDetailView({
+        id: DETAIL_VIEW_ID,
+        height,
+        width,
+        annotationMode: controllerAnnotationMode,
+      }),
+    [height, width, controllerAnnotationMode],
+  )
+
+  const updateDraggedHandle = useCallback(
+    (
+      handle: RoiVertexHandle,
+      coordinate?: number[] | null,
+      srcEvent?: Event,
+    ) => {
+      const point = validPoint(coordinate)
+      if (!point) return
+      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
+      if (!roi) return
+      if (handle.kind === 'insert') {
+        const insertAt = Math.min(Math.max(handle.index, 0), roi.points.length)
+        const next = [
+          ...roi.points.slice(0, insertAt),
+          point,
+          ...roi.points.slice(insertAt),
+        ]
+        onUpdateRoiPoints?.(handle.roiId, next)
+        return
+      }
+      const next =
+        handle.tool === 'rectangle'
+          ? makeRectanglePointsFromDraggedCorner(
+              roi.points,
+              handle.index,
+              point,
+              !!(srcEvent && 'shiftKey' in srcEvent && srcEvent.shiftKey),
+            )
+          : roi.points.map((p, i) =>
+              i === handle.index ? point : ([p[0], p[1]] as AnnotationPoint),
+            )
+      if (next.length >= 3) onUpdateRoiPoints?.(handle.roiId, next)
+    },
+    [onUpdateRoiPoints, props.rois],
+  )
+
+  const handleVertexDragStart = useCallback(
+    (
+      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      event: { srcEvent?: Event },
+    ) => {
+      const handle = info.object
+      if (!handle) return false
+      if (isRightButtonEvent(event.srcEvent)) return false
+      if (
+        handle.kind === 'vertex' &&
+        (handle.tool === 'freehand' || handle.tool === 'polygon') &&
+        event.srcEvent &&
+        'altKey' in event.srcEvent &&
+        event.srcEvent.altKey
+      ) {
+        return false
+      }
+      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
+      if (!roi) return false
+      event.srcEvent?.preventDefault()
+      event.srcEvent?.stopPropagation()
+      setHoveringVertexHandle(true)
+      editingHandleRef.current = {
+        roiId: handle.roiId,
+        index: handle.index,
+        tool: handle.tool,
+        previous: {
+          ...roi,
+          points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+        },
+      }
+      updateDraggedHandle(handle, info.coordinate ?? handle.position, event.srcEvent)
+      return true
+    },
+    [props.rois, updateDraggedHandle],
+  )
+
+  const handleVertexDrag = useCallback(
+    (
+      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      event: { srcEvent?: Event },
+    ) => {
+      const handle = info.object
+      if (!handle || !editingHandleRef.current) return false
+      if (isRightButtonEvent(event.srcEvent)) return false
+      event.srcEvent?.preventDefault()
+      event.srcEvent?.stopPropagation()
+      const edit = editingHandleRef.current
+      updateDraggedHandle(
+        handle.kind === 'insert'
+          ? { ...handle, kind: 'vertex', index: edit.index }
+          : handle,
+        info.coordinate,
+        event.srcEvent,
+      )
+      return true
+    },
+    [updateDraggedHandle],
+  )
+
+  const handleVertexDragEnd = useCallback(
+    (_info: { object?: RoiVertexHandle }, event: { srcEvent?: Event }) => {
+      const edit = editingHandleRef.current
+      if (!edit) return false
+      event.srcEvent?.preventDefault()
+      event.srcEvent?.stopPropagation()
+      editingHandleRef.current = null
+      setHoveringVertexHandle(false)
+      onCommitRoiEdit?.(edit.previous)
+      return true
+    },
+    [onCommitRoiEdit],
+  )
+
+  const handleVertexClick = useCallback(
+    (
+      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      event: { srcEvent?: Event },
+    ) => {
+      const handle = info.object
+      if (!handle) return false
+      if (isRightButtonEvent(event.srcEvent)) return false
+      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
+      if (!roi) return false
+      const srcEvent = event.srcEvent
+      const altKey = !!(srcEvent && 'altKey' in srcEvent && srcEvent.altKey)
+      if (handle.kind === 'vertex') {
+        if (
+          !altKey ||
+          (handle.tool !== 'freehand' && handle.tool !== 'polygon') ||
+          roi.points.length <= 3
+        ) {
+          return false
+        }
+        event.srcEvent?.preventDefault()
+        event.srcEvent?.stopPropagation()
+        onUpdateRoiPoints?.(
+          handle.roiId,
+          roi.points.filter((_point, index) => index !== handle.index),
+        )
+        onCommitRoiEdit?.({
+          ...roi,
+          points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+        })
+        return true
+      }
+      if (handle.kind !== 'insert') return false
+      const point = validPoint(info.coordinate) ?? handle.position
+      const insertAt = Math.min(Math.max(handle.index, 0), roi.points.length)
+      event.srcEvent?.preventDefault()
+      event.srcEvent?.stopPropagation()
+      onUpdateRoiPoints?.(handle.roiId, [
+        ...roi.points.slice(0, insertAt),
+        point,
+        ...roi.points.slice(insertAt),
+      ])
+      onCommitRoiEdit?.({
+        ...roi,
+        points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+      })
+      return true
+    },
+    [onCommitRoiEdit, onUpdateRoiPoints, props.rois],
+  )
   const layerConfig = {
     loader: props.loader ?? BLANK_LOADER,
     contrastLimits: props.contrastLimits,
@@ -451,21 +1015,214 @@ export function LowDprViewer(props: {
     isInteracting,
   ])
 
+  const annotationLayers = useMemo(() => {
+    if (!props.loader) return []
+    const layers: Layer[] = []
+    if (props.rois.length > 0) {
+      const features: RoiFeature[] = props.rois.map((roi) => {
+        const ring = [...roi.points, roi.points[0]]
+        return {
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+          properties: {
+            id: roi.id,
+            color: roi.color,
+            selected: roi.id === props.selectedRoiId,
+          },
+        }
+      })
+      layers.push(
+        new GeoJsonLayer({
+          id: `geojson-freehand-rois-#${DETAIL_VIEW_ID}#`,
+          data: features as never,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          lineWidthMinPixels: 1,
+          getLineWidth: ((feature: RoiFeature) =>
+            feature.properties.selected ? 2.5 : 1.5) as never,
+          getLineColor: ((feature: RoiFeature) => {
+            const color = feature.properties.color as [number, number, number]
+            return feature.properties.selected
+              ? [...HIGHLIGHT_RGB, HIGHLIGHT_LINE_ALPHA]
+              : [...color, ROI_LINE_ALPHA]
+          }) as never,
+          getFillColor: ((feature: RoiFeature) => {
+            const color = feature.properties.color as [number, number, number]
+            return [
+              ...color,
+              feature.properties.selected ? ROI_SELECTED_FILL_ALPHA : ROI_FILL_ALPHA,
+            ]
+          }) as never,
+          updateTriggers: {
+            getLineWidth: props.selectedRoiId,
+            getLineColor: props.selectedRoiId,
+            getFillColor: props.selectedRoiId,
+          },
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    if (vertexHandles.length > 0) {
+      layers.push(
+        new ScatterplotLayer<RoiVertexHandle>({
+          id: `scatterplot-roi-vertex-handles-#${DETAIL_VIEW_ID}#`,
+          data: vertexHandles,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: true,
+          radiusUnits: 'pixels',
+          getPosition: (handle) => handle.position,
+          getRadius: (handle) => (handle.kind === 'insert' ? 2.5 : 3.5),
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          lineWidthMinPixels: 1.5,
+          getLineColor: (handle) =>
+            handle.kind === 'insert' ? [255, 255, 255, 230] : [...handle.color, 255],
+          getFillColor: (handle) =>
+            handle.kind === 'insert' ? [...handle.color, 220] : [255, 255, 255, 235],
+          onHover: (info) => setHoveringVertexHandle(!!info.object),
+          onClick: handleVertexClick,
+          onDragStart: handleVertexDragStart,
+          onDrag: handleVertexDrag,
+          onDragEnd: handleVertexDragEnd,
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    if (draftPoints.length > 1) {
+      const draftPath =
+        annotationTool && annotationTool !== 'freehand' && draftPoints.length > 2
+          ? [...draftPoints, draftPoints[0]]
+          : draftPoints
+      layers.push(
+        new PathLayer<{ path: AnnotationPoint[] }>({
+          id: `path-annotation-draft-#${DETAIL_VIEW_ID}#`,
+          data: [{ path: draftPath }],
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          getPath: (d) => d.path,
+          getColor: ROI_DRAFT_COLOR,
+          getWidth: 2,
+          widthUnits: 'pixels',
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    if (annotationTool === 'polygon' && draftPoints.length > 0) {
+      layers.push(
+        new ScatterplotLayer<AnnotationPoint>({
+          id: `scatterplot-polygon-draft-points-#${DETAIL_VIEW_ID}#`,
+          data: draftPoints,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          radiusUnits: 'pixels',
+          getPosition: (point) => point,
+          getRadius: 3,
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          lineWidthMinPixels: 1.5,
+          getLineColor: ROI_DRAFT_COLOR,
+          getFillColor: [20, 20, 20, 230],
+          parameters: {
+            depthCompare: 'always',
+            depthWriteEnabled: false,
+          },
+        }),
+      )
+    }
+    return layers
+  }, [
+    props.loader,
+    props.rois,
+    props.selectedRoiId,
+    draftPoints,
+    annotationTool,
+    vertexHandles,
+    handleVertexDragStart,
+    handleVertexDrag,
+    handleVertexDragEnd,
+    handleVertexClick,
+  ])
+
+  const overlayLayers = useMemo(
+    () => [...segmentationLayers, ...annotationLayers],
+    [segmentationLayers, annotationLayers],
+  )
+
   // deck.gl populates `info.coordinate` by unprojecting the click position
   // through the active viewport, regardless of what (if anything) was picked.
   // We use that world-space coordinate to do a JS point-in-polygon hit-test
   // against the precomputed bbox/ring index, so clicks anywhere inside the
   // polygon area count — not just on the visible 1px stroke.
   const onDeckClick = useMemo(() => {
+    if (annotationTool === 'polygon') {
+      return (
+        info: { coordinate?: number[] | null },
+        event?: { srcEvent?: MouseEvent },
+      ) => {
+        if (isRightButtonEvent(event?.srcEvent)) return
+        const point = validPoint(info.coordinate)
+        if (!point || !loader) return
+        event?.srcEvent?.preventDefault()
+        const prev = draftRef.current[draftRef.current.length - 1]
+        const next =
+          prev && Math.hypot(point[0] - prev[0], point[1] - prev[1]) < 0.5
+            ? draftRef.current
+            : [...draftRef.current, point]
+        if ((event?.srcEvent?.detail ?? 1) >= 2) {
+          if (next.length >= 3) {
+            draftRef.current = next
+            finishPolygonDraft()
+          }
+          return
+        }
+        draftRef.current = next
+        setDraftPoints(next)
+      }
+    }
+    if (annotationTool) return undefined
     const seg = props.segmentation
     const onPickFeature = props.onPickFeature
-    if (!seg || !onPickFeature || !props.segmentationVisible) return undefined
+    const onSelectRoi = props.onSelectRoi
+    const hasSelectableRois = props.rois.length > 0 && !!onSelectRoi
+    const hasSelectableSegmentation =
+      !!seg && !!onPickFeature && props.segmentationVisible
+    if (!hasSelectableRois && !hasSelectableSegmentation) return undefined
     const mode = props.segmentationMode
-    return (info: { coordinate?: number[] | null }) => {
+    return (
+      info: { coordinate?: number[] | null },
+      event?: { srcEvent?: MouseEvent },
+    ) => {
+      if (isRightButtonEvent(event?.srcEvent)) return
       const c = info.coordinate
       if (!c) return
       const x = c[0]
       const y = c[1]
+      if (hasSelectableRois && onSelectRoi) {
+        for (let i = props.rois.length - 1; i >= 0; i--) {
+          const roi = props.rois[i]
+          if (isPointInAnnotationPolygon(x, y, roi.points)) {
+            onSelectRoi(roi.id)
+            onPickFeature?.(null)
+            return
+          }
+        }
+        if (props.selectedRoiId) onSelectRoi(null)
+      }
+      if (!seg || !onPickFeature || !props.segmentationVisible) return
       // Prefer nucleus when it's visible — it sits inside the cell, so a click
       // inside both should resolve to the smaller/inner shape. We resolve the
       // corresponding cell index via `nucleusToCellIdx` so a later mode switch
@@ -507,22 +1264,94 @@ export function LowDprViewer(props: {
     props.segmentationMode,
     props.segmentationVisible,
     props.onPickFeature,
+    props.rois,
+    props.selectedRoiId,
+    props.onSelectRoi,
+    annotationTool,
+    loader,
+    finishPolygonDraft,
   ])
   // Falls back to a neutral view state when both real and computed are null
   // (which is the image-less case, hidden under the dropzone anyway).
   const effective = viewState ?? initialViewState ?? BLANK_VIEW_STATE
+  const beginManualPan = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 2) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      setRightButtonPanning(true)
+      manualPanRef.current = {
+        pointerId: event.pointerId,
+        screenX: event.clientX,
+        screenY: event.clientY,
+        viewState: effective,
+      }
+    },
+    [effective],
+  )
+  const updateManualPan = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pan = manualPanRef.current
+      if (!pan || pan.pointerId !== event.pointerId) return
+      event.preventDefault()
+      event.stopPropagation()
+      const nextViewState = panViewStateByScreenDelta(
+        pan.viewState,
+        event.clientX - pan.screenX,
+        event.clientY - pan.screenY,
+      )
+      handleViewStateChange({ viewState: nextViewState })
+    },
+    [handleViewStateChange],
+  )
+  const endManualPan = useCallback((event?: ReactPointerEvent<HTMLDivElement>) => {
+    if (event && manualPanRef.current?.pointerId !== event.pointerId) return
+    event?.preventDefault()
+    event?.stopPropagation()
+    manualPanRef.current = null
+    setRightButtonPanning(false)
+  }, [])
   return (
-    <VivViewer
-      layerProps={[layerConfig]}
-      views={[detailView]}
-      viewStates={[{ ...(effective as object), id: DETAIL_VIEW_ID }]}
-      onViewStateChange={handleViewStateChange}
-      deckProps={{
-        layers: segmentationLayers,
-        onClick: onDeckClick,
+    <div
+      className={`viewer-interaction-shell${rightButtonPanning ? ' right-button-panning' : ''}`}
+      onPointerDownCapture={beginManualPan}
+      onPointerMoveCapture={updateManualPan}
+      onPointerUpCapture={endManualPan}
+      onPointerCancelCapture={endManualPan}
+      onContextMenu={(event) => {
+        if (annotationMode || panBlockedByVertexHandles) event.preventDefault()
       }}
-      // @ts-expect-error VivViewer accepts useDevicePixels but isn't in its .d.ts
-      useDevicePixels={false}
-    />
+    >
+      <VivViewer
+        layerProps={[layerConfig]}
+        views={[detailView]}
+        viewStates={[{ ...(effective as object), id: DETAIL_VIEW_ID }]}
+        onViewStateChange={handleViewStateChange}
+        deckProps={{
+          layers: overlayLayers,
+          onClick: onDeckClick,
+          onDragStart:
+            annotationTool && annotationTool !== 'polygon'
+              ? handleAnnotationDragStart
+              : undefined,
+          onDrag:
+            annotationTool && annotationTool !== 'polygon'
+              ? handleAnnotationDrag
+              : undefined,
+          onDragEnd:
+            annotationTool && annotationTool !== 'polygon'
+              ? handleAnnotationDragEnd
+              : undefined,
+          // NB: VivViewer hardcodes deck's `getCursor` *after* spreading
+          // deckProps, so passing one here is ignored — it always renders
+          // crosshair/grabbing regardless of mode. The annotate-vs-pan cursor is
+          // therefore driven from CSS via the `.pane.annotating` class (which
+          // beats deck's inline canvas cursor with !important). See index.css.
+        }}
+        // @ts-expect-error VivViewer accepts useDevicePixels but isn't in its .d.ts
+        useDevicePixels={false}
+      />
+    </div>
   )
 }

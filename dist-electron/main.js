@@ -29,13 +29,27 @@ let menuState = {
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
+  annotationTool: null,
+  freehandMode: false,
+  hasRois: false,
+  hasSelectedRoi: false,
+  canCopyRoisToPanes: false,
+  canUndoRoiAction: false,
+  canCopySelectedRoiHistogram: false,
+  selectedRoiChannels: [],
   canClosePane: false,
   canMirror: false,
   canLink: false,
   synchronized: false
 };
-const IMAGE_FILTERS = [{ name: "TIFF / OME-TIFF", extensions: ["tif", "tiff", "ome.tif", "ome.tiff"] }];
-const SEGMENTATION_FILTERS = [{ name: "GeoJSON", extensions: ["geojson", "json"] }];
+const IMAGE_FILTERS = [{
+  name: "TIFF / OME-TIFF",
+  extensions: ["tif", "tiff", "ome.tif", "ome.tiff"]
+}];
+const SEGMENTATION_FILTERS = [{
+  name: "GeoJSON",
+  extensions: ["geojson", "json"]
+}];
 async function pickAndSend(channel, filters) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -48,6 +62,22 @@ async function pickAndSend(channel, filters) {
 function buildMenu() {
   const isMac = process.platform === "darwin";
   const template = [];
+  const selectedRoiChannelItems = menuState.selectedRoiChannels.length > 0 ? menuState.selectedRoiChannels.flatMap((channel) => [
+    {
+      label: `Copy ${channel.channelName}`,
+      click: () => win == null ? void 0 : win.webContents.send(
+        "menu:copy-selected-roi-channel-histogram",
+        channel.channelIndex
+      )
+    },
+    {
+      label: `Open ${channel.channelName} Histogram`,
+      click: () => win == null ? void 0 : win.webContents.send(
+        "menu:open-selected-roi-channel-histogram",
+        channel.channelIndex
+      )
+    }
+  ]) : [{ label: "No quantified channels", enabled: false }];
   if (isMac) {
     template.push({
       label: app.name,
@@ -79,11 +109,22 @@ function buildMenu() {
         click: () => pickAndSend("menu:open-segmentation", SEGMENTATION_FILTERS)
       },
       {
+        label: "Import Annotations from GeoJSON…",
+        enabled: menuState.hasImage,
+        click: () => pickAndSend("menu:open-segmentation", SEGMENTATION_FILTERS)
+      },
+      {
+        label: "Export Annotations as GeoJSON…",
+        accelerator: "CmdOrCtrl+E",
+        enabled: menuState.hasRois,
+        click: () => win == null ? void 0 : win.webContents.send("menu:export-annotations")
+      },
+      { type: "separator" },
+      {
         label: "Close Segmentation",
         enabled: menuState.hasSegmentation,
         click: () => win == null ? void 0 : win.webContents.send("menu:close-segmentation")
       },
-      { type: "separator" },
       {
         label: "Close Image",
         accelerator: "CmdOrCtrl+W",
@@ -121,6 +162,87 @@ function buildMenu() {
         label: "Morphology…",
         enabled: menuState.hasImage,
         click: () => win == null ? void 0 : win.webContents.send("menu:morphology")
+      }
+    ]
+  });
+  template.push({
+    label: "Annotations",
+    submenu: [
+      {
+        label: "Freehand Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+F",
+        checked: menuState.annotationTool === "freehand",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "freehand")
+      },
+      {
+        label: "Rectangle Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+R",
+        checked: menuState.annotationTool === "rectangle",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "rectangle")
+      },
+      {
+        label: "Polygon Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+P",
+        checked: menuState.annotationTool === "polygon",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "polygon")
+      },
+      {
+        label: "Ellipse Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+E",
+        checked: menuState.annotationTool === "ellipse",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "ellipse")
+      },
+      {
+        label: "Pan / Select Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+H",
+        checked: menuState.annotationTool === null,
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", null)
+      },
+      { type: "separator" },
+      {
+        label: "Undo Annotation Change",
+        accelerator: "CmdOrCtrl+Alt+Z",
+        enabled: menuState.canUndoRoiAction,
+        click: () => win == null ? void 0 : win.webContents.send("menu:undo-roi-action")
+      },
+      {
+        label: "Delete Selected Annotation",
+        accelerator: "Shift+Delete",
+        enabled: menuState.hasSelectedRoi,
+        click: () => win == null ? void 0 : win.webContents.send("menu:delete-selected-roi")
+      },
+      {
+        label: "Clear Annotation Selection",
+        enabled: menuState.hasSelectedRoi,
+        click: () => win == null ? void 0 : win.webContents.send("menu:clear-roi-selection")
+      },
+      { type: "separator" },
+      {
+        label: "Copy Selected Annotation Histogram",
+        accelerator: "CmdOrCtrl+C",
+        enabled: menuState.canCopySelectedRoiHistogram,
+        click: () => win == null ? void 0 : win.webContents.send("menu:copy-selected-roi-histogram")
+      },
+      {
+        label: "Selected Annotation Channel Histograms",
+        enabled: menuState.selectedRoiChannels.length > 0,
+        submenu: selectedRoiChannelItems
+      },
+      {
+        label: "Copy Annotations to Other Panes",
+        accelerator: "CmdOrCtrl+Alt+C",
+        enabled: menuState.hasRois && menuState.canCopyRoisToPanes,
+        click: () => win == null ? void 0 : win.webContents.send("menu:copy-rois-to-panes")
       }
     ]
   });
@@ -189,7 +311,9 @@ function createWindow() {
   });
   win.webContents.on("console-message", (_e, level, message, line, source) => {
     const levels = ["log", "warn", "error"];
-    console.log(`[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`);
+    console.log(
+      `[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`
+    );
   });
   win.webContents.on("render-process-gone", (_e, details) => {
     console.log("[renderer crashed]", details);

@@ -1,6 +1,8 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
+  AnnotationTool,
+  FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
   SegmentationClass,
@@ -12,6 +14,16 @@ import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
 import type { ChannelHistogram } from "../lib/histogram";
 import { HistogramStrip } from "./HistogramStrip";
+
+type ViewerViewState = {
+  zoom?: number;
+  target?: number[];
+};
+
+type LoaderLevelMeta = {
+  labels?: string[];
+  shape?: number[];
+};
 
 // performance.memory is Chromium-only and unprefixed in Electron's renderer.
 // Values are in bytes — convert to whole MB so the number doesn't churn every
@@ -227,9 +239,161 @@ function SegmentationClassList(props: {
   );
 }
 
+const ANNOTATION_TOOLS: { tool: AnnotationTool; label: string }[] = [
+  { tool: 'freehand', label: 'Freehand' },
+  { tool: 'rectangle', label: 'Rectangle' },
+  { tool: 'polygon', label: 'Polygon' },
+  { tool: 'ellipse', label: 'Ellipse' },
+]
+
+// The selected annotation's full quantification now lives in the floating RoiInspector
+// (parallel to the cell inspector); this sidebar panel keeps the annotation
+// tool selector, the annotation list, and the cross-pane copy action.
+function AnnotationsPanel(props: {
+  annotationTool: AnnotationTool | null;
+  rois: FreehandRoiAnnotation[];
+  selectedRoiId: string | null;
+  canCopyRoisToPanes: boolean;
+  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
+  onSelectRoi: (id: string | null) => void;
+  onDeleteRoi: (id: string) => void;
+  onCopyRoisToPanes: () => void;
+  onImportAnnotations: (file: File) => void;
+  onExportAnnotations: () => void;
+}) {
+  const {
+    annotationTool,
+    rois,
+    selectedRoiId,
+    canCopyRoisToPanes,
+    onSetAnnotationTool,
+    onSelectRoi,
+    onDeleteRoi,
+    onCopyRoisToPanes,
+    onImportAnnotations,
+    onExportAnnotations,
+  } = props;
+  const importInputRef = useRef<HTMLInputElement>(null);
+  // Brief "Copied" confirmation after pushing annotations to the other panes.
+  const [copiedToPanes, setCopiedToPanes] = useState(false);
+  const copyToPanes = () => {
+    onCopyRoisToPanes();
+    setCopiedToPanes(true);
+    window.setTimeout(() => setCopiedToPanes(false), 1500);
+  };
+
+  return (
+    <div className="annotations-panel">
+      <div className="annotations-header">
+        <h3>Annotations</h3>
+      </div>
+
+      <div className="annotation-tools" role="group" aria-label="Annotation tool">
+        {ANNOTATION_TOOLS.map(({ tool, label }) => (
+          <button
+            key={tool}
+            type="button"
+            className={`annotation-tool${annotationTool === tool ? ' active' : ''}`}
+            onClick={() => onSetAnnotationTool(annotationTool === tool ? null : tool)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {rois.length === 0
+        ? <div className="annotations-empty">No annotations</div>
+        : (
+          <div className="roi-list">
+            {rois.map((roi) => {
+              const selectedRow = roi.id === selectedRoiId;
+              return (
+                <div
+                  key={roi.id}
+                  className={`roi-row${selectedRow ? " active" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="roi-select"
+                    onClick={() => onSelectRoi(roi.id)}
+                    title={roi.name}
+                  >
+                    <span
+                      className="roi-swatch"
+                      style={{
+                        background: `rgb(${roi.color[0]}, ${roi.color[1]}, ${roi.color[2]})`,
+                      }}
+                    />
+                    <span className="roi-name">{roi.name}</span>
+                    {/* Quantification is effectively instant, so the
+                        pending/running/done churn is just noise — only a failed
+                        measurement is worth flagging in the list. */}
+                    {roi.quantification.status === "error" && (
+                      <span className="roi-status error">Error</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon roi-delete"
+                    onClick={() => onDeleteRoi(roi.id)}
+                    title={`Delete ${roi.name}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+      {rois.length > 0 && canCopyRoisToPanes && (
+        <button
+          type="button"
+          className="btn btn-compact annotations-copy-panes"
+          onClick={copyToPanes}
+          title="Copy these annotations onto every other open pane so the same regions can be quantified across treatments"
+        >
+          {copiedToPanes ? "Copied to other panes" : "Copy annotations to other panes"}
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="btn btn-compact annotations-import"
+        onClick={() => importInputRef.current?.click()}
+        title="Import QuPath-style annotation polygons from a GeoJSON file"
+      >
+        Import from GeoJSON
+      </button>
+      <input
+        ref={importInputRef}
+        className="file-input"
+        type="file"
+        accept=".geojson,.json"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onImportAnnotations(file);
+          event.target.value = "";
+        }}
+      />
+
+      {rois.length > 0 && (
+        <button
+          type="button"
+          className="btn btn-compact annotations-export"
+          onClick={onExportAnnotations}
+          title="Export every annotation in this pane as a single QuPath-style GeoJSON file"
+        >
+          Export as GeoJSON
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ControlsPanel(props: {
   image: LoadedImage;
-  viewState: any | null;
+  viewState: ViewerViewState | null;
   renderTime: number | null;
   colors: [number, number, number][];
   contrastLimits: [number, number][];
@@ -243,6 +407,13 @@ export function ControlsPanel(props: {
   castType: string;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
+  annotationTool: AnnotationTool | null;
+  rois: FreehandRoiAnnotation[];
+  selectedRoiId: string | null;
+  canCopyRoisToPanes: boolean;
+  onCopyRoisToPanes: () => void;
+  onImportAnnotations: (file: File) => void;
+  onExportAnnotations: () => void;
   segmentation: LoadedSegmentation | null;
   segmentationVisible: boolean;
   segmentationMode: SegmentationMode;
@@ -257,6 +428,9 @@ export function ControlsPanel(props: {
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
+  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
+  onSelectRoi: (id: string | null) => void;
+  onDeleteRoi: (id: string) => void;
   onToggleSegmentation: () => void;
   onSetSegmentationMode: (mode: SegmentationMode) => void;
   onSetSegmentationColorMode: (mode: SegmentationColorMode) => void;
@@ -285,6 +459,13 @@ export function ControlsPanel(props: {
     castType,
     onExpandHistogram,
     onResetHistogram,
+    annotationTool,
+    rois,
+    selectedRoiId,
+    canCopyRoisToPanes,
+    onCopyRoisToPanes,
+    onImportAnnotations,
+    onExportAnnotations,
     segmentation,
     segmentationVisible,
     segmentationMode,
@@ -299,6 +480,9 @@ export function ControlsPanel(props: {
     onToggleChannel,
     onSetChannelColor,
     onSetChannelContrast,
+    onSetAnnotationTool,
+    onSelectRoi,
+    onDeleteRoi,
     onToggleSegmentation,
     onSetSegmentationMode,
     onSetSegmentationColorMode,
@@ -383,11 +567,13 @@ export function ControlsPanel(props: {
           const zoom = viewState?.zoom ?? 0;
           const scale = Math.pow(2, zoom);
           const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)));
-          const baseW = (image.loader[0] as any)?.shape
-            ?.[(image.loader[0] as any).labels?.indexOf("x")] ??
+          const baseLevel = image.loader[0] as LoaderLevelMeta | undefined;
+          const currentLevel = image.loader[level] as LoaderLevelMeta | undefined;
+          const baseW = baseLevel?.shape
+            ?.[baseLevel.labels?.indexOf("x") ?? -1] ??
             image.metadata?.Pixels?.SizeX;
-          const lvlW = (image.loader[level] as any)?.shape
-            ?.[(image.loader[level] as any).labels?.indexOf("x")] ??
+          const lvlW = currentLevel?.shape
+            ?.[currentLevel.labels?.indexOf("x") ?? -1] ??
             baseW;
           return (
             <>
@@ -404,7 +590,7 @@ export function ControlsPanel(props: {
                 {" "}
                 ({lvlW} px wide)
               </div>
-              {viewState && (
+              {viewState?.target && (
                 <div>
                   Center:{" "}
                   <span style={{ color: "#eee" }}>
@@ -417,6 +603,19 @@ export function ControlsPanel(props: {
           );
         })()}
       </div>
+
+      <AnnotationsPanel
+        annotationTool={annotationTool}
+        rois={rois}
+        selectedRoiId={selectedRoiId}
+        canCopyRoisToPanes={canCopyRoisToPanes}
+        onSetAnnotationTool={onSetAnnotationTool}
+        onSelectRoi={onSelectRoi}
+        onDeleteRoi={onDeleteRoi}
+        onCopyRoisToPanes={onCopyRoisToPanes}
+        onImportAnnotations={onImportAnnotations}
+        onExportAnnotations={onExportAnnotations}
+      />
 
       {(segmentation || segmentationLoading || segmentationError) && (
         <div className="segmentation-panel">

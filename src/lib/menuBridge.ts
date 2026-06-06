@@ -3,23 +3,36 @@
 // Two directions:
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
-//     'menu:set-type' / 'menu:morphology' / 'menu:split' / 'menu:mirror' /
-//     'menu:match-to-first' / 'menu:toggle-sync'. These are re-emitted on a
-//     local EventTarget so multiple React components can subscribe without each
-//     touching ipcRenderer directly.
+//     'menu:set-type' / 'menu:split' / 'menu:morphology' / 'menu:mirror' / 'menu:match-to-first' /
+//     'menu:toggle-sync' plus annotation commands. These are re-emitted on a local EventTarget so
+//     multiple React components can subscribe without each touching
+//     ipcRenderer directly.
 //   * renderer → main: menu state for the *active* pane (hasImage /
-//     hasSegmentation / downcastEnabled / canDowncast) plus app-global flags
-//     (canClosePane / canLink / synchronized). Each pane reports its own slice
-//     via `reportPaneMenuState`; the App reports which pane is active via
-//     `reportActivePane`. publish() then surfaces only the active pane's
-//     state so pane-scoped menu items (Image ▸ Type, Close Image, …) target
-//     the right pane.
+//     hasSegmentation / downcastEnabled / canDowncast / annotation state) plus
+//     app-global flags (canClosePane / canLink / synchronized). Each pane
+//     reports its own slice via `reportPaneMenuState`; the App reports which
+//     pane is active via `reportActivePane`. publish() then surfaces only the
+//     active pane's state so pane-scoped menu items (Image ▸ Type, Close Image,
+//     Annotations ▸ …) target the right pane.
+
+import type { AnnotationTool } from '../types'
 
 type PaneMenuState = {
   hasImage: boolean
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  annotationTool: AnnotationTool | null
+  freehandMode: boolean
+  hasRois: boolean
+  hasSelectedRoi: boolean
+  canCopyRoisToPanes: boolean
+  canUndoRoiAction: boolean
+  canCopySelectedRoiHistogram: boolean
+  selectedRoiChannels: {
+    channelIndex: number
+    channelName: string
+  }[]
 }
 
 const paneStates = new Map<string, PaneMenuState>()
@@ -28,18 +41,82 @@ let appCanClosePane = false
 let appCanLink = false
 let appSynchronized = false
 
+type PublishedMenuState = {
+  hasImage: boolean
+  hasSegmentation: boolean
+  downcastEnabled: boolean
+  canDowncast: boolean
+  annotationTool: AnnotationTool | null
+  freehandMode: boolean
+  hasRois: boolean
+  hasSelectedRoi: boolean
+  canCopyRoisToPanes: boolean
+  canUndoRoiAction: boolean
+  canCopySelectedRoiHistogram: boolean
+  selectedRoiChannels: { channelIndex: number; channelName: string }[]
+  canClosePane: boolean
+  canMirror: boolean
+  canLink: boolean
+  synchronized: boolean
+}
+
+// The last payload we shipped to main, kept so we can skip redundant sends.
+let lastPublished: PublishedMenuState | null = null
+
+function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): boolean {
+  return (
+    a.hasImage === b.hasImage &&
+    a.hasSegmentation === b.hasSegmentation &&
+    a.downcastEnabled === b.downcastEnabled &&
+    a.canDowncast === b.canDowncast &&
+    a.annotationTool === b.annotationTool &&
+    a.freehandMode === b.freehandMode &&
+    a.hasRois === b.hasRois &&
+    a.hasSelectedRoi === b.hasSelectedRoi &&
+    a.canCopyRoisToPanes === b.canCopyRoisToPanes &&
+    a.canUndoRoiAction === b.canUndoRoiAction &&
+    a.canCopySelectedRoiHistogram === b.canCopySelectedRoiHistogram &&
+    a.canClosePane === b.canClosePane &&
+    a.canMirror === b.canMirror &&
+    a.canLink === b.canLink &&
+    a.synchronized === b.synchronized &&
+    a.selectedRoiChannels.length === b.selectedRoiChannels.length &&
+    a.selectedRoiChannels.every(
+      (ch, i) =>
+        ch.channelIndex === b.selectedRoiChannels[i].channelIndex &&
+        ch.channelName === b.selectedRoiChannels[i].channelName,
+    )
+  )
+}
+
 function publish() {
   const active = activePaneId ? paneStates.get(activePaneId) : undefined
-  window.ipcRenderer?.send('menu:state', {
+  const next: PublishedMenuState = {
     hasImage: active?.hasImage ?? false,
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
     canDowncast: active?.canDowncast ?? false,
+    annotationTool: active?.annotationTool ?? null,
+    freehandMode: active?.freehandMode ?? false,
+    hasRois: active?.hasRois ?? false,
+    hasSelectedRoi: active?.hasSelectedRoi ?? false,
+    canCopyRoisToPanes: active?.canCopyRoisToPanes ?? false,
+    canUndoRoiAction: active?.canUndoRoiAction ?? false,
+    canCopySelectedRoiHistogram: active?.canCopySelectedRoiHistogram ?? false,
+    selectedRoiChannels: active?.selectedRoiChannels ?? [],
     canClosePane: appCanClosePane,
     canMirror: active?.hasImage ?? false,
     canLink: appCanLink,
     synchronized: appSynchronized,
-  })
+  }
+
+  // Dragging a vertex re-runs the renderer's menu-state effect on every frame
+  // with identical content (only array identities change). Skipping the IPC
+  // when nothing actually changed stops main from rebuilding the native menu
+  // each frame, which is what makes the macOS menubar blink during edits.
+  if (lastPublished && publishedStateEqual(lastPublished, next)) return
+  lastPublished = next
+  window.ipcRenderer?.send('menu:state', next)
 }
 
 export function reportPaneMenuState(paneId: string, state: PaneMenuState) {
@@ -117,6 +194,36 @@ ipc?.on('menu:match-to-first', () => {
 ipc?.on('menu:toggle-sync', () => {
   target.dispatchEvent(new Event('toggle-sync'))
 })
+ipc?.on('menu:set-freehand-mode', (_e: unknown, active: boolean) => {
+  target.dispatchEvent(new CustomEvent('set-freehand-mode', { detail: active }))
+})
+ipc?.on('menu:set-annotation-tool', (_e: unknown, tool: AnnotationTool | null) => {
+  target.dispatchEvent(new CustomEvent('set-annotation-tool', { detail: tool }))
+})
+ipc?.on('menu:undo-roi-action', () => {
+  target.dispatchEvent(new Event('undo-roi-action'))
+})
+ipc?.on('menu:delete-selected-roi', () => {
+  target.dispatchEvent(new Event('delete-selected-roi'))
+})
+ipc?.on('menu:clear-roi-selection', () => {
+  target.dispatchEvent(new Event('clear-roi-selection'))
+})
+ipc?.on('menu:copy-selected-roi-histogram', () => {
+  target.dispatchEvent(new Event('copy-selected-roi-histogram'))
+})
+ipc?.on('menu:copy-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('copy-selected-roi-channel-histogram', { detail: channelIndex }))
+})
+ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
+})
+ipc?.on('menu:copy-rois-to-panes', () => {
+  target.dispatchEvent(new Event('copy-rois-to-panes'))
+})
+ipc?.on('menu:export-annotations', () => {
+  target.dispatchEvent(new Event('export-annotations'))
+})
 
 export type MenuEventMap = {
   'open-image': string
@@ -130,6 +237,16 @@ export type MenuEventMap = {
   'mirror': void
   'match-to-first': void
   'toggle-sync': void
+  'set-freehand-mode': boolean
+  'set-annotation-tool': AnnotationTool | null
+  'undo-roi-action': void
+  'delete-selected-roi': void
+  'clear-roi-selection': void
+  'copy-selected-roi-histogram': void
+  'copy-selected-roi-channel-histogram': number
+  'open-selected-roi-channel-histogram': number
+  'copy-rois-to-panes': void
+  'export-annotations': void
 }
 
 export function onMenuEvent<K extends keyof MenuEventMap>(

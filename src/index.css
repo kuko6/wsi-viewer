@@ -26,6 +26,36 @@ html, body, #root {
   outline-offset: -4px;
 }
 
+.viewer-interaction-shell {
+  width: 100%;
+  height: 100%;
+}
+
+/* Annotate-vs-pan cursor. VivViewer hardcodes deck.gl's getCursor (always
+   crosshair/grabbing) and applies it inline on the canvas, so we override it
+   here with !important. `#deckgl-overlay` is deck's canvas (one per pane);
+   scoping by it avoids touching the histogram <canvas>es elsewhere in the pane.
+   Pan mode reads as a draggable hand (grab → grabbing while a drag is held via
+   :active); annotate mode is a crosshair throughout, including mid-draw. */
+.pane canvas#deckgl-overlay {
+  cursor: grab !important;
+}
+.pane canvas#deckgl-overlay:active {
+  cursor: grabbing !important;
+}
+.pane.annotating canvas#deckgl-overlay,
+.pane.annotating canvas#deckgl-overlay:active {
+  cursor: crosshair !important;
+}
+.viewer-interaction-shell.right-button-panning,
+.viewer-interaction-shell.right-button-panning *,
+.viewer-interaction-shell.right-button-panning canvas#deckgl-overlay,
+.pane.annotating .viewer-interaction-shell.right-button-panning,
+.pane.annotating .viewer-interaction-shell.right-button-panning *,
+.pane.annotating .viewer-interaction-shell.right-button-panning canvas#deckgl-overlay {
+  cursor: grabbing !important;
+}
+
 /* Active (last-clicked) pane — target of pane-scoped menu actions. Kept
    deliberately subtle: a thin, low-opacity inset line rather than a bold
    outline. Inset so it isn't clipped by the pane's overflow:hidden;
@@ -290,6 +320,246 @@ html, body, #root {
 .timing span {
   color: #4ade80;
   font-weight: 600;
+}
+
+.annotations-panel {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #333;
+}
+
+.annotations-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.annotations-header h3 {
+  flex: 1;
+  margin: 0;
+}
+
+.annotation-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.annotation-tool {
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid #2a2a2a;
+  border-radius: 4px;
+  background: #181818;
+  color: #bbb;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.annotation-tool:hover {
+  background: #222;
+  color: #eee;
+}
+
+.annotation-tool.active {
+  border-color: rgba(74, 222, 128, 0.7);
+  background: rgba(74, 222, 128, 0.14);
+  color: #f4fff7;
+}
+
+.annotations-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #bbb;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.annotations-empty {
+  color: #888;
+  font-size: 0.75rem;
+}
+
+.annotations-copy-panes {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.annotations-import,
+.annotations-export {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.roi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 132px;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+
+.roi-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.roi-select {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid #2a2a2a;
+  border-radius: 4px;
+  background: #181818;
+  color: #ddd;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.roi-select:hover {
+  background: #222;
+}
+
+.roi-row.active .roi-select {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.roi-swatch {
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+}
+
+.roi-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Only the error state is surfaced in the annotation list now (quantification is fast
+   enough that pending/running/done badges were just noise). */
+.roi-status {
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.roi-status.error {
+  color: #f87171;
+}
+
+.roi-delete {
+  flex: 0 0 22px;
+  width: 22px;
+  padding: 0;
+}
+
+.roi-stats-grid {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(0, 1.4fr);
+  gap: 3px 8px;
+  margin-bottom: 8px;
+  color: #aaa;
+  font-size: 0.72rem;
+}
+
+.roi-stats-grid strong {
+  min-width: 0;
+  color: #eee;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.roi-channel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 8px;
+}
+
+.roi-channel-action-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px;
+  align-items: center;
+}
+
+.roi-channel-action-row > span {
+  min-width: 0;
+  overflow: hidden;
+  color: #bbb;
+  font-size: 0.68rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roi-channel-action-row .btn-compact {
+  min-width: 48px;
+  padding: 3px 6px;
+  font-size: 0.68rem;
+}
+
+.roi-channel-stats {
+  overflow-x: hidden;
+}
+
+.roi-channel-header,
+.roi-channel-row {
+  display: grid;
+  /* Fixed fr tracks (not max-content): the header and every row are separate
+     grids, so content-sized tracks would each compute their own widths and
+     never line up. Equal fr columns over the same container width give every
+     row identical tracks, so the numeric columns align top-to-bottom. */
+  grid-template-columns: minmax(0, 1.3fr) repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  align-items: baseline;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Right-align the numeric columns (everything past the channel name) so the
+   digits stack into clean columns. */
+.roi-channel-header > span:not(:first-child),
+.roi-channel-row > span:not(:first-child) {
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roi-channel-header {
+  padding-bottom: 3px;
+  color: #888;
+  font-weight: 600;
+}
+
+.roi-channel-row {
+  padding: 2px 0;
+  color: #ddd;
+}
+
+.roi-channel-row span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  color: #bbb;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .segmentation-panel {
@@ -644,6 +914,43 @@ html, body, #root {
   margin-bottom: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid #333;
+}
+
+/* Annotation inspector reuses the cell-inspector chrome but is wider to fit the
+   5-column channel stats table; capped to the pane so it doesn't overflow when
+   many panes are open. Its header carries the annotation color swatch. */
+.roi-inspector {
+  width: 340px;
+  max-width: calc(100% - 24px);
+}
+
+.roi-inspector .seg-inspector-header .roi-swatch {
+  flex: 0 0 12px;
+}
+
+/* Name reads like a title but is an inline text field — borderless until
+   hover/focus so the edit affordance is discoverable without adding chrome. */
+.roi-inspector-name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #eee;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.roi-inspector-name:hover {
+  border-color: #333;
+}
+
+.roi-inspector-name:focus {
+  border-color: #4ade80;
+  background: #181818;
+  outline: none;
 }
 
 .seg-inspector-header strong {
