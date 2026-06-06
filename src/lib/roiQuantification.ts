@@ -62,7 +62,7 @@ function isAbortError(error: unknown) {
 
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
-    throw new DOMException('ROI quantification aborted', 'AbortError')
+    throw new DOMException('Annotation quantification aborted', 'AbortError')
   }
 }
 
@@ -335,7 +335,7 @@ export async function computeRoiHistogramForChannel(args: {
     onProgress,
   } = args
   if (points.length < 3) {
-    throw new Error('ROI needs at least three vertices')
+    throw new Error('Annotation needs at least three vertices')
   }
   const level = loader[0]
   if (!level) throw new Error('Image has no level-0 loader')
@@ -390,7 +390,7 @@ export async function computeRoiHistogramForChannel(args: {
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) throw error
         throw new Error(
-          `ROI tile (${tx},${ty}) read failed for channel ${channelIndex}`,
+          `Annotation tile (${tx},${ty}) read failed for channel ${channelIndex}`,
         )
       }
       throwIfAborted(signal)
@@ -427,7 +427,7 @@ export async function quantifyFreehandRoi(args: {
   const { loader, points, visibleChannels, channelNames, pixelType, signal } = args
   const started = performance.now()
   if (points.length < 3) {
-    throw new Error('ROI needs at least three vertices')
+    throw new Error('Annotation needs at least three vertices')
   }
   const level = loader[0]
   if (!level) throw new Error('Image has no level-0 loader')
@@ -478,7 +478,7 @@ export async function quantifyFreehandRoi(args: {
         } catch (error) {
           if (signal?.aborted || isAbortError(error)) throw error
           throw new Error(
-            `ROI tile (${tx},${ty}) read failed for channel ${acc.channelIndex}`,
+            `Annotation tile (${tx},${ty}) read failed for channel ${acc.channelIndex}`,
           )
         }
         throwIfAborted(signal)

@@ -41,9 +41,57 @@ let appCanClosePane = false
 let appCanLink = false
 let appSynchronized = false
 
+type PublishedMenuState = {
+  hasImage: boolean
+  hasSegmentation: boolean
+  downcastEnabled: boolean
+  canDowncast: boolean
+  annotationTool: AnnotationTool | null
+  freehandMode: boolean
+  hasRois: boolean
+  hasSelectedRoi: boolean
+  canCopyRoisToPanes: boolean
+  canUndoRoiAction: boolean
+  canCopySelectedRoiHistogram: boolean
+  selectedRoiChannels: { channelIndex: number; channelName: string }[]
+  canClosePane: boolean
+  canMirror: boolean
+  canLink: boolean
+  synchronized: boolean
+}
+
+// The last payload we shipped to main, kept so we can skip redundant sends.
+let lastPublished: PublishedMenuState | null = null
+
+function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): boolean {
+  return (
+    a.hasImage === b.hasImage &&
+    a.hasSegmentation === b.hasSegmentation &&
+    a.downcastEnabled === b.downcastEnabled &&
+    a.canDowncast === b.canDowncast &&
+    a.annotationTool === b.annotationTool &&
+    a.freehandMode === b.freehandMode &&
+    a.hasRois === b.hasRois &&
+    a.hasSelectedRoi === b.hasSelectedRoi &&
+    a.canCopyRoisToPanes === b.canCopyRoisToPanes &&
+    a.canUndoRoiAction === b.canUndoRoiAction &&
+    a.canCopySelectedRoiHistogram === b.canCopySelectedRoiHistogram &&
+    a.canClosePane === b.canClosePane &&
+    a.canMirror === b.canMirror &&
+    a.canLink === b.canLink &&
+    a.synchronized === b.synchronized &&
+    a.selectedRoiChannels.length === b.selectedRoiChannels.length &&
+    a.selectedRoiChannels.every(
+      (ch, i) =>
+        ch.channelIndex === b.selectedRoiChannels[i].channelIndex &&
+        ch.channelName === b.selectedRoiChannels[i].channelName,
+    )
+  )
+}
+
 function publish() {
   const active = activePaneId ? paneStates.get(activePaneId) : undefined
-  window.ipcRenderer?.send('menu:state', {
+  const next: PublishedMenuState = {
     hasImage: active?.hasImage ?? false,
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
@@ -60,7 +108,15 @@ function publish() {
     canMirror: active?.hasImage ?? false,
     canLink: appCanLink,
     synchronized: appSynchronized,
-  })
+  }
+
+  // Dragging a vertex re-runs the renderer's menu-state effect on every frame
+  // with identical content (only array identities change). Skipping the IPC
+  // when nothing actually changed stops main from rebuilding the native menu
+  // each frame, which is what makes the macOS menubar blink during edits.
+  if (lastPublished && publishedStateEqual(lastPublished, next)) return
+  lastPublished = next
+  window.ipcRenderer?.send('menu:state', next)
 }
 
 export function reportPaneMenuState(paneId: string, state: PaneMenuState) {

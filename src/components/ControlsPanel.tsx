@@ -246,9 +246,9 @@ const ANNOTATION_TOOLS: { tool: AnnotationTool; label: string }[] = [
   { tool: 'ellipse', label: 'Ellipse' },
 ]
 
-// The selected ROI's full quantification now lives in the floating RoiInspector
+// The selected annotation's full quantification now lives in the floating RoiInspector
 // (parallel to the cell inspector); this sidebar panel keeps the annotation
-// tool selector, the ROI list, and the cross-pane copy action.
+// tool selector, the annotation list, and the cross-pane copy action.
 function AnnotationsPanel(props: {
   annotationTool: AnnotationTool | null;
   rois: FreehandRoiAnnotation[];
@@ -269,7 +269,7 @@ function AnnotationsPanel(props: {
     onDeleteRoi,
     onCopyRoisToPanes,
   } = props;
-  // Brief "Copied" confirmation after pushing ROIs to the other panes.
+  // Brief "Copied" confirmation after pushing annotations to the other panes.
   const [copiedToPanes, setCopiedToPanes] = useState(false);
   const copyToPanes = () => {
     onCopyRoisToPanes();
@@ -297,7 +297,7 @@ function AnnotationsPanel(props: {
       </div>
 
       {rois.length === 0
-        ? <div className="annotations-empty">No ROIs</div>
+        ? <div className="annotations-empty">No annotations</div>
         : (
           <div className="roi-list">
             {rois.map((roi) => {
@@ -346,9 +346,9 @@ function AnnotationsPanel(props: {
           type="button"
           className="btn btn-compact annotations-copy-panes"
           onClick={copyToPanes}
-          title="Copy these ROIs onto every other open pane so the same regions can be quantified across treatments"
+          title="Copy these annotations onto every other open pane so the same regions can be quantified across treatments"
         >
-          {copiedToPanes ? "Copied to other panes" : "Copy ROIs to other panes"}
+          {copiedToPanes ? "Copied to other panes" : "Copy annotations to other panes"}
         </button>
       )}
     </div>

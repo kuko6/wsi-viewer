@@ -14,9 +14,9 @@ function formatPixelValue(value: number): string {
   return value.toLocaleString(undefined, { maximumFractionDigits })
 }
 
-// Floating panel with the selected ROI's quantification — geometry plus the
+// Floating panel with the selected annotation's quantification — geometry plus the
 // per-channel stats and Copy/Expand actions. Mirrors SegmentationInspector
-// (the cell/nucleus inspector) so a selected ROI reads the same way a picked
+// (the cell/nucleus inspector) so a selected annotation reads the same way a picked
 // cell does, rather than being buried in the sidebar.
 export function RoiInspector(props: {
   roi: FreehandRoiAnnotation
@@ -36,7 +36,7 @@ export function RoiInspector(props: {
 
   // Commit an inline name edit: trim, ignore no-ops, and revert empty/whitespace
   // back to the current name. The input is uncontrolled and keyed by roi.id (see
-  // below), so it re-seeds from defaultValue whenever the selected ROI changes.
+  // below), so it re-seeds from defaultValue whenever the selected annotation changes.
   const commitName = (input: HTMLInputElement) => {
     const trimmed = input.value.trim()
     if (trimmed && trimmed !== roi.name) {
@@ -70,7 +70,7 @@ export function RoiInspector(props: {
       window.setTimeout(() => setCopiedKey(null), 1500)
     } catch (e) {
       if (!controller.signal.aborted) {
-        console.warn('ROI histogram copy failed:', e)
+        console.warn('Annotation histogram copy failed:', e)
       }
     } finally {
       copyAbortRef.current = null
@@ -79,7 +79,7 @@ export function RoiInspector(props: {
     }
   }
 
-  // Cancel an in-flight copy when the selected ROI changes or the panel closes.
+  // Cancel an in-flight copy when the selected annotation changes or the panel closes.
   useEffect(() => {
     return () => {
       copyAbortRef.current?.abort()
@@ -109,8 +109,8 @@ export function RoiInspector(props: {
               e.currentTarget.blur()
             }
           }}
-          title="Rename ROI"
-          aria-label="ROI name"
+          title="Rename annotation"
+          aria-label="Annotation name"
           spellCheck={false}
         />
         <button

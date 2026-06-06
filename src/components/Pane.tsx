@@ -150,7 +150,7 @@ function simplifyFreehandRoiPoints(points: AnnotationPoint[]): AnnotationPoint[]
   return simplified.length >= FREEHAND_MIN_VERTEX_COUNT ? simplified : points
 }
 
-// Coordinate-only fingerprint of an ROI's outline, used to skip re-adding a
+// Coordinate-only fingerprint of an annotation's outline, used to skip re-adding a
 // shape that a pane already has (so re-running "copy to other panes" doesn't
 // pile up duplicates). Ignores id/name/color — only the geometry identifies it.
 function roiPointsKey(points: AnnotationPoint[]): string {
@@ -183,7 +183,7 @@ export function Pane(props: {
   onActivate: () => void
   pendingFile?: TiffSource
   pendingSegmentationFile?: SegmentationSource
-  // One-shot list of ROIs copied here from another pane (see App's
+  // One-shot list of annotations copied here from another pane (see App's
   // copyRoisToOtherPanes); consumed and cleared via onPendingRoisConsumed.
   pendingRois?: FreehandRoiAnnotation[]
   // Whether at least one other pane has an image — gates the "copy to other
@@ -322,7 +322,7 @@ export function Pane(props: {
   }, [loadedChannels])
 
   // Read by importRois (consumes a one-shot copy from another pane) so it can
-  // dedupe against the current ROIs and restore the prior selection on undo
+  // dedupe against the current annotations and restore the prior selection on undo
   // without taking `rois`/`selectedRoiId` as deps — which would churn its
   // identity on every quantification status flip.
   const roisRef = useRef(rois)
@@ -820,7 +820,7 @@ export function Pane(props: {
     const color = ROI_COLORS[(index - 1) % ROI_COLORS.length]
     const roi: FreehandRoiAnnotation = {
       id,
-      name: `ROI ${index}`,
+      name: `Annotation ${index}`,
       tool,
       points: editablePoints,
       color,
@@ -835,7 +835,7 @@ export function Pane(props: {
     setSelectedRoiId(id)
   }, [paneId, pushRoiUndoAction, selectedRoiId, visibleChannelIndices])
 
-  // Selecting an ROI from the sidebar list pops the floating RoiInspector;
+  // Selecting an annotation from the sidebar list pops the floating RoiInspector;
   // clear any picked cell so its inspector (same bottom-left slot) doesn't
   // stack on top. The viewer's click path already clears the other way around.
   const selectRoiFromList = useCallback((id: string | null) => {
@@ -907,7 +907,7 @@ export function Pane(props: {
     pushRoiUndoAction({ type: 'update', previous })
   }, [pushRoiUndoAction])
 
-  // Merge ROIs copied from another pane into this one. Each incoming shape gets
+  // Merge annotations copied from another pane into this one. Each incoming shape gets
   // a fresh pane-scoped id and starts `pending`, so the quantification effect
   // (keyed on roiGeometrySignature) picks it up and measures it against *this*
   // pane's image and visible channels. Shapes whose geometry this pane already
@@ -945,7 +945,7 @@ export function Pane(props: {
   )
 
   // Consume the one-shot copy handed down by App when another pane copies its
-  // ROIs across (see App.copyRoisToOtherPanes), then clear the slot.
+  // annotations across (see App.copyRoisToOtherPanes), then clear the slot.
   useEffect(() => {
     if (!pendingRois) return
     importRois(pendingRois)
@@ -957,11 +957,11 @@ export function Pane(props: {
     onCopyRoisToOtherPanes(roisRef.current)
   }, [onCopyRoisToOtherPanes])
 
-  // Cmd/Ctrl+C on the selected ROI: copy its pixel values — the same per-channel
+  // Cmd/Ctrl+C on the selected annotation: copy its pixel values — the same per-channel
   // histograms (pixel_value → count) the row "Copy" buttons produce, but for
   // every visible channel at once, as one tab-separated table with a column per
   // channel (the pixel_value column is shared since all channels use the same
-  // bins). Reads the ROI through refs so its identity only tracks the loader /
+  // bins). Reads the annotation through refs so its identity only tracks the loader /
   // channel inputs the histogram actually depends on.
   const copySelectedRoiHistogramCsv = useCallback(async () => {
     if (!image || !activeLoader) return
@@ -1058,7 +1058,7 @@ export function Pane(props: {
         return
       }
       if (command && !event.shiftKey && !event.altKey && key === 'c') {
-        // Only intercept the copy when there's a selected ROI with visible
+        // Only intercept the copy when there's a selected annotation with visible
         // channels to read; otherwise leave the OS copy (e.g. of a text
         // selection) alone.
         if (selectedRoiId && visibleChannelIndices.length > 0) {
@@ -1181,15 +1181,35 @@ export function Pane(props: {
     return () => offType()
   }, [image, downcastEnabled, canDowncast, toggleDowncast])
 
+  // The channel set offered in the native "Selected Annotation Channel
+  // Histograms" submenu. We only read it from a *complete* quantification, but
+  // we retain the last known set while quantification is recomputing. Dragging
+  // a vertex re-pends quantification every frame, so without this retention the
+  // list would collapse to [] and snap back as edits settle — each flip
+  // rebuilds the native menu and makes the macOS menubar blink. The channel set
+  // itself doesn't change when you move a vertex (only the measured values do),
+  // so holding the previous set is correct as well as flicker-free.
+  const lastSelectedRoiChannelsRef = useRef<
+    { channelIndex: number; channelName: string }[]
+  >([])
   const selectedRoiMenuChannels = useMemo(() => {
     const roi = selectedRoiId
       ? rois.find((candidate) => candidate.id === selectedRoiId)
       : null
-    if (roi?.quantification.status !== 'complete') return []
-    return roi.quantification.channels.map((channel) => ({
-      channelIndex: channel.channelIndex,
-      channelName: channel.channelName,
-    }))
+    if (!roi) {
+      lastSelectedRoiChannelsRef.current = []
+      return lastSelectedRoiChannelsRef.current
+    }
+    if (roi.quantification.status !== 'complete') {
+      return lastSelectedRoiChannelsRef.current
+    }
+    lastSelectedRoiChannelsRef.current = roi.quantification.channels.map(
+      (channel) => ({
+        channelIndex: channel.channelIndex,
+        channelName: channel.channelName,
+      }),
+    )
+    return lastSelectedRoiChannelsRef.current
   }, [rois, selectedRoiId])
 
   // Push this pane's slice of menu state up whenever any of the relevant
@@ -1500,7 +1520,7 @@ export function Pane(props: {
                       error:
                         err instanceof Error
                           ? err.message
-                          : 'ROI quantification failed',
+                          : 'Annotation quantification failed',
                     },
                   }
                 : current,
@@ -1513,7 +1533,7 @@ export function Pane(props: {
     return () => {
       controller.abort()
     }
-    // `roiGeometrySignature` ignores quantification status, so marking ROIs as
+    // `roiGeometrySignature` ignores quantification status, so marking annotations as
     // running/complete does not restart this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, roiGeometrySignature, visibleChannelSignature])
@@ -1548,7 +1568,7 @@ export function Pane(props: {
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          console.warn('ROI histogram failed:', err)
+          console.warn('Annotation histogram failed:', err)
         }
       })
     return () => {

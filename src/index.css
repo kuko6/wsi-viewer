@@ -446,7 +446,7 @@ html, body, #root {
   white-space: nowrap;
 }
 
-/* Only the error state is surfaced in the ROI list now (quantification is fast
+/* Only the error state is surfaced in the annotation list now (quantification is fast
    enough that pending/running/done badges were just noise). */
 .roi-status {
   font-size: 0.65rem;
@@ -910,9 +910,9 @@ html, body, #root {
   border-bottom: 1px solid #333;
 }
 
-/* ROI inspector reuses the cell-inspector chrome but is wider to fit the
+/* Annotation inspector reuses the cell-inspector chrome but is wider to fit the
    5-column channel stats table; capped to the pane so it doesn't overflow when
-   many panes are open. Its header carries the ROI color swatch. */
+   many panes are open. Its header carries the annotation color swatch. */
 .roi-inspector {
   width: 340px;
   max-width: calc(100% - 24px);

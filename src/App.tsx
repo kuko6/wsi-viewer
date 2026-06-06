@@ -26,8 +26,8 @@ import {
 // `pendingFile` is a one-shot "load this file" command; the pane consumes
 // it on mount/change and clears it via `onPendingFileConsumed`.
 // `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
-// `pendingRois` is the same one-shot pattern for ROIs copied here from another
-// pane (see copyRoisToOtherPanes): the pane merges them into its own ROI state
+// `pendingRois` is the same one-shot pattern for annotations copied here from another
+// pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
 // `isMirror` is set when an image arrived here via the Mirror button rather
 // than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
@@ -379,8 +379,8 @@ export default function App() {
     )
   }
 
-  // Copy the source pane's ROIs onto every other pane that has an image. The
-  // ROIs are carried in image-pixel coordinates, so this assumes the panes show
+  // Copy the source pane's annotations onto every other pane that has an image. The
+  // annotations are carried in image-pixel coordinates, so this assumes the panes show
   // the same tissue (e.g. different treatments registered to the same frame) —
   // the whole point of the feature. Each target consumes `pendingRois`, clones
   // the shapes with fresh ids, and re-quantifies them against its own channels.
@@ -555,9 +555,9 @@ export default function App() {
           seen.add(p.image.loader)
           others.push(p.image)
         }
-        // Copy-ROIs targets aren't deduped by loader (unlike `others`, which
+        // Copy-annotations targets aren't deduped by loader (unlike `others`, which
         // feeds the Mirror buttons): a mirrored pane is a distinct view with
-        // its own ROI state, so it's a valid place to land copied ROIs.
+        // its own annotation state, so it's a valid place to land copied annotations.
         const canCopyRois = panes.some((p) => p.id !== slot.id && p.image)
         return (
           <Fragment key={slot.id}>
