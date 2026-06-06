@@ -18,9 +18,11 @@ import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadAnyTiff, type TiffSource } from '../lib/loaders'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
+  buildGeoJsonSegmentation,
   DEFAULT_SEGMENTATION_COLOR,
   enumerateSegmentationClasses,
-  loadGeoJsonSegmentation,
+  partitionGeoJsonFeatures,
+  readGeoJsonFeatureCollection,
   type SegmentationSource,
 } from '../lib/geojson'
 import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
@@ -39,6 +41,10 @@ import {
   removePaneMenuState,
   reportPaneMenuState,
 } from '../lib/menuBridge'
+import {
+  annotationsFromGeoJson,
+  downloadAnnotationsGeoJson,
+} from '../lib/annotationExport'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -609,30 +615,6 @@ export function Pane(props: {
     }
   }
 
-  const loadSegmentationFile = async (source: SegmentationSource) => {
-    setSegmentationLoading(true)
-    setSegmentationError(null)
-    try {
-      const loaded = await loadGeoJsonSegmentation(source)
-      setSegmentation(loaded)
-      setSegmentationVisible(true)
-      setSegmentationMode('cell')
-      setSegmentationColorMode('class')
-      setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
-      setSegmentationClassOverrides({})
-      setSegmentationFillMode('outline')
-      setSegmentationOpacity(1)
-      setPickedSegmentation(null)
-    } catch (err) {
-      console.error(err)
-      setSegmentationError(
-        err instanceof Error ? err.message : 'Failed to load GeoJSON segmentation',
-      )
-    } finally {
-      setSegmentationLoading(false)
-    }
-  }
-
   // App hands the pane a `pendingFile` when a multi-file selection routes one
   // of the picked files here. Consume + clear in one shot.
   useEffect(() => {
@@ -642,14 +624,6 @@ export function Pane(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFile])
-
-  useEffect(() => {
-    if (pendingSegmentationFile) {
-      loadSegmentationFile(pendingSegmentationFile)
-      onPendingSegmentationFileConsumed()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingSegmentationFile])
 
   // These are passed to the memoized ChannelsList — they must have stable
   // references across renders or the memo won't skip work during pan.
@@ -944,6 +918,63 @@ export function Pane(props: {
     [image, paneId, pushRoiUndoAction, visibleChannelIndices],
   )
 
+  // Parse GeoJSON once, then route QuPath annotation objects into the existing
+  // ROI merge path and all remaining features into the segmentation overlay.
+  // Mixed QuPath exports therefore load both kinds of object from one file.
+  const loadGeoJsonFile = useCallback(
+    async (source: SegmentationSource) => {
+      setSegmentationLoading(true)
+      setSegmentationError(null)
+      try {
+        const start = performance.now()
+        const { data, fileName } = await readGeoJsonFeatureCollection(source)
+        const { annotations, segmentations } = partitionGeoJsonFeatures(data)
+        const importedRois = annotationsFromGeoJson(annotations)
+        if (importedRois.length > 0) importRois(importedRois)
+
+        if (segmentations.length > 0) {
+          const loaded = buildGeoJsonSegmentation(
+            { type: 'FeatureCollection', features: segmentations },
+            fileName,
+            start,
+          )
+          setSegmentation(loaded)
+          setSegmentationVisible(true)
+          setSegmentationMode('cell')
+          setSegmentationColorMode('class')
+          setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
+          setSegmentationClassOverrides({})
+          setSegmentationFillMode('outline')
+          setSegmentationOpacity(1)
+          setPickedSegmentation(null)
+        }
+
+        if (importedRois.length === 0 && segmentations.length === 0) {
+          throw new Error('GeoJSON contains no supported polygon features')
+        }
+      } catch (err) {
+        console.error(err)
+        setSegmentationError(
+          err instanceof Error ? err.message : 'Failed to load GeoJSON',
+        )
+      } finally {
+        setSegmentationLoading(false)
+      }
+    },
+    [importRois],
+  )
+
+  useEffect(() => {
+    if (!image || !pendingSegmentationFile) return
+    void loadGeoJsonFile(pendingSegmentationFile)
+    onPendingSegmentationFileConsumed()
+  }, [
+    image,
+    loadGeoJsonFile,
+    onPendingSegmentationFileConsumed,
+    pendingSegmentationFile,
+  ])
+
   // Consume the one-shot copy handed down by App when another pane copies its
   // annotations across (see App.copyRoisToOtherPanes), then clear the slot.
   useEffect(() => {
@@ -956,6 +987,13 @@ export function Pane(props: {
   const copyRoisToOtherPanes = useCallback(() => {
     onCopyRoisToOtherPanes(roisRef.current)
   }, [onCopyRoisToOtherPanes])
+
+  // Dump this pane's annotations to a QuPath-style GeoJSON FeatureCollection and
+  // hand it to a save dialog. Reads annotations through a ref so the identity only
+  // tracks the image (for the suggested filename), not every quantification flip.
+  const exportAnnotations = useCallback(() => {
+    downloadAnnotationsGeoJson(roisRef.current, image?.fileName)
+  }, [image])
 
   // Cmd/Ctrl+C on the selected annotation: copy its pixel values — the same per-channel
   // histograms (pixel_value → count) the row "Copy" buttons produce, but for
@@ -1329,6 +1367,10 @@ export function Pane(props: {
       if (!isActiveRef.current || roisRef.current.length === 0) return
       copyRoisToOtherPanes()
     })
+    const offExport = onMenuEvent('export-annotations', () => {
+      if (!isActiveRef.current || roisRef.current.length === 0) return
+      exportAnnotations()
+    })
     return () => {
       offAnnotationTool()
       offFreehand()
@@ -1339,12 +1381,14 @@ export function Pane(props: {
       offCopyChannelHistogram()
       offOpenChannelHistogram()
       offCopyToPanes()
+      offExport()
     }
   }, [
     copyRoiHistogramCsv,
     copyRoisToOtherPanes,
     copySelectedRoiHistogramCsv,
     deleteRoi,
+    exportAnnotations,
     image,
     openRoiHistogramModal,
     setAnnotationToolActive,
@@ -1856,6 +1900,10 @@ export function Pane(props: {
           selectedRoiId={selectedRoiId}
           canCopyRoisToPanes={canCopyRois}
           onCopyRoisToPanes={copyRoisToOtherPanes}
+          onImportAnnotations={(file) => {
+            void loadGeoJsonFile(file)
+          }}
+          onExportAnnotations={exportAnnotations}
           segmentation={segmentation}
           segmentationVisible={segmentationVisible}
           segmentationMode={segmentationMode}

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
   AnnotationTool,
@@ -258,6 +258,8 @@ function AnnotationsPanel(props: {
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
   onCopyRoisToPanes: () => void;
+  onImportAnnotations: (file: File) => void;
+  onExportAnnotations: () => void;
 }) {
   const {
     annotationTool,
@@ -268,7 +270,10 @@ function AnnotationsPanel(props: {
     onSelectRoi,
     onDeleteRoi,
     onCopyRoisToPanes,
+    onImportAnnotations,
+    onExportAnnotations,
   } = props;
+  const importInputRef = useRef<HTMLInputElement>(null);
   // Brief "Copied" confirmation after pushing annotations to the other panes.
   const [copiedToPanes, setCopiedToPanes] = useState(false);
   const copyToPanes = () => {
@@ -351,6 +356,37 @@ function AnnotationsPanel(props: {
           {copiedToPanes ? "Copied to other panes" : "Copy annotations to other panes"}
         </button>
       )}
+
+      <button
+        type="button"
+        className="btn btn-compact annotations-import"
+        onClick={() => importInputRef.current?.click()}
+        title="Import QuPath-style annotation polygons from a GeoJSON file"
+      >
+        Import from GeoJSON
+      </button>
+      <input
+        ref={importInputRef}
+        className="file-input"
+        type="file"
+        accept=".geojson,.json"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onImportAnnotations(file);
+          event.target.value = "";
+        }}
+      />
+
+      {rois.length > 0 && (
+        <button
+          type="button"
+          className="btn btn-compact annotations-export"
+          onClick={onExportAnnotations}
+          title="Export every annotation in this pane as a single QuPath-style GeoJSON file"
+        >
+          Export as GeoJSON
+        </button>
+      )}
     </div>
   );
 }
@@ -376,6 +412,8 @@ export function ControlsPanel(props: {
   selectedRoiId: string | null;
   canCopyRoisToPanes: boolean;
   onCopyRoisToPanes: () => void;
+  onImportAnnotations: (file: File) => void;
+  onExportAnnotations: () => void;
   segmentation: LoadedSegmentation | null;
   segmentationVisible: boolean;
   segmentationMode: SegmentationMode;
@@ -426,6 +464,8 @@ export function ControlsPanel(props: {
     selectedRoiId,
     canCopyRoisToPanes,
     onCopyRoisToPanes,
+    onImportAnnotations,
+    onExportAnnotations,
     segmentation,
     segmentationVisible,
     segmentationMode,
@@ -573,6 +613,8 @@ export function ControlsPanel(props: {
         onSelectRoi={onSelectRoi}
         onDeleteRoi={onDeleteRoi}
         onCopyRoisToPanes={onCopyRoisToPanes}
+        onImportAnnotations={onImportAnnotations}
+        onExportAnnotations={onExportAnnotations}
       />
 
       {(segmentation || segmentationLoading || segmentationError) && (

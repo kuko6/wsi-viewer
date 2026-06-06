@@ -218,6 +218,9 @@ ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: 
 ipc?.on('menu:copy-rois-to-panes', () => {
   target.dispatchEvent(new Event('copy-rois-to-panes'))
 })
+ipc?.on('menu:export-annotations', () => {
+  target.dispatchEvent(new Event('export-annotations'))
+})
 
 export type MenuEventMap = {
   'open-image': string
@@ -239,6 +242,7 @@ export type MenuEventMap = {
   'copy-selected-roi-channel-histogram': number
   'open-selected-roi-channel-histogram': number
   'copy-rois-to-panes': void
+  'export-annotations': void
 }
 
 export function onMenuEvent<K extends keyof MenuEventMap>(

@@ -390,6 +390,12 @@ html, body, #root {
   margin-bottom: 8px;
 }
 
+.annotations-import,
+.annotations-export {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
 .roi-list {
   display: flex;
   flex-direction: column;

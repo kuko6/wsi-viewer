@@ -42,8 +42,14 @@ let menuState = {
   canLink: false,
   synchronized: false
 };
-const IMAGE_FILTERS = [{ name: "TIFF / OME-TIFF", extensions: ["tif", "tiff", "ome.tif", "ome.tiff"] }];
-const SEGMENTATION_FILTERS = [{ name: "GeoJSON", extensions: ["geojson", "json"] }];
+const IMAGE_FILTERS = [{
+  name: "TIFF / OME-TIFF",
+  extensions: ["tif", "tiff", "ome.tif", "ome.tiff"]
+}];
+const SEGMENTATION_FILTERS = [{
+  name: "GeoJSON",
+  extensions: ["geojson", "json"]
+}];
 async function pickAndSend(channel, filters) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -103,11 +109,22 @@ function buildMenu() {
         click: () => pickAndSend("menu:open-segmentation", SEGMENTATION_FILTERS)
       },
       {
+        label: "Import Annotations from GeoJSON…",
+        enabled: menuState.hasImage,
+        click: () => pickAndSend("menu:open-segmentation", SEGMENTATION_FILTERS)
+      },
+      {
+        label: "Export Annotations as GeoJSON…",
+        accelerator: "CmdOrCtrl+E",
+        enabled: menuState.hasRois,
+        click: () => win == null ? void 0 : win.webContents.send("menu:export-annotations")
+      },
+      { type: "separator" },
+      {
         label: "Close Segmentation",
         enabled: menuState.hasSegmentation,
         click: () => win == null ? void 0 : win.webContents.send("menu:close-segmentation")
       },
-      { type: "separator" },
       {
         label: "Close Image",
         accelerator: "CmdOrCtrl+W",
@@ -288,7 +305,9 @@ function createWindow() {
   });
   win.webContents.on("console-message", (_e, level, message, line, source) => {
     const levels = ["log", "warn", "error"];
-    console.log(`[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`);
+    console.log(
+      `[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`
+    );
   });
   win.webContents.on("render-process-gone", (_e, details) => {
     console.log("[renderer crashed]", details);
