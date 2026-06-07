@@ -34,6 +34,12 @@ type PaneMenuState = {
     channelIndex: number
     channelName: string
   }[]
+  // One entry per channel in the active image — drives the native
+  // Image ▸ Expand Histogram submenu (open a channel's histogram modal).
+  imageChannels: {
+    channelIndex: number
+    channelName: string
+  }[]
 }
 
 const paneStates = new Map<string, PaneMenuState>()
@@ -55,6 +61,7 @@ type PublishedMenuState = {
   canUndoRoiAction: boolean
   canCopySelectedRoiHistogram: boolean
   selectedRoiChannels: { channelIndex: number; channelName: string }[]
+  imageChannels: { channelIndex: number; channelName: string }[]
   canClosePane: boolean
   canMirror: boolean
   canLink: boolean
@@ -86,6 +93,12 @@ function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): bool
       (ch, i) =>
         ch.channelIndex === b.selectedRoiChannels[i].channelIndex &&
         ch.channelName === b.selectedRoiChannels[i].channelName,
+    ) &&
+    a.imageChannels.length === b.imageChannels.length &&
+    a.imageChannels.every(
+      (ch, i) =>
+        ch.channelIndex === b.imageChannels[i].channelIndex &&
+        ch.channelName === b.imageChannels[i].channelName,
     )
   )
 }
@@ -105,6 +118,7 @@ function publish() {
     canUndoRoiAction: active?.canUndoRoiAction ?? false,
     canCopySelectedRoiHistogram: active?.canCopySelectedRoiHistogram ?? false,
     selectedRoiChannels: active?.selectedRoiChannels ?? [],
+    imageChannels: active?.imageChannels ?? [],
     canClosePane: appCanClosePane,
     canMirror: active?.hasImage ?? false,
     canLink: appCanLink,
@@ -222,6 +236,9 @@ ipc?.on('menu:copy-selected-roi-channel-histogram', (_e: unknown, channelIndex: 
 ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
   target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
 })
+ipc?.on('menu:open-channel-histogram', (_e: unknown, channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('open-channel-histogram', { detail: channelIndex }))
+})
 ipc?.on('menu:copy-rois-to-panes', () => {
   target.dispatchEvent(new Event('copy-rois-to-panes'))
 })
@@ -250,6 +267,7 @@ export type MenuEventMap = {
   'copy-selected-roi-histogram': void
   'copy-selected-roi-channel-histogram': number
   'open-selected-roi-channel-histogram': number
+  'open-channel-histogram': number
   'copy-rois-to-panes': void
   'export-annotations': void
 }

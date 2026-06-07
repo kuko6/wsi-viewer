@@ -1348,6 +1348,23 @@ export function Pane(props: {
     return lastSelectedRoiChannelsRef.current
   }, [rois, selectedRoiId])
 
+  // Channels offered in the native Image ▸ Expand Histogram submenu — one per
+  // channel, matching the per-channel "Expand" buttons in the controls panel
+  // (which render for every channel via colors.map, hidden ones included).
+  // Names come from OME metadata, falling back to "Channel N". We key off
+  // colors.length rather than `colors` itself so a color/contrast edit doesn't
+  // rebuild this array; even if it did, publish()'s content dedupe would skip
+  // the redundant menu:state send.
+  const channelCount = colors.length
+  const imageMenuChannels = useMemo(() => {
+    if (!image) return []
+    const sourceChannels = image.metadata?.Pixels?.Channels ?? []
+    return Array.from({ length: channelCount }, (_, i) => ({
+      channelIndex: i,
+      channelName: sourceChannels[i]?.Name ?? `Channel ${i}`,
+    }))
+  }, [image, channelCount])
+
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
   // the native menu's checkmarks and enabled states stay current.
@@ -1366,6 +1383,7 @@ export function Pane(props: {
       canCopySelectedRoiHistogram:
         image !== null && selectedRoiId !== null && visibleChannelIndices.length > 0,
       selectedRoiChannels: selectedRoiMenuChannels,
+      imageChannels: imageMenuChannels,
     })
     return () => {
       removePaneMenuState(paneId)
@@ -1383,6 +1401,7 @@ export function Pane(props: {
     canCopyRois,
     canUndoRoiAction,
     selectedRoiMenuChannels,
+    imageMenuChannels,
     visibleChannelIndices.length,
   ])
 
@@ -1418,6 +1437,19 @@ export function Pane(props: {
     setRoiModalHistogram(null)
     setRoiHistogramModal({ roiId, channelIndex })
   }, [])
+
+  // Image ▸ Expand Histogram ▸ <channel> opens that channel's histogram modal,
+  // the menu equivalent of the per-channel "Expand" button in the controls.
+  useEffect(() => {
+    const offOpenChannelHistogram = onMenuEvent(
+      'open-channel-histogram',
+      (channelIndex) => {
+        if (!isActiveRef.current || !image) return
+        openHistogramModal(channelIndex)
+      },
+    )
+    return () => offOpenChannelHistogram()
+  }, [image, openHistogramModal])
 
   useEffect(() => {
     const offAnnotationTool = onMenuEvent('set-annotation-tool', (tool) => {

@@ -66,6 +66,10 @@ type RendererMenuState = {
     channelIndex: number;
     channelName: string;
   }[];
+  imageChannels: {
+    channelIndex: number;
+    channelName: string;
+  }[];
   canClosePane: boolean;
   canMirror: boolean;
   canLink: boolean;
@@ -85,6 +89,7 @@ let menuState: RendererMenuState = {
   canUndoRoiAction: false,
   canCopySelectedRoiHistogram: false,
   selectedRoiChannels: [],
+  imageChannels: [],
   canClosePane: false,
   canMirror: false,
   canLink: false,
@@ -134,6 +139,21 @@ function buildMenu() {
         },
       ])
       : [{ label: "No quantified channels", enabled: false }];
+
+  // One item per image channel for Image ▸ Expand Histogram — opens that
+  // channel's histogram modal, the menu equivalent of the per-channel
+  // "Expand" button in the controls panel.
+  const imageChannelItems: MenuItemConstructorOptions[] =
+    menuState.imageChannels.length > 0
+      ? menuState.imageChannels.map((channel) => ({
+        label: channel.channelName,
+        click: () =>
+          win?.webContents.send(
+            "menu:open-channel-histogram",
+            channel.channelIndex,
+          ),
+      }))
+      : [{ label: "No channels", enabled: false }];
 
   if (isMac) {
     template.push({
@@ -229,6 +249,12 @@ function buildMenu() {
         label: 'Thresholding…',
         enabled: menuState.hasImage,
         click: () => win?.webContents.send('menu:thresholding'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Expand Histogram',
+        enabled: menuState.hasImage && menuState.imageChannels.length > 0,
+        submenu: imageChannelItems,
       },
     ],
   });
