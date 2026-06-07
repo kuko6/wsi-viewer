@@ -234,6 +234,23 @@ html, body, #root {
   font-size: 0.75rem;
 }
 
+.display-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.display-filter {
+  width: 100%;
+}
+
+.display-filter.active {
+  border-color: rgba(74, 222, 128, 0.7);
+  background: rgba(74, 222, 128, 0.14);
+  color: #f4fff7;
+}
+
 .controls-toggle {
   position: absolute;
   top: 12px;

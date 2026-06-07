@@ -37,6 +37,7 @@ import {
   hitTestPolygon,
   makeSegmentationColorAccessor,
 } from '../lib/geojson'
+import { InvertColorExtension } from '../lib/invert'
 import { isPointInAnnotationPolygon } from '../lib/roiQuantification'
 
 // Alpha used for the filled polygons in 'filled' mode. Lower than the outline
@@ -275,6 +276,7 @@ export function LowDprViewer(props: {
   colors: [number, number, number][]
   channelsVisible: boolean[]
   selections: any[]
+  invertBackground: boolean
   height: number
   width: number
   initialViewState: any
@@ -312,7 +314,13 @@ export function LowDprViewer(props: {
     onCommitRoiEdit,
   } = props
   const annotationMode = annotationTool !== null
-  const extensions = useMemo(() => [new ColorPaletteExtension()], [])
+  const extensions = useMemo(
+    () => [
+      new ColorPaletteExtension(),
+      ...(props.invertBackground ? [new InvertColorExtension()] : []),
+    ],
+    [props.invertBackground],
+  )
 
   // Segmentation layers are the most expensive thing in the scene at moderate
   // zoom. While the user is actively panning/zooming we swap polygons for the

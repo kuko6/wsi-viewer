@@ -123,18 +123,28 @@ App (multi-pane manager)
 
 ### The loader-wrapper pattern (downcast / morphology / threshold)
 
-`downcast.ts` and `morphology.ts` both implement **view-only filters** by
-wrapping each pyramid level's `getTile`/`getRaster` with `Object.create(level)`
-and overriding the two readers — the underlying loader is never mutated.
-Re-wrapping changes the loader array identity, which is exactly what makes Viv
-refetch tiles (its cache key is `[loader, selections]`).
+`downcast.ts` and `morphology.ts` implement **view-only filters** by wrapping
+each pyramid level's `getTile`/`getRaster` with
+`Object.create(level)` and overriding the two readers — the underlying loader is
+never mutated. Re-wrapping changes the loader array identity, which is exactly
+what makes Viv refetch tiles (its cache key is `[loader, selections]`).
 
 In `Pane.tsx` the chain is: `image.loader` → `processingInputLoader`
 (downcast wrap, if 8-bit mode) → `activeLoader` (morphology stack + previews
-wrapped outermost). Morphology ops **stack** (saved ops chain in order, then the
+wrapped outermost).
+Morphology ops **stack** (saved ops chain in order, then the
 unsaved Morphology/Threshold previews on top). Downcast bakes the snapshotted
 contrast windows into uint8 and clamps the contrast UI to `[0,255]`;
 toggling off restores `preDowncastLimits`.
+
+- **Grayscale** and **Invert background** are independent display-only
+  controls. Grayscale restricts channel selection to exactly one channel and
+  forces white `activeColors`; selecting another channel switches the active
+  radio-style selection. Inversion uses
+  `InvertColorExtension` to flip the final composited image RGB in the fragment
+  shader. Applying inversion after channel compositing avoids turning every
+  dark channel into a bright plane. Histograms (`processingInputLoader`) and ROI
+  quantification (`activeLoader`) keep reading the original data.
 
 - Morphology is a **per-tile** op so it replicate-pads at tile borders → thin
   seams on the ~256px tile grid (documented, accepted). Threshold is pointwise

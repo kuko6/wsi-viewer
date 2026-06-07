@@ -276,6 +276,10 @@ export function Pane(props: {
   const [downcastEnabled, setDowncastEnabled] = useState(false)
   const [downcastWindows, setDowncastWindows] = useState<DowncastWindow[] | null>(null)
   const [preDowncastLimits, setPreDowncastLimits] = useState<[number, number][] | null>(null)
+  // Display-only filters. Grayscale forces white channel colors; background
+  // inversion runs after channel compositing in the image layer shader.
+  const [grayscaleEnabled, setGrayscaleEnabled] = useState(false)
+  const [invertEnabled, setInvertEnabled] = useState(false)
   // The auto-estimated "optimized" contrast windows per channel. Held so the
   // Reset button in the histogram window can put a channel back to its first
   // good guess after the user has dragged the markers around.
@@ -335,12 +339,16 @@ export function Pane(props: {
   // toggle), while still deciding based on up-to-date values.
   const channelsVisibleRef = useRef(channelsVisible)
   const loadedChannelsRef = useRef(loadedChannels)
+  const grayscaleEnabledRef = useRef(grayscaleEnabled)
   useEffect(() => {
     channelsVisibleRef.current = channelsVisible
   }, [channelsVisible])
   useEffect(() => {
     loadedChannelsRef.current = loadedChannels
   }, [loadedChannels])
+  useEffect(() => {
+    grayscaleEnabledRef.current = grayscaleEnabled
+  }, [grayscaleEnabled])
 
   // Read by importRois (consumes a one-shot copy from another pane) so it can
   // dedupe against the current annotations and restore the prior selection on undo
@@ -463,6 +471,8 @@ export function Pane(props: {
       setDowncastEnabled(false)
       setDowncastWindows(null)
       setPreDowncastLimits(null)
+      setGrayscaleEnabled(false)
+      setInvertEnabled(false)
       setAutoContrastLimits(null)
       setMorphologyStack([])
       setMorphologyPreview(null)
@@ -672,6 +682,22 @@ export function Pane(props: {
         return next
       })
 
+    if (grayscaleEnabledRef.current) {
+      if (visible[index]) return
+
+      if (!loaded.includes(index)) {
+        if (loaded.length < MAX_VIV_CHANNELS) {
+          setLoadedChannels((prev) => [...prev, index])
+        } else {
+          const evict = loaded.find((c) => !visible[c])
+          if (evict === undefined) return
+          setLoadedChannels((prev) => prev.map((c) => (c === evict ? index : c)))
+        }
+      }
+      setChannelsVisible((prev) => prev.map((_, i) => i === index))
+      return
+    }
+
     if (visible[index]) {
       // Hide: keep the slot loaded, just flip the uniform. Re-showing is instant.
       showVisible(index, false)
@@ -764,6 +790,7 @@ export function Pane(props: {
   const sourcePixelType: string = image?.metadata?.Pixels?.Type ?? 'uint16'
   const effectiveDomainMax = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
   const canDowncast = !!image && sourcePixelType !== 'uint8'
+
   const visibleChannelIndices = useMemo(
     () =>
       channelsVisible
@@ -831,6 +858,23 @@ export function Pane(props: {
       return true
     })
   }, [image, contrastLimits, preDowncastLimits])
+
+  const toggleGrayscale = useCallback(() => {
+    const enabling = !grayscaleEnabledRef.current
+    grayscaleEnabledRef.current = enabling
+    if (enabling) {
+      const visible = channelsVisibleRef.current
+      const loaded = loadedChannelsRef.current
+      const selected = visible.findIndex(Boolean)
+      const keep = selected >= 0 ? selected : (loaded[0] ?? 0)
+      setChannelsVisible((current) => current.map((_, i) => i === keep))
+    }
+    setGrayscaleEnabled(enabling)
+  }, [])
+
+  const toggleInvert = useCallback(() => {
+    setInvertEnabled((prev) => !prev)
+  }, [])
 
   const clearSegmentation = useCallback(() => {
     setSegmentation(null)
@@ -1597,8 +1641,11 @@ export function Pane(props: {
     [loadedSlots, selections],
   )
   const activeColors = useMemo(
-    () => loadedSlots.map((i) => colors[i]),
-    [loadedSlots, colors],
+    () =>
+      grayscaleEnabled
+        ? loadedSlots.map(() => [255, 255, 255] as [number, number, number])
+        : loadedSlots.map((i) => colors[i]),
+    [loadedSlots, colors, grayscaleEnabled],
   )
   const activeContrastLimits = useMemo(
     () => loadedSlots.map((i) => contrastLimits[i]),
@@ -1896,6 +1943,7 @@ export function Pane(props: {
           colors={activeColors}
           channelsVisible={activeVisible}
           selections={activeSelections}
+          invertBackground={invertEnabled}
           height={dims.height}
           width={dims.width}
           initialViewState={initialViewState}
@@ -2070,6 +2118,10 @@ export function Pane(props: {
           histograms={histograms}
           domainMaxOverride={effectiveDomainMax}
           downcastEnabled={downcastEnabled}
+          grayscaleEnabled={grayscaleEnabled}
+          invertEnabled={invertEnabled}
+          onToggleGrayscale={toggleGrayscale}
+          onToggleInvert={toggleInvert}
           castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
           onExpandHistogram={openHistogramModal}
           onResetHistogram={resetChannelContrast}

@@ -61,6 +61,7 @@ const ChannelsList = memo(function ChannelsList(props: {
   contrastLimits: [number, number][];
   channelsVisible: boolean[];
   activeCount: number;
+  singleChannelMode: boolean;
   domainMax: number;
   histograms: (ChannelHistogram | null)[];
   onToggleChannel: (i: number) => void;
@@ -75,6 +76,7 @@ const ChannelsList = memo(function ChannelsList(props: {
     contrastLimits,
     channelsVisible,
     activeCount,
+    singleChannelMode,
     domainMax,
     histograms,
     onToggleChannel,
@@ -90,14 +92,16 @@ const ChannelsList = memo(function ChannelsList(props: {
         <span
           style={{ fontWeight: 400, color: "#888", fontSize: "0.8rem" }}
         >
-          ({activeCount}/{MAX_VIV_CHANNELS} active)
+          ({activeCount}/{singleChannelMode ? 1 : MAX_VIV_CHANNELS} active)
         </span>
       </h3>
       {colors.map((color, i) => {
         const name = image.metadata?.Pixels?.Channels?.[i]?.Name ??
           `Channel ${i}`;
         const visible = channelsVisible[i] ?? false;
-        const atCap = !visible && activeCount >= MAX_VIV_CHANNELS;
+        const atCap = !singleChannelMode &&
+          !visible &&
+          activeCount >= MAX_VIV_CHANNELS;
         const [min, max] = contrastLimits[i] ?? [0, 65535];
 
         return (
@@ -109,7 +113,8 @@ const ChannelsList = memo(function ChannelsList(props: {
             <div className="channel-header">
               <label>
                 <input
-                  type="checkbox"
+                  type={singleChannelMode ? "radio" : "checkbox"}
+                  name={singleChannelMode ? "grayscale-channel" : undefined}
                   checked={visible}
                   disabled={atCap}
                   onChange={() => onToggleChannel(i)}
@@ -402,6 +407,10 @@ export function ControlsPanel(props: {
   histograms: (ChannelHistogram | null)[];
   domainMaxOverride: number;
   downcastEnabled: boolean;
+  grayscaleEnabled: boolean;
+  invertEnabled: boolean;
+  onToggleGrayscale: () => void;
+  onToggleInvert: () => void;
   // dtype of the active (possibly downcast-wrapped) loader — the single source
   // of truth for the displayed cast type, so this can't drift from downcast.ts.
   castType: string;
@@ -456,6 +465,10 @@ export function ControlsPanel(props: {
     histograms,
     domainMaxOverride,
     downcastEnabled,
+    grayscaleEnabled,
+    invertEnabled,
+    onToggleGrayscale,
+    onToggleInvert,
     castType,
     onExpandHistogram,
     onResetHistogram,
@@ -602,6 +615,31 @@ export function ControlsPanel(props: {
             </>
           );
         })()}
+      </div>
+
+      <div className="display-filters">
+        <button
+          type="button"
+          className={`btn btn-compact display-filter${
+            grayscaleEnabled ? " active" : ""
+          }`}
+          aria-pressed={grayscaleEnabled}
+          onClick={onToggleGrayscale}
+          title="Render all channels as grayscale. View only — does not affect histograms or quantification."
+        >
+          Grayscale
+        </button>
+        <button
+          type="button"
+          className={`btn btn-compact display-filter${
+            invertEnabled ? " active" : ""
+          }`}
+          aria-pressed={invertEnabled}
+          onClick={onToggleInvert}
+          title="Invert displayed intensities to switch the background from dark to light. View only — does not affect histograms or quantification."
+        >
+          Invert background
+        </button>
       </div>
 
       <AnnotationsPanel
@@ -808,6 +846,7 @@ export function ControlsPanel(props: {
         contrastLimits={contrastLimits}
         channelsVisible={channelsVisible}
         activeCount={activeCount}
+        singleChannelMode={grayscaleEnabled}
         domainMax={domainMax}
         histograms={histograms}
         onToggleChannel={onToggleChannel}
