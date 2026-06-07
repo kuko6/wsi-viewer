@@ -266,6 +266,87 @@ function buildMenu() {
     ]
   });
   template.push({
+    label: "Annotations",
+    submenu: [
+      {
+        label: "Freehand Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+F",
+        checked: menuState.annotationTool === "freehand",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "freehand")
+      },
+      {
+        label: "Rectangle Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+R",
+        checked: menuState.annotationTool === "rectangle",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "rectangle")
+      },
+      {
+        label: "Polygon Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+P",
+        checked: menuState.annotationTool === "polygon",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "polygon")
+      },
+      {
+        label: "Ellipse Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+E",
+        checked: menuState.annotationTool === "ellipse",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "ellipse")
+      },
+      {
+        label: "Pan / Select Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+H",
+        checked: menuState.annotationTool === null,
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", null)
+      },
+      { type: "separator" },
+      {
+        label: "Undo Annotation Change",
+        accelerator: "CmdOrCtrl+Alt+Z",
+        enabled: menuState.canUndoRoiAction,
+        click: () => win == null ? void 0 : win.webContents.send("menu:undo-roi-action")
+      },
+      {
+        label: "Delete Selected Annotation",
+        accelerator: "Shift+Delete",
+        enabled: menuState.hasSelectedRoi,
+        click: () => win == null ? void 0 : win.webContents.send("menu:delete-selected-roi")
+      },
+      {
+        label: "Clear Annotation Selection",
+        enabled: menuState.hasSelectedRoi,
+        click: () => win == null ? void 0 : win.webContents.send("menu:clear-roi-selection")
+      },
+      { type: "separator" },
+      {
+        label: "Copy Selected Annotation Histogram",
+        accelerator: "CmdOrCtrl+C",
+        enabled: menuState.canCopySelectedRoiHistogram,
+        click: () => win == null ? void 0 : win.webContents.send("menu:copy-selected-roi-histogram")
+      },
+      {
+        label: "Selected Annotation Channel Histograms",
+        enabled: menuState.selectedRoiChannels.length > 0,
+        submenu: selectedRoiChannelItems
+      },
+      {
+        label: "Copy Annotations to Other Panes",
+        accelerator: "CmdOrCtrl+Alt+C",
+        enabled: menuState.hasRois && menuState.canCopyRoisToPanes,
+        click: () => win == null ? void 0 : win.webContents.send("menu:copy-rois-to-panes")
+      }
+    ]
+  });
+  template.push({
     label: "Pane",
     submenu: [
       {
