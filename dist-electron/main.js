@@ -162,6 +162,11 @@ function buildMenu() {
         label: "Morphology…",
         enabled: menuState.hasImage,
         click: () => win == null ? void 0 : win.webContents.send("menu:morphology")
+      },
+      {
+        label: "Thresholding…",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:thresholding")
       }
     ]
   });

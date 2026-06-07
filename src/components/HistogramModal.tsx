@@ -36,9 +36,9 @@ const MARKER_HIT_PX = 6;
 // Free-window defaults. Once the user resizes/repositions, the state holds
 // whatever they chose; these are just first-open values.
 const DEFAULT_WIDTH = 580;
-const DEFAULT_HEIGHT = 360;
+const DEFAULT_HEIGHT = 500;
 const MIN_WIDTH = 380;
-const MIN_HEIGHT = 280;
+const MIN_HEIGHT = 430;
 
 // Tick rounding helper — picks a "nice" step for the x-axis so labels land on
 // round numbers regardless of domain.
@@ -80,7 +80,10 @@ export function HistogramModal(props: Props) {
     x: Math.max(16, Math.floor((window.innerWidth - DEFAULT_WIDTH) / 2)),
     y: Math.max(16, Math.floor((window.innerHeight - DEFAULT_HEIGHT) / 3)),
   }));
-  const [size, setSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+  const [size, setSize] = useState({
+    width: DEFAULT_WIDTH,
+    height: DEFAULT_HEIGHT,
+  });
   // Measured canvas-wrap dimensions, refreshed via ResizeObserver so the
   // canvas redraws whenever the window is resized (or its flex container
   // recomputes after a size change).
@@ -89,11 +92,13 @@ export function HistogramModal(props: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   // Active drag — null when idle. Held in a ref so the document-level
   // mousemove handler reads the freshest target without re-binding listeners.
-  const dragRef = useRef<{
-    marker: "min" | "max";
-    plotX: number;
-    plotW: number;
-  } | null>(null);
+  const dragRef = useRef<
+    {
+      marker: "min" | "max";
+      plotX: number;
+      plotW: number;
+    } | null
+  >(null);
 
   // Latest contrast snapshot for the drag handler — avoids stale closures
   // when the user grabs one marker (e.g. max) and we need to honor the other
@@ -107,19 +112,19 @@ export function HistogramModal(props: Props) {
   // mousemove/up listeners read the freshest values without rebinding.
   const windowDragRef = useRef<
     | {
-        kind: "move";
-        startX: number;
-        startY: number;
-        startPosX: number;
-        startPosY: number;
-      }
+      kind: "move";
+      startX: number;
+      startY: number;
+      startPosX: number;
+      startPosY: number;
+    }
     | {
-        kind: "resize";
-        startX: number;
-        startY: number;
-        startW: number;
-        startH: number;
-      }
+      kind: "resize";
+      startX: number;
+      startY: number;
+      startW: number;
+      startH: number;
+    }
     | null
   >(null);
 
@@ -131,7 +136,7 @@ export function HistogramModal(props: Props) {
       setCanvasDims((prev) =>
         prev.width === width && prev.height === height
           ? prev
-          : { width, height },
+          : { width, height }
       );
     });
     ro.observe(wrap);
@@ -357,7 +362,18 @@ export function HistogramModal(props: Props) {
       ctx.lineTo(Math.round(maxX) + 0.5, plotY + plotH);
       ctx.stroke();
     }
-  }, [histogram, color, contrastMin, contrastMax, domainMax, logScale, hoverMarker, showContrastWindow, canvasDims.width, canvasDims.height]);
+  }, [
+    histogram,
+    color,
+    contrastMin,
+    contrastMax,
+    domainMax,
+    logScale,
+    hoverMarker,
+    showContrastWindow,
+    canvasDims.width,
+    canvasDims.height,
+  ]);
 
   // Translate a canvas-local px coordinate to a value in the histogram domain,
   // clamped to [0, domainMax] and (optionally) rounded to integers.
@@ -508,7 +524,7 @@ export function HistogramModal(props: Props) {
 
   return (
     <div
-      className="histogram-window"
+      className="histogram-window morphology-window histogram-dialog-window"
       style={{
         left: pos.x,
         top: pos.y,
@@ -525,7 +541,9 @@ export function HistogramModal(props: Props) {
           <div className="histogram-modal-title">
             <span
               className="histogram-modal-swatch"
-              style={{ background: `rgb(${color[0]}, ${color[1]}, ${color[2]})` }}
+              style={{
+                background: `rgb(${color[0]}, ${color[1]}, ${color[2]})`,
+              }}
             />
             <strong>Channel {channelIndex}</strong>
             <span className="histogram-modal-name" title={channelName}>
@@ -536,7 +554,9 @@ export function HistogramModal(props: Props) {
             <div className="histogram-modal-stats">
               pixels {stats.total.toLocaleString()} | mean{" "}
               {stats.mean.toFixed(1)} | mode {stats.mode.toFixed(1)}
-              {showContrastWindow && <> | contrast [{contrastMin}, {contrastMax}]</>}
+              {showContrastWindow && (
+                <>| contrast [{contrastMin}, {contrastMax}]</>
+              )}
             </div>
           )}
         </div>
@@ -549,72 +569,127 @@ export function HistogramModal(props: Props) {
           ×
         </button>
       </div>
-      <div className="histogram-modal-canvas-wrap" ref={wrapRef}>
-        <canvas
-          ref={canvasRef}
-          style={{
-            cursor: onChangeContrast
-              ? hoverMarker
-                ? "ew-resize"
-                : "default"
-              : "default",
-          }}
-          onMouseDown={onCanvasMouseDown}
-          onMouseMove={onCanvasMouseMove}
-          onMouseLeave={onCanvasMouseLeave}
-        />
-      </div>
-      {onChangeContrast && (
-        <div className="histogram-modal-hint">
-          Drag the yellow lines to set min / max contrast.
+      <div className="morphology-body histogram-dialog-body">
+        <div className="histogram-modal-canvas-wrap" ref={wrapRef}>
+          <canvas
+            ref={canvasRef}
+            style={{
+              cursor: onChangeContrast
+                ? hoverMarker ? "ew-resize" : "default"
+                : "default",
+            }}
+            onMouseDown={onCanvasMouseDown}
+            onMouseMove={onCanvasMouseMove}
+            onMouseLeave={onCanvasMouseLeave}
+          />
         </div>
-      )}
-      <div className="histogram-modal-toolbar">
-        <div className="histogram-modal-toggle" role="radiogroup" aria-label="Y axis scale">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!logScale}
-            className={`segmentation-mode-btn${!logScale ? " active" : ""}`}
-            onClick={() => setLogScale(false)}
+
+        <div className="histogram-modal-controls">
+          <div
+            className="histogram-modal-toggle"
+            role="radiogroup"
+            aria-label="Y axis scale"
           >
-            Linear
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={logScale}
-            className={`segmentation-mode-btn${logScale ? " active" : ""}`}
-            onClick={() => setLogScale(true)}
-          >
-            Log
-          </button>
-        </div>
-        <div className="histogram-modal-toolbar-right">
-          {copyProgress !== null ? (
             <button
               type="button"
-              className="btn btn-compact"
-              onClick={cancelCopy}
-              title="Cancel full-res histogram"
+              role="radio"
+              aria-checked={!logScale}
+              className={`segmentation-mode-btn${!logScale ? " active" : ""}`}
+              onClick={() => setLogScale(false)}
             >
-              {`Cancel (${Math.round(copyProgress * 100)}%)`}
+              Linear
             </button>
-          ) : (
             <button
               type="button"
-              className="btn btn-compact"
-              onClick={copyCsv}
-              disabled={!histogram && !onCopyCsv}
-              title={
-                onCopyCsv
-                  ? "Compute histogram from the full-resolution image and copy CSV"
-                  : "Copy preview-level histogram as CSV"
-              }
+              role="radio"
+              aria-checked={logScale}
+              className={`segmentation-mode-btn${logScale ? " active" : ""}`}
+              onClick={() => setLogScale(true)}
             >
-              {copied ? "Copied!" : "Copy"}
+              Log
             </button>
+          </div>
+          {onChangeContrast && (
+            <div className="histogram-modal-hint">
+              Drag the yellow lines to set min / max contrast.
+            </div>
           )}
+        </div>
+
+        {onChangeContrast && showContrastWindow && (
+          <div className="histogram-contrast-controls">
+            <label className="histogram-contrast-row">
+              <span>Min</span>
+              <input
+                className="contrast-input"
+                type="number"
+                min={0}
+                max={domainMax}
+                step={integerValues ? 1 : domainMax / 256}
+                value={contrastMin}
+                onChange={(event) =>
+                  onChangeContrast(Number(event.target.value), contrastMax)}
+              />
+              <input
+                type="range"
+                min={0}
+                max={domainMax}
+                step={integerValues ? 1 : domainMax / 256}
+                value={Math.max(0, Math.min(domainMax, contrastMin))}
+                onChange={(event) =>
+                  onChangeContrast(Number(event.target.value), contrastMax)}
+              />
+            </label>
+            <label className="histogram-contrast-row">
+              <span>Max</span>
+              <input
+                className="contrast-input"
+                type="number"
+                min={0}
+                max={domainMax}
+                step={integerValues ? 1 : domainMax / 256}
+                value={contrastMax}
+                onChange={(event) =>
+                  onChangeContrast(contrastMin, Number(event.target.value))}
+              />
+              <input
+                type="range"
+                min={0}
+                max={domainMax}
+                step={integerValues ? 1 : domainMax / 256}
+                value={Math.max(0, Math.min(domainMax, contrastMax))}
+                onChange={(event) =>
+                  onChangeContrast(contrastMin, Number(event.target.value))}
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="morphology-actions histogram-dialog-actions">
+          {copyProgress !== null
+            ? (
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={cancelCopy}
+                title="Cancel full-res histogram"
+              >
+                {`Cancel (${Math.round(copyProgress * 100)}%)`}
+              </button>
+            )
+            : (
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={copyCsv}
+                disabled={!histogram && !onCopyCsv}
+                title={onCopyCsv
+                  ? "Compute histogram from the full-resolution image and copy CSV"
+                  : "Copy preview-level histogram as CSV"}
+              >
+                {copied ? "Copied!" : "Copy"}
+              </button>
+            )}
           {onReset && (
             <button
               type="button"

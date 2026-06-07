@@ -225,6 +225,11 @@ function buildMenu() {
         enabled: menuState.hasImage,
         click: () => win?.webContents.send('menu:morphology'),
       },
+      {
+        label: 'Thresholding…',
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:thresholding'),
+      },
     ],
   });
 

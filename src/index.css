@@ -1184,17 +1184,62 @@ html, body, #root {
   flex: 0 0 auto;
 }
 
-.histogram-modal-toolbar {
-  margin: 10px 12px 12px;
+.histogram-contrast-controls {
   display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
   flex: 0 0 auto;
 }
 
-.histogram-modal-toolbar-right {
+.histogram-contrast-row {
+  display: grid;
+  grid-template-columns: 28px 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: #aaa;
+  font-size: 0.72rem;
+}
+
+.histogram-contrast-row .contrast-input {
+  width: auto;
+}
+
+.histogram-contrast-row input[type="range"] {
+  min-width: 0;
+  width: 100%;
+}
+
+.histogram-modal-controls {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 4px 0 8px;
+}
+
+.histogram-modal-controls .histogram-modal-hint {
+  margin: 0;
+}
+
+.histogram-dialog-window {
+  min-width: 400px;
+  min-height: 430px;
+}
+
+.histogram-dialog-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.histogram-dialog-body .histogram-modal-canvas-wrap {
+  min-height: 180px;
+  margin: 0;
+}
+
+.histogram-dialog-actions {
+  margin-top: auto;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -1297,4 +1342,59 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.morphology-dialog-actions {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.threshold-window {
+  min-width: 400px;
+  min-height: 430px;
+}
+
+.threshold-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.threshold-histogram-wrap {
+  height: 180px;
+  background: #0d0d0d;
+  border: 1px solid #222;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.threshold-histogram-wrap canvas {
+  display: block;
+}
+
+.threshold-method-description {
+  color: #777;
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+.threshold-histogram-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 4px 0 8px;
+}
+
+.threshold-histogram-controls .histogram-modal-hint {
+  margin: 0;
+}
+
+.threshold-actions {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.threshold-method-description {
+  margin-top: 4px;
 }

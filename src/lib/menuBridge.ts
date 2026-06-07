@@ -3,7 +3,8 @@
 // Two directions:
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
-//     'menu:set-type' / 'menu:split' / 'menu:morphology' / 'menu:mirror' / 'menu:match-to-first' /
+//     'menu:set-type' / 'menu:split' / 'menu:morphology' / 'menu:thresholding' /
+//     'menu:mirror' / 'menu:match-to-first' /
 //     'menu:toggle-sync' plus annotation commands. These are re-emitted on a local EventTarget so
 //     multiple React components can subscribe without each touching
 //     ipcRenderer directly.
@@ -182,6 +183,9 @@ ipc?.on('menu:set-type', (_e: unknown, t: 'uint8' | 'uint16') => {
 ipc?.on('menu:morphology', () => {
   target.dispatchEvent(new Event('morphology'))
 })
+ipc?.on('menu:thresholding', () => {
+  target.dispatchEvent(new Event('thresholding'))
+})
 ipc?.on('menu:split', () => {
   target.dispatchEvent(new Event('split'))
 })
@@ -233,6 +237,7 @@ export type MenuEventMap = {
   'close-pane': void
   'set-type': 'uint8' | 'uint16'
   'morphology': void
+  'thresholding': void
   'split': void
   'mirror': void
   'match-to-first': void

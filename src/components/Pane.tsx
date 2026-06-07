@@ -52,6 +52,7 @@ import { SegmentationInspector } from './SegmentationInspector'
 import { RoiInspector } from './RoiInspector'
 import { HistogramModal } from './HistogramModal'
 import { MorphologyModal } from './MorphologyModal'
+import { ThresholdModal } from './ThresholdModal'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 const FREEHAND_MIN_VERTEX_COUNT = 3
@@ -279,15 +280,18 @@ export function Pane(props: {
   // Reset button in the histogram window can put a channel back to its first
   // good guess after the user has dragged the markers around.
   const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
-  // Morphology view filter, opened from the native menu (Image ▸ Morphology…).
+  // Image-processing view filters, opened from the native Image menu.
   // `morphologyStack` is the in-memory list of *saved* ops, baked one on top of
-  // the next so you can stack (e.g. close then threshold). `morphologyPreview`
-  // is the unsaved op currently being tuned, drawn on top of the stack. Both are
-  // applied as loader wrappers after downcast; see activeLoader. Reset clears
-  // the stack back to the original.
+  // the next so you can stack (e.g. close then threshold). Each dialog keeps
+  // its own unsaved preview so Morphology and Thresholding can remain open and
+  // be tuned independently. Both previews are drawn on top of the saved stack.
   const [morphologyStack, setMorphologyStack] = useState<MorphologyConfig[]>([])
   const [morphologyPreview, setMorphologyPreview] = useState<MorphologyConfig | null>(null)
+  const [thresholdPreview, setThresholdPreview] = useState<MorphologyConfig | null>(null)
+  const [morphologyPreviewEnabled, setMorphologyPreviewEnabled] = useState(false)
+  const [thresholdPreviewEnabled, setThresholdPreviewEnabled] = useState(false)
   const [morphologyOpen, setMorphologyOpen] = useState(false)
+  const [thresholdingOpen, setThresholdingOpen] = useState(false)
 
   // Recomputed only when the segmentation changes; passed to the controls so
   // the user can override individual classes. The list is sorted by count so
@@ -462,7 +466,11 @@ export function Pane(props: {
       setAutoContrastLimits(null)
       setMorphologyStack([])
       setMorphologyPreview(null)
+      setThresholdPreview(null)
+      setMorphologyPreviewEnabled(false)
+      setThresholdPreviewEnabled(false)
       setMorphologyOpen(false)
+      setThresholdingOpen(false)
       return
     }
     const meta = image.metadata
@@ -512,7 +520,11 @@ export function Pane(props: {
     setRenderTime(null)
     setMorphologyStack([])
     setMorphologyPreview(null)
+    setThresholdPreview(null)
+    setMorphologyPreviewEnabled(false)
+    setThresholdPreviewEnabled(false)
     setMorphologyOpen(false)
+    setThresholdingOpen(false)
     renderStartRef.current = performance.now()
 
     // Pass only the lowest pyramid level — keeping the whole `loader` array as
@@ -706,28 +718,46 @@ export function Pane(props: {
     })
   }, [])
 
-  // Wrapped loader for the uint8 downcast path. Shape/labels/meta are
-  // forwarded from the source loader; only dtype and getTile/getRaster are
-  // overridden. Recomputed only when downcast flips or the user reloads.
-  const activeLoader = useMemo(() => {
+  // Stable image input for histogram calculations and morphology. Keeping the
+  // histogram upstream of the live preview prevents automatic thresholds from
+  // changing the histogram they were calculated from.
+  const processingInputLoader = useMemo(() => {
     if (!image) return null
-    let base = image.loader
     if (downcastEnabled && downcastWindows) {
-      base = buildDowncastLoader(image.loader, downcastWindows)
+      return buildDowncastLoader(image.loader, downcastWindows)
     }
+    return image.loader
+  }, [image, downcastEnabled, downcastWindows])
+
+  // Wrapped loader for the morphology/threshold preview path.
+  const activeLoader = useMemo(() => {
+    if (!processingInputLoader) return null
+    let base = processingInputLoader
     // Morphology wraps outermost so it filters the displayed (post-downcast)
     // pixels. Saved ops chain in order (stack[0] applied first), then the
     // unsaved preview on top. Re-wrapping changes the loader identity, so Viv
     // refetches tiles via its [loader, selections] cache trigger — the same
     // refresh path downcast relies on.
-    for (const op of morphologyStack) {
-      base = buildMorphologyLoader(base, op)
-    }
-    if (morphologyPreview) {
-      base = buildMorphologyLoader(base, morphologyPreview)
+    if (morphologyPreviewEnabled || thresholdPreviewEnabled) {
+      for (const op of morphologyStack) {
+        base = buildMorphologyLoader(base, op)
+      }
+      if (morphologyPreviewEnabled && morphologyPreview) {
+        base = buildMorphologyLoader(base, morphologyPreview)
+      }
+      if (thresholdPreviewEnabled && thresholdPreview) {
+        base = buildMorphologyLoader(base, thresholdPreview)
+      }
     }
     return base
-  }, [image, downcastEnabled, downcastWindows, morphologyStack, morphologyPreview])
+  }, [
+    processingInputLoader,
+    morphologyStack,
+    morphologyPreview,
+    thresholdPreview,
+    morphologyPreviewEnabled,
+    thresholdPreviewEnabled,
+  ])
 
   // The displayed domain shrinks to [0, 255] when downcast is on so the
   // contrast UI's number inputs and sliders snap to the new range.
@@ -743,11 +773,11 @@ export function Pane(props: {
   )
   const visibleChannelSignature = visibleChannelIndices.join(',')
 
-  // Recompute per-channel histograms from the active loader. Walks the lowest
+  // Recompute per-channel histograms from the stable processing input. Walks the lowest
   // pyramid level once per channel — same cost as the auto-contrast pass and
   // small enough (~512x512 for Orion) that we don't bother fusing the two.
   useEffect(() => {
-    if (!image || !activeLoader || selections.length === 0) {
+    if (!image || !processingInputLoader || selections.length === 0) {
       setHistograms([])
       return
     }
@@ -758,7 +788,7 @@ export function Pane(props: {
       downcastEnabled ||
       (sourcePixelType !== 'float' && sourcePixelType !== 'double')
     computeHistogramsForChannels(
-      activeLoader[activeLoader.length - 1],
+      processingInputLoader[processingInputLoader.length - 1],
       sizeC,
       domainForHist,
       256,
@@ -776,7 +806,7 @@ export function Pane(props: {
       controller.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image, activeLoader, selections.length])
+  }, [image, processingInputLoader, selections.length])
 
   const toggleDowncast = useCallback(() => {
     if (!image) return
@@ -1250,9 +1280,18 @@ export function Pane(props: {
 
   useEffect(() => {
     const offMorph = onMenuEvent('morphology', () => {
-      if (isActiveRef.current && image) setMorphologyOpen(true)
+      if (!isActiveRef.current || !image) return
+      setMorphologyOpen(true)
     })
     return () => offMorph()
+  }, [image])
+
+  useEffect(() => {
+    const offThresholding = onMenuEvent('thresholding', () => {
+      if (!isActiveRef.current || !image) return
+      setThresholdingOpen(true)
+    })
+    return () => offThresholding()
   }, [image])
 
   // Stable identities so the modal's debounced live-preview effect doesn't
@@ -1266,9 +1305,17 @@ export function Pane(props: {
     setMorphologyStack((prev) => [...prev, cfg])
     setMorphologyPreview(null)
   }, [])
+  const handleThresholdChange = useCallback((cfg: MorphologyConfig | null) => {
+    setThresholdPreview(cfg)
+  }, [])
+  const handleThresholdSave = useCallback((cfg: MorphologyConfig) => {
+    setMorphologyStack((prev) => [...prev, cfg])
+    setThresholdPreview(null)
+  }, [])
   const handleMorphologyReset = useCallback(() => {
     setMorphologyStack([])
     setMorphologyPreview(null)
+    setThresholdPreview(null)
   }, [])
   // The channel set offered in the native "Selected Annotation Channel
   // Histograms" submenu. We only read it from a *complete* quantification, but
@@ -1907,10 +1954,9 @@ export function Pane(props: {
           )}
           visibleChannels={channelsVisible}
           domainMax={effectiveDomainMax}
-          integerValues={
-            sourcePixelType !== 'float' && sourcePixelType !== 'double'
-          }
           appliedCount={morphologyStack.length}
+          preview={morphologyPreviewEnabled}
+          onPreviewChange={setMorphologyPreviewEnabled}
           onChange={handleMorphologyChange}
           onSave={handleMorphologySave}
           onReset={handleMorphologyReset}
@@ -1918,6 +1964,32 @@ export function Pane(props: {
             // Closing discards the unsaved preview; saved ops stay baked.
             setMorphologyPreview(null)
             setMorphologyOpen(false)
+          }}
+        />
+      )}
+
+      {hasImage && thresholdingOpen && image && (
+        <ThresholdModal
+          channelNames={colors.map(
+            (_, i) =>
+              image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`,
+          )}
+          visibleChannels={channelsVisible}
+          histograms={histograms}
+          channelColors={colors}
+          domainMax={effectiveDomainMax}
+          integerValues={
+            sourcePixelType !== 'float' && sourcePixelType !== 'double'
+          }
+          appliedCount={morphologyStack.length}
+          preview={thresholdPreviewEnabled}
+          onPreviewChange={setThresholdPreviewEnabled}
+          onChange={handleThresholdChange}
+          onSave={handleThresholdSave}
+          onReset={handleMorphologyReset}
+          onClose={() => {
+            setThresholdPreview(null)
+            setThresholdingOpen(false)
           }}
         />
       )}
