@@ -11,9 +11,23 @@
     "dist",
     "dist-electron"
   ],
+  "extraResources": [
+    {
+      "from": "sidecar/dist/smart-segmentation",
+      "to": "smart-segmentation",
+      "filter": [
+        "**/*"
+      ]
+    }
+  ],
   "mac": {
     "target": [
-      "dmg"
+      {
+        "target": "dmg",
+        "arch": [
+          "arm64"
+        ]
+      }
     ],
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
   },

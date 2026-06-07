@@ -14,6 +14,18 @@ export type LoadedImage = {
 export type AnnotationPoint = [number, number]
 
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
+export type ActiveAnnotationTool = AnnotationTool | 'smart'
+export type SmartSegmentationMode = 'nucleus' | 'cluster'
+
+export type SmartSegmentationProvenance = {
+  mode: SmartSegmentationMode
+  channelIndex: number
+  channelName: string
+  model: string
+  score: number
+  generationTimeMs: number
+  cropAttempts: number
+}
 
 export type RoiBoundingBox = {
   minX: number
@@ -68,6 +80,7 @@ export type FreehandRoiAnnotation = {
   color: [number, number, number]
   createdAt: number
   quantification: RoiQuantification
+  smartSegmentation?: SmartSegmentationProvenance
 }
 
 export type SegmentationProperties = {

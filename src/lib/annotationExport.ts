@@ -71,6 +71,11 @@ export function annotationsFromGeoJson(
         color: IMPORT_COLORS[index % IMPORT_COLORS.length],
         createdAt: Date.now(),
         quantification: { status: 'pending', visibleChannels: [] },
+        smartSegmentation:
+          feature.properties?.smartSegmentation &&
+          typeof feature.properties.smartSegmentation === 'object'
+            ? feature.properties.smartSegmentation as FreehandRoiAnnotation['smartSegmentation']
+            : undefined,
       })
     }
   }
@@ -98,6 +103,9 @@ function annotationToFeature(roi: FreehandRoiAnnotation): Feature<Polygon> {
   const properties: Record<string, unknown> = {
     objectType: 'annotation',
     name: roi.name,
+  }
+  if (roi.smartSegmentation) {
+    properties.smartSegmentation = roi.smartSegmentation
   }
 
   const quant = roi.quantification
