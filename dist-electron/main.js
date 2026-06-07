@@ -37,6 +37,7 @@ let menuState = {
   canUndoRoiAction: false,
   canCopySelectedRoiHistogram: false,
   selectedRoiChannels: [],
+  imageChannels: [],
   canClosePane: false,
   canMirror: false,
   canLink: false,
@@ -78,6 +79,13 @@ function buildMenu() {
       )
     }
   ]) : [{ label: "No quantified channels", enabled: false }];
+  const imageChannelItems = menuState.imageChannels.length > 0 ? menuState.imageChannels.map((channel) => ({
+    label: channel.channelName,
+    click: () => win == null ? void 0 : win.webContents.send(
+      "menu:open-channel-histogram",
+      channel.channelIndex
+    )
+  })) : [{ label: "No channels", enabled: false }];
   if (isMac) {
     template.push({
       label: app.name,
@@ -156,6 +164,23 @@ function buildMenu() {
             click: () => win == null ? void 0 : win.webContents.send("menu:set-type", "uint16")
           }
         ]
+      },
+      { type: "separator" },
+      {
+        label: "Morphology…",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:morphology")
+      },
+      {
+        label: "Thresholding…",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:thresholding")
+      },
+      { type: "separator" },
+      {
+        label: "Expand Histogram",
+        enabled: menuState.hasImage && menuState.imageChannels.length > 0,
+        submenu: imageChannelItems
       }
     ]
   });
