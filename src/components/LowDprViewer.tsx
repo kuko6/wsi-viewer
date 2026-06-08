@@ -22,6 +22,7 @@ import {
 import type { Layer } from 'deck.gl'
 import type {
   ActiveAnnotationTool,
+  AnnotationFillMode,
   AnnotationPoint,
   AnnotationTool,
   FreehandRoiAnnotation,
@@ -293,6 +294,7 @@ export function LowDprViewer(props: {
   pickedSegmentation: PickedSegmentation | null
   rois: FreehandRoiAnnotation[]
   selectedRoiId: string | null
+  annotationFillMode: AnnotationFillMode
   annotationTool: ActiveAnnotationTool | null
   smartSegmentationBusy: boolean
   onViewportLoad?: () => void
@@ -1065,6 +1067,11 @@ export function LowDprViewer(props: {
           },
         }
       })
+      // In 'outline' mode we drop the translucent fill entirely; the selection
+      // highlight then reads purely from the thicker, brighter stroke. Picking is
+      // JS point-in-polygon (pickable:false), so clicking inside still works
+      // regardless of whether the polygon is filled.
+      const annotationsFilled = props.annotationFillMode === 'filled'
       layers.push(
         new GeoJsonLayer({
           id: `geojson-freehand-rois-#${DETAIL_VIEW_ID}#`,
@@ -1072,7 +1079,7 @@ export function LowDprViewer(props: {
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           stroked: true,
-          filled: true,
+          filled: annotationsFilled,
           lineWidthUnits: 'pixels',
           lineWidthMinPixels: 1,
           getLineWidth: ((feature: RoiFeature) =>
@@ -1185,6 +1192,7 @@ export function LowDprViewer(props: {
     props.loader,
     props.rois,
     props.selectedRoiId,
+    props.annotationFillMode,
     draftPoints,
     annotationTool,
     vertexHandles,

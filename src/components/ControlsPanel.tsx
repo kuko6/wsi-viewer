@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
   ActiveAnnotationTool,
+  AnnotationFillMode,
   FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
@@ -267,6 +268,7 @@ function AnnotationsPanel(props: {
   smartSegmentationError: string | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
+  annotationFillMode: AnnotationFillMode;
   canCopyRoisToPanes: boolean;
   onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
   onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
@@ -274,6 +276,7 @@ function AnnotationsPanel(props: {
   onRetrySmartSegmentation: () => void;
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
+  onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
   onCopyRoisToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
@@ -289,6 +292,7 @@ function AnnotationsPanel(props: {
     smartSegmentationError,
     rois,
     selectedRoiId,
+    annotationFillMode,
     canCopyRoisToPanes,
     onSetAnnotationTool,
     onSetSmartSegmentationMode,
@@ -296,6 +300,7 @@ function AnnotationsPanel(props: {
     onRetrySmartSegmentation,
     onSelectRoi,
     onDeleteRoi,
+    onSetAnnotationFillMode,
     onCopyRoisToPanes,
     onImportAnnotations,
     onExportAnnotations,
@@ -442,6 +447,29 @@ function AnnotationsPanel(props: {
           </div>
         )}
 
+      {rois.length > 0 && (
+        <div
+          className="segmentation-mode"
+          role="radiogroup"
+          aria-label="Annotation fill"
+        >
+          {(["outline", "filled"] as AnnotationFillMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={annotationFillMode === mode}
+              className={`segmentation-mode-btn${
+                annotationFillMode === mode ? " active" : ""
+              }`}
+              onClick={() => onSetAnnotationFillMode(mode)}
+            >
+              {mode === "outline" ? "Outline" : "Filled"}
+            </button>
+          ))}
+        </div>
+      )}
+
       {rois.length > 0 && canCopyRoisToPanes && (
         <button
           type="button"
@@ -510,7 +538,9 @@ export function ControlsPanel(props: {
   annotationTool: ActiveAnnotationTool | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
+  annotationFillMode: AnnotationFillMode;
   canCopyRoisToPanes: boolean;
+  onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
   onCopyRoisToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
@@ -581,7 +611,9 @@ export function ControlsPanel(props: {
     smartSegmentationError,
     rois,
     selectedRoiId,
+    annotationFillMode,
     canCopyRoisToPanes,
+    onSetAnnotationFillMode,
     onCopyRoisToPanes,
     onImportAnnotations,
     onExportAnnotations,
@@ -762,6 +794,7 @@ export function ControlsPanel(props: {
         smartSegmentationError={smartSegmentationError}
         rois={rois}
         selectedRoiId={selectedRoiId}
+        annotationFillMode={annotationFillMode}
         canCopyRoisToPanes={canCopyRoisToPanes}
         onSetAnnotationTool={onSetAnnotationTool}
         onSetSmartSegmentationMode={onSetSmartSegmentationMode}
@@ -769,6 +802,7 @@ export function ControlsPanel(props: {
         onRetrySmartSegmentation={onRetrySmartSegmentation}
         onSelectRoi={onSelectRoi}
         onDeleteRoi={onDeleteRoi}
+        onSetAnnotationFillMode={onSetAnnotationFillMode}
         onCopyRoisToPanes={onCopyRoisToPanes}
         onImportAnnotations={onImportAnnotations}
         onExportAnnotations={onExportAnnotations}

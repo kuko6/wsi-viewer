@@ -4,6 +4,7 @@ import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
 import type {
   ActiveAnnotationTool,
+  AnnotationFillMode,
   AnnotationPoint,
   AnnotationTool,
   FreehandRoiAnnotation,
@@ -294,6 +295,9 @@ export function Pane(props: {
     useState(false)
   const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
   const [selectedRoiId, setSelectedRoiId] = useState<string | null>(null)
+  // Display-only: whether annotations show as just an outline or a translucent
+  // fill. Defaults to 'filled' to preserve the prior look.
+  const [annotationFillMode, setAnnotationFillMode] = useState<AnnotationFillMode>('filled')
   const [canUndoRoiAction, setCanUndoRoiAction] = useState(false)
   const [histograms, setHistograms] = useState<(ChannelHistogram | null)[]>([])
   const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
@@ -1224,8 +1228,12 @@ export function Pane(props: {
   // has are skipped, so re-issuing the copy is idempotent. Each addition is
   // pushed onto the undo stack, mirroring a freehand draw.
   const importRois = useCallback(
-    (incoming: FreehandRoiAnnotation[]) => {
+    (incoming: FreehandRoiAnnotation[], options?: { select?: boolean }) => {
       if (!image || incoming.length === 0) return
+      // Cross-pane copy passes select:false: pushing the same regions onto every
+      // other pane shouldn't hijack the selection there (which also pops up the
+      // RoiInspector). Direct file imports still select the last shape.
+      const select = options?.select ?? true
       const seen = new Set(roisRef.current.map((roi) => roiPointsKey(roi.points)))
       const additions: FreehandRoiAnnotation[] = []
       let previousSelectedRoiId = selectedRoiIdRef.current
@@ -1244,12 +1252,15 @@ export function Pane(props: {
           },
         }
         pushRoiUndoAction({ type: 'create', roi: copy, previousSelectedRoiId })
-        previousSelectedRoiId = copy.id
+        // When not selecting, keep each addition's undo target pointing at the
+        // selection that was live before the import, so undo doesn't try to
+        // restore a shape we never selected.
+        if (select) previousSelectedRoiId = copy.id
         additions.push(copy)
       }
       if (additions.length === 0) return
       setRois((prev) => [...prev, ...additions])
-      setSelectedRoiId(additions[additions.length - 1].id)
+      if (select) setSelectedRoiId(additions[additions.length - 1].id)
     },
     [image, paneId, pushRoiUndoAction, visibleChannelIndices],
   )
@@ -1315,7 +1326,7 @@ export function Pane(props: {
   // annotations across (see App.copyRoisToOtherPanes), then clear the slot.
   useEffect(() => {
     if (!pendingRois) return
-    importRois(pendingRois)
+    importRois(pendingRois, { select: false })
     onPendingRoisConsumed()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRois])
@@ -2201,6 +2212,7 @@ export function Pane(props: {
           pickedSegmentation={pickedSegmentation}
           rois={rois}
           selectedRoiId={selectedRoiId}
+          annotationFillMode={annotationFillMode}
           annotationTool={annotationTool}
           smartSegmentationBusy={smartSegmentationGlobalBusy}
           onViewportLoad={onViewportLoad}
@@ -2380,8 +2392,10 @@ export function Pane(props: {
           smartSegmentationError={smartSegmentationUi.error}
           rois={rois}
           selectedRoiId={selectedRoiId}
+          annotationFillMode={annotationFillMode}
           canCopyRoisToPanes={canCopyRois}
           onCopyRoisToPanes={copyRoisToOtherPanes}
+          onSetAnnotationFillMode={setAnnotationFillMode}
           onImportAnnotations={(file) => {
             void loadGeoJsonFile(file)
           }}
