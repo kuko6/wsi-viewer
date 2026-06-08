@@ -183,12 +183,13 @@ The request path crosses all three process boundaries:
    length-prefixed stdin/stdout frames. Never send the WSI path to Python and
    do not replace this transport with a localhost server.
 5. `sidecar/smart_segmentation_sidecar.py` robustly normalizes the selected
-   channel, replicates it to RGB, runs the microscopy-tuned micro-sam
-   `vit_b_lm` checkpoint with one positive point, and chooses the highest-score
-   mask containing the click. It keeps only that connected component, rejects
-   empty/tiny/implausibly large or truncated masks, extracts and simplifies the
-   exterior contour, and maps it back to source crop coordinates. MPS is
-   preferred with CPU fallback.
+   channel, replicates it to RGB, runs the selected SAM checkpoint with one
+   positive point, and chooses the highest-score mask containing the click. The
+   default is microscopy-tuned micro-sam `vit_b_lm`; imported SAM/micro-sam
+   ViT-B, ViT-L, and ViT-H checkpoints are also supported. It keeps only the
+   clicked connected component, rejects empty/tiny/implausibly large or
+   truncated masks, extracts and simplifies the exterior contour, and maps it
+   back to source crop coordinates. MPS is preferred with CPU fallback.
 
 The returned geometry is committed immediately as a normal `tool: "polygon"`
 ROI named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
@@ -215,6 +216,20 @@ are intentionally omitted because the editor supports one exterior ring.
   expose progress to the renderer, and leave no partial model after failure.
 - A valid cached model skips both consent and download. Cancel/failure remains
   retryable from the Smart Segment controls.
+- The Smart Segment controls expose a model library. **Add checkpoint...**
+  opens a native file picker for `.pt`/`.pth` files. Electron asks the sidecar
+  to inspect the checkpoint architecture before accepting it, copies accepted
+  files into `userData/models/custom`, stores their SHA-256 in
+  `custom-models.json`, and verifies that hash on first use each launch. The
+  original user-selected path is never retained or sent with inference
+  requests. Custom checkpoints must load through PyTorch's
+  `weights_only=True`; never enable pickle fallback for user files. Custom
+  models can be selected per pane and removed; changing the selected model
+  restarts the persistent sidecar because one process owns one loaded model.
+- Do not imply arbitrary model compatibility in the UI or docs. The current
+  sidecar uses Meta's `segment_anything` registry and accepts only SAM-shaped
+  ViT-B, ViT-L, and ViT-H checkpoints. MobileSAM/ViT-T, SAM 2, Cellpose, and
+  architecture-specific custom Python code need separate runtime support.
 - Keep timing logs for model cold load, crop extraction, embedding, inference,
   model total, and total click latency; these are the manual performance
   diagnostics for Apple Silicon.

@@ -52,10 +52,16 @@ import {
 } from '../lib/annotationExport'
 import {
   acquireSmartSegmentationLock,
+  DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+  importSmartSegmentationModel,
+  listSmartSegmentationModels,
   onSmartSegmentationBusyChange,
+  onSmartSegmentationModelsChange,
   onSmartSegmentationStatus,
   releaseSmartSegmentationLock,
+  removeSmartSegmentationModel,
   requestSmartSegmentation,
+  type SmartSegmentationModel,
 } from '../lib/smartSegmentation'
 import { extractSmartSegmentationCrop } from '../lib/smartSegmentationCrop'
 import { LowDprViewer } from './LowDprViewer'
@@ -284,6 +290,14 @@ export function Pane(props: {
   const [smartSegmentationMode, setSmartSegmentationMode] =
     useState<SmartSegmentationMode>('nucleus')
   const [smartSegmentationChannel, setSmartSegmentationChannel] = useState(0)
+  const [smartSegmentationModels, setSmartSegmentationModels] =
+    useState<SmartSegmentationModel[]>([])
+  const [smartSegmentationModelId, setSmartSegmentationModelId] = useState(
+    () => localStorage.getItem('smart-segmentation:model-id') ??
+      DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+  )
+  const [smartSegmentationModelBusy, setSmartSegmentationModelBusy] =
+    useState(false)
   const [smartSegmentationUi, setSmartSegmentationUi] =
     useState<SmartSegmentationUiState>({
       busy: false,
@@ -1004,6 +1018,87 @@ export function Pane(props: {
     [],
   )
 
+  useEffect(() => {
+    let active = true
+    const updateModels = (models: SmartSegmentationModel[]) => {
+      if (!active) return
+      setSmartSegmentationModels(models)
+      setSmartSegmentationModelId((current) => {
+        const next = models.some((model) => model.id === current)
+          ? current
+          : DEFAULT_SMART_SEGMENTATION_MODEL_ID
+        localStorage.setItem('smart-segmentation:model-id', next)
+        return next
+      })
+    }
+    const unsubscribe = onSmartSegmentationModelsChange(updateModels)
+    void listSmartSegmentationModels()
+      .then(updateModels)
+      .catch((error) => {
+        if (!active) return
+        setSmartSegmentationUi((current) => ({
+          ...current,
+          error: error instanceof Error
+            ? error.message
+            : 'Could not load smart-segmentation models',
+        }))
+      })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  const selectSmartSegmentationModel = useCallback((modelId: string) => {
+    setSmartSegmentationModelId(modelId)
+    localStorage.setItem('smart-segmentation:model-id', modelId)
+  }, [])
+
+  const addSmartSegmentationModel = useCallback(async () => {
+    setSmartSegmentationModelBusy(true)
+    try {
+      const result = await importSmartSegmentationModel()
+      setSmartSegmentationModels(result.models)
+      if (result.selectedModelId) {
+        selectSmartSegmentationModel(result.selectedModelId)
+      }
+      setSmartSegmentationUi((current) => ({ ...current, error: null }))
+    } catch (error) {
+      setSmartSegmentationUi((current) => ({
+        ...current,
+        error: error instanceof Error ? error.message : 'Could not add model',
+      }))
+    } finally {
+      setSmartSegmentationModelBusy(false)
+    }
+  }, [selectSmartSegmentationModel])
+
+  const removeSelectedSmartSegmentationModel = useCallback(async () => {
+    const selected = smartSegmentationModels.find(
+      (model) => model.id === smartSegmentationModelId,
+    )
+    if (!selected || selected.source !== 'custom') return
+    if (!window.confirm(`Remove "${selected.name}" from Smart Segment?`)) return
+    setSmartSegmentationModelBusy(true)
+    try {
+      const models = await removeSmartSegmentationModel(selected.id)
+      setSmartSegmentationModels(models)
+      selectSmartSegmentationModel(DEFAULT_SMART_SEGMENTATION_MODEL_ID)
+      setSmartSegmentationUi((current) => ({ ...current, error: null }))
+    } catch (error) {
+      setSmartSegmentationUi((current) => ({
+        ...current,
+        error: error instanceof Error ? error.message : 'Could not remove model',
+      }))
+    } finally {
+      setSmartSegmentationModelBusy(false)
+    }
+  }, [
+    selectSmartSegmentationModel,
+    smartSegmentationModelId,
+    smartSegmentationModels,
+  ])
+
   const runSmartSegmentation = useCallback(async (point: AnnotationPoint) => {
     if (
       !image ||
@@ -1054,6 +1149,7 @@ export function Pane(props: {
         }))
         const response = await requestSmartSegmentation({
           requestId,
+          modelId: smartSegmentationModelId,
           mode: smartSegmentationMode,
           channelIndex: smartSegmentationChannel,
           width: crop.width,
@@ -1141,6 +1237,7 @@ export function Pane(props: {
     addFreehandRoi,
     image,
     smartSegmentationChannel,
+    smartSegmentationModelId,
     smartSegmentationMode,
   ])
 
@@ -2417,6 +2514,16 @@ export function Pane(props: {
           onSetAnnotationTool={setAnnotationToolActive}
           onSetSmartSegmentationMode={setSmartSegmentationMode}
           onSetSmartSegmentationChannel={setSmartSegmentationChannel}
+          smartSegmentationModels={smartSegmentationModels}
+          smartSegmentationModelId={smartSegmentationModelId}
+          smartSegmentationModelBusy={smartSegmentationModelBusy}
+          onSetSmartSegmentationModel={selectSmartSegmentationModel}
+          onAddSmartSegmentationModel={() => {
+            void addSmartSegmentationModel()
+          }}
+          onRemoveSmartSegmentationModel={() => {
+            void removeSelectedSmartSegmentationModel()
+          }}
           onRetrySmartSegmentation={retrySmartSegmentation}
           onSelectRoi={selectRoiFromList}
           onDeleteRoi={deleteRoi}

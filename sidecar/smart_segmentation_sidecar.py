@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 
-MODEL_NAME = "vit_b_lm"
 MAX_HEADER_BYTES = 1024 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+SUPPORTED_MODEL_TYPES = {"vit_b", "vit_l", "vit_h"}
 
 DTYPES = {
     "uint8": "<u1",
@@ -66,64 +66,128 @@ def verify_model(path: Path, expected_xxh128: str) -> int:
     return 0
 
 
+def load_checkpoint(
+    torch: Any,
+    model_path: Path,
+    allow_unsafe_pickle: bool = False,
+) -> dict[str, Any]:
+    try:
+        state = torch.load(
+            model_path,
+            map_location="cpu",
+            weights_only=True,
+        )
+    except Exception as safe_load_error:
+        if not allow_unsafe_pickle:
+            raise RuntimeError(
+                "Checkpoint could not be loaded safely with "
+                f"weights_only=True: {safe_load_error}"
+            ) from safe_load_error
+
+        class CheckpointUnpickler(pickle.Unpickler):
+            def find_class(self, module: str, name: str) -> Any:
+                try:
+                    return super().find_class(module, name)
+                except (AttributeError, ModuleNotFoundError) as error:
+                    warnings.warn(
+                        f"Skipping unavailable checkpoint class "
+                        f"{module}:{name}: {error}"
+                    )
+                    return None
+
+        original_unpickler = pickle.Unpickler
+        try:
+            pickle.Unpickler = CheckpointUnpickler
+            state = torch.load(
+                model_path,
+                map_location="cpu",
+                pickle_module=pickle,
+                weights_only=False,
+            )
+        finally:
+            pickle.Unpickler = original_unpickler
+    model_state = state.get("model_state", state)
+    if not isinstance(model_state, dict):
+        raise RuntimeError("The SAM checkpoint has no model state")
+    prefix = "sam."
+    return {
+        key[len(prefix):] if key.startswith(prefix) else key: value
+        for key, value in model_state.items()
+    }
+
+
+def infer_model_type(state: dict[str, Any]) -> str:
+    block_indices = {
+        int(parts[2])
+        for key in state
+        if (parts := key.split("."))
+        and len(parts) > 3
+        and parts[0] == "image_encoder"
+        and parts[1] == "blocks"
+        and parts[2].isdigit()
+    }
+    block_count = max(block_indices, default=-1) + 1
+    model_type = {12: "vit_b", 24: "vit_l", 32: "vit_h"}.get(block_count)
+    required = {
+        "image_encoder.patch_embed.proj.weight",
+        "prompt_encoder.pe_layer.positional_encoding_gaussian_matrix",
+        "mask_decoder.iou_prediction_head.layers.2.weight",
+    }
+    if model_type is None or not required.issubset(state):
+        raise RuntimeError(
+            "Unsupported checkpoint. Expected a SAM or micro-sam "
+            "ViT-B, ViT-L, or ViT-H model."
+        )
+    return model_type
+
+
+def inspect_model(path: Path) -> int:
+    import torch
+
+    state = load_checkpoint(torch, path)
+    model_type = infer_model_type(state)
+    print(json.dumps({"modelType": model_type}))
+    return 0
+
+
 class PredictorRuntime:
-    def __init__(self, model_path: Path) -> None:
+    def __init__(
+        self,
+        model_path: Path,
+        model_type: str,
+        model_name: str,
+        allow_unsafe_pickle: bool,
+    ) -> None:
+        if model_type not in SUPPORTED_MODEL_TYPES:
+            raise ValueError(f"Unsupported SAM model type: {model_type}")
         self.model_path = model_path
+        self.model_type = model_type
+        self.model_name = model_name
+        self.allow_unsafe_pickle = allow_unsafe_pickle
         self.predictor: Any = None
         self.device = "cpu"
         self._torch: Any = None
         self._load_best_device()
-
-    @staticmethod
-    def _load_checkpoint(torch: Any, model_path: Path) -> dict[str, Any]:
-        try:
-            state = torch.load(
-                model_path,
-                map_location="cpu",
-                weights_only=True,
-            )
-        except Exception:
-            class CheckpointUnpickler(pickle.Unpickler):
-                def find_class(self, module: str, name: str) -> Any:
-                    try:
-                        return super().find_class(module, name)
-                    except (AttributeError, ModuleNotFoundError) as error:
-                        warnings.warn(
-                            f"Skipping unavailable checkpoint class "
-                            f"{module}:{name}: {error}"
-                        )
-                        return None
-
-            original_unpickler = pickle.Unpickler
-            try:
-                pickle.Unpickler = CheckpointUnpickler
-                state = torch.load(
-                    model_path,
-                    map_location="cpu",
-                    pickle_module=pickle,
-                    weights_only=False,
-                )
-            finally:
-                pickle.Unpickler = original_unpickler
-        model_state = state.get("model_state", state)
-        if not isinstance(model_state, dict):
-            raise RuntimeError("The micro-sam checkpoint has no model state")
-        prefix = "sam."
-        return {
-            key[len(prefix):] if key.startswith(prefix) else key: value
-            for key, value in model_state.items()
-        }
 
     def _load(self, device: str) -> None:
         import torch
         from segment_anything import SamPredictor, sam_model_registry
 
         started = time.perf_counter()
-        state = self._load_checkpoint(torch, self.model_path)
-        model = sam_model_registry["vit_b"]()
+        state = load_checkpoint(
+            torch,
+            self.model_path,
+            allow_unsafe_pickle=self.allow_unsafe_pickle,
+        )
+        detected_type = infer_model_type(state)
+        if detected_type != self.model_type:
+            raise RuntimeError(
+                f"Checkpoint is {detected_type}, not configured {self.model_type}"
+            )
+        model = sam_model_registry[self.model_type]()
         model.load_state_dict(state)
         # Drop the CPU checkpoint copy before moving weights onto the device so
-        # we don't transiently hold two full sets of ViT-B weights (the freshly
+        # we don't transiently hold two full sets of model weights (the freshly
         # constructed model + the loaded state dict) during model.to().
         del state
         gc.collect()
@@ -182,8 +246,7 @@ class PredictorRuntime:
             self._release_working_memory()
 
     def _release_working_memory(self) -> None:
-        # The SAM ViT-B image encoder's peak activation working set (~2-3GB at
-        # the fixed 1024x1024 encoder input) gets parked in the torch caching
+        # The SAM ViT-{B/L/T} image encoder's peak gets parked in the torch caching
         # allocator after set_image and never returned to the OS, pinning the
         # sidecar's RSS at the first-inference peak for the life of the process.
         # Clicks are seconds apart and each one recomputes the embedding from a
@@ -296,7 +359,7 @@ class PredictorRuntime:
                 "type": "result",
                 "polygon": [],
                 "score": float(scores[best]),
-                "model": MODEL_NAME,
+                "model": self.model_name,
                 "device": self.device,
                 "needsLargerCrop": True,
                 "timings": {
@@ -331,7 +394,7 @@ class PredictorRuntime:
             "type": "result",
             "polygon": polygon,
             "score": float(scores[best]),
-            "model": MODEL_NAME,
+            "model": self.model_name,
             "device": self.device,
             "needsLargerCrop": False,
             "timings": {
@@ -344,13 +407,23 @@ class PredictorRuntime:
         }
 
 
-def run_worker(model_path: Path) -> int:
-    runtime = PredictorRuntime(model_path)
+def run_worker(
+    model_path: Path,
+    model_type: str,
+    model_name: str,
+    allow_unsafe_pickle: bool,
+) -> int:
+    runtime = PredictorRuntime(
+        model_path,
+        model_type,
+        model_name,
+        allow_unsafe_pickle,
+    )
     write_message(
         {
             "type": "ready",
             "device": runtime.device,
-            "model": MODEL_NAME,
+            "model": runtime.model_name,
             "modelLoadMs": runtime.model_load_ms,
         }
     )
@@ -379,6 +452,10 @@ def run_worker(model_path: Path) -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path)
+    parser.add_argument("--model-type", choices=sorted(SUPPORTED_MODEL_TYPES))
+    parser.add_argument("--model-name")
+    parser.add_argument("--allow-unsafe-checkpoint", action="store_true")
+    parser.add_argument("--inspect-model", type=Path)
     parser.add_argument("--verify-model", type=Path)
     parser.add_argument("--expected-xxh128")
     return parser.parse_args()
@@ -390,9 +467,20 @@ def main() -> int:
         if not args.expected_xxh128:
             raise SystemExit("--expected-xxh128 is required with --verify-model")
         return verify_model(args.verify_model, args.expected_xxh128)
+    if args.inspect_model:
+        return inspect_model(args.inspect_model)
     if not args.model:
         raise SystemExit("--model is required")
-    return run_worker(args.model)
+    if not args.model_type:
+        raise SystemExit("--model-type is required")
+    if not args.model_name:
+        raise SystemExit("--model-name is required")
+    return run_worker(
+        args.model,
+        args.model_type,
+        args.model_name,
+        args.allow_unsafe_checkpoint,
+    )
 
 
 if __name__ == "__main__":
