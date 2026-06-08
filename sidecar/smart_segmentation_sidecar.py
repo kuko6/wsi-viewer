@@ -122,6 +122,11 @@ class PredictorRuntime:
         state = self._load_checkpoint(torch, self.model_path)
         model = sam_model_registry["vit_b"]()
         model.load_state_dict(state)
+        # Drop the CPU checkpoint copy before moving weights onto the device so
+        # we don't transiently hold two full sets of ViT-B weights (the freshly
+        # constructed model + the loaded state dict) during model.to().
+        del state
+        gc.collect()
         model.to(device=device)
         model.eval()
         self.predictor = SamPredictor(model)
@@ -162,16 +167,38 @@ class PredictorRuntime:
 
     def segment(self, header: dict[str, Any], payload: bytes) -> dict[str, Any]:
         try:
-            return self._segment_once(header, payload)
-        except RuntimeError as error:
-            if self.device != "mps":
-                raise
-            print(
-                f"MPS inference failed; retrying on CPU: {error}",
-                file=sys.stderr,
-            )
-            self._fallback_to_cpu()
-            return self._segment_once(header, payload)
+            try:
+                return self._segment_once(header, payload)
+            except RuntimeError as error:
+                if self.device != "mps":
+                    raise
+                print(
+                    f"MPS inference failed; retrying on CPU: {error}",
+                    file=sys.stderr,
+                )
+                self._fallback_to_cpu()
+                return self._segment_once(header, payload)
+        finally:
+            self._release_working_memory()
+
+    def _release_working_memory(self) -> None:
+        # The SAM ViT-B image encoder's peak activation working set (~2-3GB at
+        # the fixed 1024x1024 encoder input) gets parked in the torch caching
+        # allocator after set_image and never returned to the OS, pinning the
+        # sidecar's RSS at the first-inference peak for the life of the process.
+        # Clicks are seconds apart and each one recomputes the embedding from a
+        # fresh crop anyway, so we drop the predictor's retained embedding and
+        # hand the pool back after every request. The next click re-allocates
+        # from the OS (tens of ms) instead of the warm pool — negligible next to
+        # embedding + inference time, and it keeps the idle footprint near the
+        # model-only baseline instead of the ~4.6GB peak.
+        if self.predictor is not None:
+            with contextlib.suppress(Exception):
+                self.predictor.reset_image()
+        gc.collect()
+        if self._torch is not None and hasattr(self._torch, "mps"):
+            with contextlib.suppress(Exception):
+                self._torch.mps.empty_cache()
 
     def _segment_once(
         self,

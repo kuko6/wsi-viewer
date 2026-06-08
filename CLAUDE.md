@@ -218,6 +218,31 @@ are intentionally omitted because the editor supports one exterior ring.
 - Keep timing logs for model cold load, crop extraction, embedding, inference,
   model total, and total click latency; these are the manual performance
   diagnostics for Apple Silicon.
+- **The sidecar's memory footprint is GPU, not CPU — don't chase a Python
+  "leak."** The ~4 GB you see in Activity Monitor during/after a click is the
+  **MPS Metal driver pool** in unified memory; `ps` RSS tops out at ~350–800 MB.
+  Measured profile: ~750 MB CPU + ~400 MB driver after model load → the ViT-B
+  image encoder in `predictor.set_image` balloons the driver pool to **~3.7 GB**
+  → `torch.mps.empty_cache()` returns it to **~400 MB**. The sidecar therefore
+  reclaims after **every** request — `predictor.reset_image()` + `gc.collect()`
+  + `torch.mps.empty_cache()` in a `finally` so it runs on success, error, and
+  the MPS→CPU fallback alike — plus `del state; gc.collect()` after
+  `load_state_dict` so the fresh model and the checkpoint state dict aren't both
+  resident during `model.to(device)`. This lowers the **idle** footprint (4 GB →
+  ~1.1 GB between clicks) but **not** the ~3.7 GB inference **peak**, which is
+  the encoder's fixed 1024² working set — only a smaller backbone (`vit_t_lm`)
+  cuts the peak.
+- The per-request `empty_cache()` is **free only because clicks are
+  interactive**, and that's load-bearing: a click is ~700 ms of GPU compute,
+  re-growing the pool on the next click is sub-millisecond and pipelines with
+  that compute (unified memory, no host→device copy), and the free itself runs
+  after the result is sent. The caching allocator only earns its keep under
+  high-frequency alloc churn — **if you ever batch many crops back-to-back, do
+  not free per crop**; keep the pool warm and call `empty_cache()` once at the
+  end. (Dev gotcha: the app spawns the prebuilt `sidecar/dist/` bundle, so
+  changes to `smart_segmentation_sidecar.py` need `npm run build:sidecar` — or
+  point `SMART_SEGMENTATION_SIDECAR` at the `.venv` python + source — before
+  they take effect.)
 
 ### Segmentation pipeline (`lib/geojson.ts` + `types.ts`)
 
