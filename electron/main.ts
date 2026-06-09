@@ -12,6 +12,10 @@ import path from "node:path";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
+import {
+  disposeSmartSegmentation,
+  registerSmartSegmentationIpc,
+} from "./smartSegmentation";
 
 // Must be called before app.whenReady, hence top-level. The privileges let
 // the renderer hit viv-file:// URLs through fetch() and GeoTIFF.js's Range
@@ -75,7 +79,12 @@ type RendererMenuState = {
   canLink: boolean;
   synchronized: boolean;
 };
-type AnnotationTool = "freehand" | "rectangle" | "polygon" | "ellipse";
+type AnnotationTool =
+  | "freehand"
+  | "rectangle"
+  | "polygon"
+  | "ellipse"
+  | "smart";
 let menuState: RendererMenuState = {
   hasImage: false,
   hasSegmentation: false,
@@ -299,6 +308,15 @@ function buildMenu() {
           win?.webContents.send("menu:set-annotation-tool", "ellipse"),
       },
       {
+        label: "Smart Segment Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+S",
+        checked: menuState.annotationTool === "smart",
+        enabled: menuState.hasImage,
+        click: () =>
+          win?.webContents.send("menu:set-annotation-tool", "smart"),
+      },
+      {
         label: "Pan / Select Tool",
         type: "radio",
         accelerator: "CmdOrCtrl+Shift+H",
@@ -448,6 +466,10 @@ app.on("window-all-closed", () => {
   }
 });
 
+app.on("before-quit", () => {
+  disposeSmartSegmentation();
+});
+
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
@@ -455,6 +477,7 @@ app.on("activate", () => {
 });
 
 app.whenReady().then(() => {
+  registerSmartSegmentationIpc();
   protocol.handle("viv-file", async (request) => {
     // Stream the file straight off disk, honoring Range requests so
     // GeoTIFF.js / loadOmeTiff lazily pull only the bytes they need (IFDs +

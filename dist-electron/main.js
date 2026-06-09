@@ -1,9 +1,739 @@
-import { protocol, ipcMain, app, BrowserWindow, Menu, dialog } from "electron";
+var __defProp = Object.defineProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+import { ipcMain, app, BrowserWindow, dialog, net, protocol, Menu } from "electron";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat, mkdir, copyFile, open, unlink, writeFile, rename } from "node:fs/promises";
 import { Readable } from "node:stream";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+const DEFAULT_MODEL_ID = "builtin:vit_b_lm";
+const DEFAULT_MODEL_NAME = "MicroSAM ViT-B LM";
+const MODEL_FILE_NAME = "vit_b_lm-1.2.pt";
+const MODEL_URL = "https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/diplomatic-bug/1.2/files/vit_b.pt";
+const MODEL_OFFICIAL_XXH128 = "fe9252a29f3f4ea53c15a06de471e186";
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const DTYPE_BYTES = {
+  uint8: 1,
+  int8: 1,
+  uint16: 2,
+  int16: 2,
+  uint32: 4,
+  int32: 4,
+  float32: 4,
+  float64: 8
+};
+function sidecarExecutablePath() {
+  const configured = process.env.SMART_SEGMENTATION_SIDECAR;
+  if (configured) return configured;
+  if (app.isPackaged) {
+    return path.join(
+      process.resourcesPath,
+      "smart-segmentation",
+      "smart-segmentation"
+    );
+  }
+  return path.join(
+    process.env.APP_ROOT ?? app.getAppPath(),
+    "sidecar",
+    "dist",
+    "smart-segmentation",
+    "smart-segmentation"
+  );
+}
+function modelPaths() {
+  const directory = path.join(app.getPath("userData"), "models");
+  return {
+    directory,
+    model: path.join(directory, MODEL_FILE_NAME),
+    temporary: path.join(directory, `${MODEL_FILE_NAME}.download`),
+    manifest: path.join(directory, `${MODEL_FILE_NAME}.json`),
+    customDirectory: path.join(directory, "custom"),
+    customLibrary: path.join(directory, "custom-models.json")
+  };
+}
+function sendStatus(sender, requestId, status) {
+  if (sender.isDestroyed()) return;
+  sender.send("smart-segmentation:status", {
+    requestId,
+    ...status
+  });
+}
+async function confirmModelDownload(sender, requestId) {
+  if (sender.isDestroyed()) {
+    throw new Error("Model download was canceled because the window was closed");
+  }
+  sendStatus(sender, requestId, {
+    stage: "awaiting-model-consent",
+    message: "Waiting for model download confirmation..."
+  });
+  const options = {
+    type: "question",
+    title: "Download Smart Segmentation Model?",
+    message: "Smart Segment requires the vit_b_lm model weights.",
+    detail: `The model will be downloaded once and stored in this app's data directory.
+
+Download source:
+${MODEL_URL}
+
+Do you want to download it now?`,
+    buttons: ["Download Model", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  };
+  const parent = BrowserWindow.fromWebContents(sender);
+  const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  if (result.response !== 0) {
+    throw new Error("Smart-segmentation model download was canceled");
+  }
+}
+async function fileExists(filePath) {
+  try {
+    await stat(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function unlinkIfPresent(filePath) {
+  try {
+    await unlink(filePath);
+  } catch {
+  }
+}
+async function sha256File(filePath) {
+  const handle = await open(filePath, "r");
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  try {
+    let position = 0;
+    let bytesRead = buffer.length;
+    while (bytesRead > 0) {
+      const readResult = await handle.read(buffer, 0, buffer.length, position);
+      bytesRead = readResult.bytesRead;
+      if (bytesRead === 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+function isModelType(value) {
+  return value === "vit_b" || value === "vit_l" || value === "vit_h";
+}
+async function readCustomModels() {
+  try {
+    const parsed = JSON.parse(
+      await readFile(modelPaths().customLibrary, "utf8")
+    );
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((record) => {
+      if (!record || typeof record !== "object") return false;
+      const candidate = record;
+      return typeof candidate.id === "string" && candidate.id.startsWith("custom:") && typeof candidate.name === "string" && isModelType(candidate.modelType) && typeof candidate.fileName === "string" && path.basename(candidate.fileName) === candidate.fileName && typeof candidate.sha256 === "string" && /^[a-f0-9]{64}$/.test(candidate.sha256) && typeof candidate.importedAt === "string";
+    });
+  } catch {
+    return [];
+  }
+}
+async function writeCustomModels(models) {
+  const paths = modelPaths();
+  await mkdir(paths.directory, { recursive: true });
+  await writeFile(paths.customLibrary, JSON.stringify(models, null, 2));
+}
+function customModelPath(record) {
+  return path.join(modelPaths().customDirectory, record.fileName);
+}
+async function listModels() {
+  const paths = modelPaths();
+  const customModels = await readCustomModels();
+  return [
+    {
+      id: DEFAULT_MODEL_ID,
+      name: DEFAULT_MODEL_NAME,
+      modelType: "vit_b",
+      source: "download",
+      available: await fileExists(paths.model),
+      downloadUrl: MODEL_URL
+    },
+    ...await Promise.all(customModels.map(async (record) => ({
+      id: record.id,
+      name: record.name,
+      modelType: record.modelType,
+      source: "custom",
+      available: await fileExists(customModelPath(record))
+    })))
+  ];
+}
+function inspectModel(filePath) {
+  const executable = sidecarExecutablePath();
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, ["--inspect-model", filePath], {
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => reject(new Error(
+      `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`
+    )));
+    child.on("exit", (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || "Model inspection failed"));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout);
+        if (!isModelType(parsed.modelType)) {
+          throw new Error("The sidecar returned an unsupported model type");
+        }
+        resolve(parsed.modelType);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("Model inspection failed"));
+      }
+    });
+  });
+}
+async function importCustomModel(sender) {
+  const executable = sidecarExecutablePath();
+  if (!await fileExists(executable)) {
+    throw new Error(
+      `Smart-segmentation runtime is unavailable at ${executable}. Run "npm run build:sidecar" before importing a model.`
+    );
+  }
+  const parent = BrowserWindow.fromWebContents(sender);
+  const options = {
+    title: "Add Smart Segmentation Model",
+    properties: ["openFile"],
+    filters: [
+      { name: "SAM checkpoints", extensions: ["pt", "pth"] },
+      { name: "All files", extensions: ["*"] }
+    ]
+  };
+  const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  if (result.canceled || result.filePaths.length === 0) {
+    return { models: await listModels(), selectedModelId: null };
+  }
+  const sourcePath = result.filePaths[0];
+  const modelType = await inspectModel(sourcePath);
+  const sha256 = await sha256File(sourcePath);
+  const id = `custom:${sha256}`;
+  const existing = await readCustomModels();
+  const duplicate = existing.find((record2) => record2.id === id);
+  if (duplicate) {
+    return { models: await listModels(), selectedModelId: duplicate.id };
+  }
+  const paths = modelPaths();
+  await mkdir(paths.customDirectory, { recursive: true });
+  const extension = path.extname(sourcePath).toLowerCase() === ".pth" ? ".pth" : ".pt";
+  const fileName = `${sha256}${extension}`;
+  const destination = path.join(paths.customDirectory, fileName);
+  await copyFile(sourcePath, destination);
+  if (await sha256File(destination) !== sha256) {
+    await unlinkIfPresent(destination);
+    throw new Error("The imported model changed while it was being copied");
+  }
+  const sourceName = path.basename(sourcePath, path.extname(sourcePath));
+  const record = {
+    id,
+    name: sourceName || `Custom ${modelType.toUpperCase()}`,
+    modelType,
+    fileName,
+    sha256,
+    importedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  await writeCustomModels([...existing, record]);
+  return { models: await listModels(), selectedModelId: id };
+}
+async function readModelManifest(filePath) {
+  try {
+    const parsed = JSON.parse(await readFile(filePath, "utf8"));
+    if (parsed.url !== MODEL_URL || parsed.officialXxh128 !== MODEL_OFFICIAL_XXH128 || !/^[a-f0-9]{64}$/.test(parsed.sha256)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function verifyOfficialModelHash(filePath) {
+  const executable = sidecarExecutablePath();
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      executable,
+      [
+        "--verify-model",
+        filePath,
+        "--expected-xxh128",
+        MODEL_OFFICIAL_XXH128
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] }
+    );
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      reject(
+        new Error(
+          `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`
+        )
+      );
+    });
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || "Model checksum verification failed"));
+    });
+  });
+}
+async function downloadModel(sender, requestId, temporaryPath) {
+  const response = await net.fetch(MODEL_URL, { redirect: "follow" });
+  if (!response.ok || !response.body) {
+    throw new Error(`Model download failed with HTTP ${response.status}`);
+  }
+  const total = Number(response.headers.get("content-length")) || 0;
+  const reader = response.body.getReader();
+  const handle = await open(temporaryPath, "w");
+  const hash = createHash("sha256");
+  let received = 0;
+  try {
+    let done = false;
+    while (!done) {
+      const readResult = await reader.read();
+      done = readResult.done;
+      if (done) break;
+      if (!readResult.value) {
+        throw new Error("Model download returned an empty stream chunk");
+      }
+      const chunk = Buffer.from(readResult.value);
+      await handle.write(chunk);
+      hash.update(chunk);
+      received += chunk.length;
+      sendStatus(sender, requestId, {
+        stage: "downloading-model",
+        message: total > 0 ? `Downloading smart-segmentation model (${Math.round(received / 1048576)} / ${Math.round(total / 1048576)} MB)...` : `Downloading smart-segmentation model (${Math.round(received / 1048576)} MB)...`,
+        progress: total > 0 ? Math.min(1, received / total) : void 0
+      });
+    }
+  } finally {
+    await handle.close();
+  }
+  if (total > 0 && received !== total) {
+    throw new Error(
+      `Model download was incomplete (${received} of ${total} bytes)`
+    );
+  }
+  return hash.digest("hex");
+}
+async function ensureDefaultModel(sender, requestId) {
+  const executable = sidecarExecutablePath();
+  if (!await fileExists(executable)) {
+    throw new Error(
+      `Smart-segmentation runtime is unavailable at ${executable}. Run "npm run build:sidecar" before using this feature.`
+    );
+  }
+  const paths = modelPaths();
+  await mkdir(paths.directory, { recursive: true });
+  const manifest = await readModelManifest(paths.manifest);
+  if (await fileExists(paths.model)) {
+    sendStatus(sender, requestId, {
+      stage: "verifying-model",
+      message: "Verifying cached smart-segmentation model..."
+    });
+    if (manifest && await sha256File(paths.model) === manifest.sha256) {
+      return {
+        id: DEFAULT_MODEL_ID,
+        name: DEFAULT_MODEL_NAME,
+        modelType: "vit_b",
+        path: paths.model
+      };
+    }
+    try {
+      await verifyOfficialModelHash(paths.model);
+      const sha256 = await sha256File(paths.model);
+      await writeFile(paths.manifest, JSON.stringify({
+        url: MODEL_URL,
+        officialXxh128: MODEL_OFFICIAL_XXH128,
+        sha256,
+        downloadedAt: (/* @__PURE__ */ new Date()).toISOString()
+      }, null, 2));
+      return {
+        id: DEFAULT_MODEL_ID,
+        name: DEFAULT_MODEL_NAME,
+        modelType: "vit_b",
+        path: paths.model
+      };
+    } catch {
+      await unlinkIfPresent(paths.model);
+      await unlinkIfPresent(paths.manifest);
+    }
+  }
+  await unlinkIfPresent(paths.temporary);
+  await confirmModelDownload(sender, requestId);
+  sendStatus(sender, requestId, {
+    stage: "downloading-model",
+    message: "Downloading smart-segmentation model...",
+    progress: 0
+  });
+  try {
+    const sha256 = await downloadModel(sender, requestId, paths.temporary);
+    sendStatus(sender, requestId, {
+      stage: "verifying-model",
+      message: "Verifying downloaded model..."
+    });
+    await verifyOfficialModelHash(paths.temporary);
+    await rename(paths.temporary, paths.model);
+    await writeFile(paths.manifest, JSON.stringify({
+      url: MODEL_URL,
+      officialXxh128: MODEL_OFFICIAL_XXH128,
+      sha256,
+      downloadedAt: (/* @__PURE__ */ new Date()).toISOString()
+    }, null, 2));
+    return {
+      id: DEFAULT_MODEL_ID,
+      name: DEFAULT_MODEL_NAME,
+      modelType: "vit_b",
+      path: paths.model
+    };
+  } catch (error) {
+    await unlinkIfPresent(paths.temporary);
+    throw error;
+  }
+}
+const verifiedCustomModels = /* @__PURE__ */ new Set();
+async function ensureModel(sender, requestId, modelId) {
+  if (!modelId || modelId === DEFAULT_MODEL_ID) {
+    return ensureDefaultModel(sender, requestId);
+  }
+  const record = (await readCustomModels()).find(
+    (candidate) => candidate.id === modelId
+  );
+  if (!record) {
+    throw new Error("The selected smart-segmentation model is no longer available");
+  }
+  const modelPath = customModelPath(record);
+  if (!await fileExists(modelPath)) {
+    throw new Error(`The model file for "${record.name}" is missing`);
+  }
+  if (!verifiedCustomModels.has(record.id)) {
+    sendStatus(sender, requestId, {
+      stage: "verifying-model",
+      message: `Verifying ${record.name}...`
+    });
+    if (await sha256File(modelPath) !== record.sha256) {
+      throw new Error(`The model file for "${record.name}" failed checksum verification`);
+    }
+    verifiedCustomModels.add(record.id);
+  }
+  return {
+    id: record.id,
+    name: record.name,
+    modelType: record.modelType,
+    path: modelPath
+  };
+}
+function requestPixelBuffer(value) {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof ArrayBuffer) return Buffer.from(value);
+  if (ArrayBuffer.isView(value)) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  throw new Error("Smart segmentation received an invalid pixel buffer");
+}
+function validateRequest(request, pixels) {
+  if (!request.requestId || typeof request.requestId !== "string") {
+    throw new Error("Smart segmentation request is missing an id");
+  }
+  if (!request.modelId || typeof request.modelId !== "string") {
+    throw new Error("Smart segmentation request is missing a model");
+  }
+  if (request.mode !== "nucleus" && request.mode !== "cluster") {
+    throw new Error("Smart segmentation target mode is invalid");
+  }
+  if (!Number.isInteger(request.channelIndex) || request.channelIndex < 0) {
+    throw new Error("Smart segmentation channel is invalid");
+  }
+  if (!Number.isInteger(request.attempt) || request.attempt < 0 || request.attempt > 2) {
+    throw new Error("Smart segmentation crop attempt is invalid");
+  }
+  if (!Number.isInteger(request.width) || !Number.isInteger(request.height) || request.width < 2 || request.height < 2 || request.width > 1024 || request.height > 1024) {
+    throw new Error("Smart segmentation crop dimensions are invalid");
+  }
+  const bytesPerPixel = DTYPE_BYTES[request.dtype];
+  if (!bytesPerPixel) throw new Error("Smart segmentation pixel dtype is invalid");
+  const expectedBytes = request.width * request.height * bytesPerPixel;
+  if (pixels.byteLength !== expectedBytes) {
+    throw new Error(
+      `Smart segmentation pixel buffer has ${pixels.byteLength} bytes; expected ${expectedBytes}`
+    );
+  }
+  if (!Number.isFinite(request.clickX) || !Number.isFinite(request.clickY) || request.clickX < 0 || request.clickY < 0 || request.clickX >= request.width || request.clickY >= request.height) {
+    throw new Error("Smart segmentation click is outside the crop");
+  }
+  if (!Number.isFinite(request.sourceScaleX) || !Number.isFinite(request.sourceScaleY) || request.sourceScaleX <= 0 || request.sourceScaleY <= 0) {
+    throw new Error("Smart segmentation crop scale is invalid");
+  }
+}
+class SidecarClient {
+  constructor() {
+    __publicField(this, "process", null);
+    __publicField(this, "modelId", null);
+    __publicField(this, "startPromise", null);
+    __publicField(this, "stdout", Buffer.alloc(0));
+    __publicField(this, "readyResolve", null);
+    __publicField(this, "readyReject", null);
+    __publicField(this, "responseResolve", null);
+    __publicField(this, "responseReject", null);
+  }
+  async start(model) {
+    if (this.process && this.startPromise && this.modelId === model.id) {
+      return this.startPromise;
+    }
+    if (this.process) this.dispose();
+    const executable = sidecarExecutablePath();
+    this.startPromise = new Promise((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    const args = [
+      "--model",
+      model.path,
+      "--model-type",
+      model.modelType,
+      "--model-name",
+      model.name
+    ];
+    if (model.id === DEFAULT_MODEL_ID) args.push("--allow-unsafe-checkpoint");
+    const child = spawn(executable, args, {
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    this.process = child;
+    this.modelId = model.id;
+    child.stdout.on("data", (chunk) => this.consumeStdout(chunk));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      console.warn(`[smart-segmentation] ${chunk.trimEnd()}`);
+    });
+    child.on("error", (error) => this.failProcess(
+      child,
+      new Error(
+        `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`
+      )
+    ));
+    child.on("exit", (code, signal) => this.failProcess(
+      child,
+      new Error(
+        `Smart-segmentation sidecar exited (${signal ?? code ?? "unknown"})`
+      )
+    ));
+    return this.startPromise;
+  }
+  async segment(request, pixels) {
+    if (!this.process || !this.startPromise) {
+      throw new Error("Smart-segmentation sidecar has not been started");
+    }
+    await this.startPromise;
+    if (this.responseResolve) {
+      throw new Error("Smart-segmentation sidecar received concurrent requests");
+    }
+    const response = new Promise((resolve, reject) => {
+      this.responseResolve = resolve;
+      this.responseReject = reject;
+    });
+    const header = Buffer.from(JSON.stringify({
+      type: "segment",
+      requestId: request.requestId,
+      mode: request.mode,
+      channelIndex: request.channelIndex,
+      width: request.width,
+      height: request.height,
+      dtype: request.dtype,
+      clickX: request.clickX,
+      clickY: request.clickY,
+      sourceScaleX: request.sourceScaleX,
+      sourceScaleY: request.sourceScaleY,
+      attempt: request.attempt,
+      payloadLength: pixels.byteLength
+    }), "utf8");
+    const length = Buffer.allocUnsafe(4);
+    length.writeUInt32BE(header.byteLength);
+    this.process.stdin.write(Buffer.concat([length, header, pixels]));
+    return response;
+  }
+  dispose() {
+    const child = this.process;
+    this.process = null;
+    this.modelId = null;
+    this.startPromise = null;
+    this.stdout = Buffer.alloc(0);
+    if (child) {
+      child.removeAllListeners();
+      child.stdout.removeAllListeners();
+      child.stderr.removeAllListeners();
+      child.kill();
+    }
+  }
+  consumeStdout(chunk) {
+    this.stdout = Buffer.concat([this.stdout, chunk]);
+    while (this.stdout.byteLength >= 4) {
+      const length = this.stdout.readUInt32BE(0);
+      if (length <= 0 || length > MAX_RESPONSE_BYTES) {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error("Smart-segmentation sidecar protocol was corrupted")
+          );
+        }
+        return;
+      }
+      if (this.stdout.byteLength < length + 4) return;
+      const body = this.stdout.subarray(4, length + 4);
+      this.stdout = this.stdout.subarray(length + 4);
+      let message;
+      try {
+        message = JSON.parse(body.toString("utf8"));
+      } catch {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error("Smart-segmentation sidecar returned invalid JSON")
+          );
+        }
+        return;
+      }
+      this.handleMessage(message);
+    }
+  }
+  handleMessage(message) {
+    var _a, _b, _c;
+    if (message.type === "ready") {
+      (_a = this.readyResolve) == null ? void 0 : _a.call(this, message);
+      this.readyResolve = null;
+      this.readyReject = null;
+      return;
+    }
+    if (message.type === "error") {
+      (_b = this.responseReject) == null ? void 0 : _b.call(this, new Error(message.message));
+      this.responseResolve = null;
+      this.responseReject = null;
+      return;
+    }
+    (_c = this.responseResolve) == null ? void 0 : _c.call(this, message);
+    this.responseResolve = null;
+    this.responseReject = null;
+  }
+  failProcess(child, error) {
+    var _a, _b;
+    if (this.process !== child) return;
+    (_a = this.readyReject) == null ? void 0 : _a.call(this, error);
+    (_b = this.responseReject) == null ? void 0 : _b.call(this, error);
+    this.readyResolve = null;
+    this.readyReject = null;
+    this.responseResolve = null;
+    this.responseReject = null;
+    this.process = null;
+    this.modelId = null;
+    this.startPromise = null;
+    this.stdout = Buffer.alloc(0);
+  }
+}
+const sidecar = new SidecarClient();
+let queue = Promise.resolve();
+function enqueue(task) {
+  const result = queue.then(task, task);
+  queue = result.then(() => void 0, () => void 0);
+  return result;
+}
+async function removeCustomModel(modelId) {
+  if (!modelId.startsWith("custom:")) {
+    throw new Error("The built-in smart-segmentation model cannot be removed");
+  }
+  const models = await readCustomModels();
+  const record = models.find((candidate) => candidate.id === modelId);
+  if (!record) return listModels();
+  await unlinkIfPresent(customModelPath(record));
+  await writeCustomModels(models.filter((candidate) => candidate.id !== modelId));
+  verifiedCustomModels.delete(modelId);
+  sidecar.dispose();
+  return listModels();
+}
+function registerSmartSegmentationIpc() {
+  ipcMain.removeHandler("smart-segmentation:list-models");
+  ipcMain.removeHandler("smart-segmentation:import-model");
+  ipcMain.removeHandler("smart-segmentation:remove-model");
+  ipcMain.removeHandler("smart-segmentation:segment");
+  ipcMain.handle("smart-segmentation:list-models", () => listModels());
+  ipcMain.handle(
+    "smart-segmentation:import-model",
+    (event) => enqueue(() => importCustomModel(event.sender))
+  );
+  ipcMain.handle(
+    "smart-segmentation:remove-model",
+    (_event, modelId) => enqueue(() => {
+      if (typeof modelId !== "string") {
+        throw new Error("Invalid smart-segmentation model id");
+      }
+      return removeCustomModel(modelId);
+    })
+  );
+  ipcMain.handle(
+    "smart-segmentation:segment",
+    (event, request) => {
+      sendStatus(event.sender, request.requestId, {
+        stage: "queued",
+        message: "Queued for smart segmentation..."
+      });
+      return enqueue(async () => {
+        const pixels = requestPixelBuffer(request.pixels);
+        validateRequest(request, pixels);
+        const model = await ensureModel(
+          event.sender,
+          request.requestId,
+          request.modelId
+        );
+        sendStatus(event.sender, request.requestId, {
+          stage: "loading-model",
+          message: `Loading ${model.name}...`
+        });
+        const ready = await sidecar.start(model);
+        console.info("[smart-segmentation] runtime ready", {
+          device: ready.device,
+          model: ready.model,
+          modelLoadMs: ready.modelLoadMs
+        });
+        sendStatus(event.sender, request.requestId, {
+          stage: "running-inference",
+          message: "Segmenting clicked object..."
+        });
+        const result = await sidecar.segment(request, pixels);
+        return {
+          polygon: result.polygon,
+          score: result.score,
+          model: result.model,
+          device: result.device,
+          needsLargerCrop: result.needsLargerCrop,
+          timings: result.timings
+        };
+      });
+    }
+  );
+}
+function disposeSmartSegmentation() {
+  sidecar.dispose();
+}
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "viv-file",
@@ -220,6 +950,14 @@ function buildMenu() {
         click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "ellipse")
       },
       {
+        label: "Smart Segment Tool",
+        type: "radio",
+        accelerator: "CmdOrCtrl+Shift+S",
+        checked: menuState.annotationTool === "smart",
+        enabled: menuState.hasImage,
+        click: () => win == null ? void 0 : win.webContents.send("menu:set-annotation-tool", "smart")
+      },
+      {
         label: "Pan / Select Tool",
         type: "radio",
         accelerator: "CmdOrCtrl+Shift+H",
@@ -354,12 +1092,16 @@ app.on("window-all-closed", () => {
     win = null;
   }
 });
+app.on("before-quit", () => {
+  disposeSmartSegmentation();
+});
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
   }
 });
 app.whenReady().then(() => {
+  registerSmartSegmentationIpc();
   protocol.handle("viv-file", async (request) => {
     const filePath = decodeURIComponent(new URL(request.url).pathname.slice(1));
     let fileSize;

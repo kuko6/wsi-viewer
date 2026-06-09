@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { MAX_VIV_CHANNELS } from "../constants";
 import type {
-  AnnotationTool,
+  ActiveAnnotationTool,
+  AnnotationFillMode,
   FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
@@ -9,10 +10,12 @@ import type {
   SegmentationColorMode,
   SegmentationFillMode,
   SegmentationMode,
+  SmartSegmentationMode,
 } from "../types";
 import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
 import type { ChannelHistogram } from "../lib/histogram";
+import type { SmartSegmentationModel } from "../lib/smartSegmentation";
 import { HistogramStrip } from "./HistogramStrip";
 
 type ViewerViewState = {
@@ -244,36 +247,73 @@ function SegmentationClassList(props: {
   );
 }
 
-const ANNOTATION_TOOLS: { tool: AnnotationTool; label: string }[] = [
+const ANNOTATION_TOOLS: { tool: ActiveAnnotationTool; label: string }[] = [
   { tool: 'freehand', label: 'Freehand' },
   { tool: 'rectangle', label: 'Rectangle' },
   { tool: 'polygon', label: 'Polygon' },
   { tool: 'ellipse', label: 'Ellipse' },
+  { tool: 'smart', label: 'Smart Segment' },
 ]
 
 // The selected annotation's full quantification now lives in the floating RoiInspector
 // (parallel to the cell inspector); this sidebar panel keeps the annotation
 // tool selector, the annotation list, and the cross-pane copy action.
 function AnnotationsPanel(props: {
-  annotationTool: AnnotationTool | null;
+  image: LoadedImage;
+  annotationTool: ActiveAnnotationTool | null;
+  smartSegmentationMode: SmartSegmentationMode;
+  smartSegmentationChannel: number;
+  smartSegmentationModels: SmartSegmentationModel[];
+  smartSegmentationModelId: string;
+  smartSegmentationModelBusy: boolean;
+  smartSegmentationBusy: boolean;
+  smartSegmentationMessage: string | null;
+  smartSegmentationProgress: number | null;
+  smartSegmentationError: string | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
+  annotationFillMode: AnnotationFillMode;
   canCopyRoisToPanes: boolean;
-  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
+  onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
+  onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
+  onSetSmartSegmentationChannel: (channel: number) => void;
+  onSetSmartSegmentationModel: (modelId: string) => void;
+  onAddSmartSegmentationModel: () => void;
+  onRemoveSmartSegmentationModel: () => void;
+  onRetrySmartSegmentation: () => void;
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
+  onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
   onCopyRoisToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
 }) {
   const {
+    image,
     annotationTool,
+    smartSegmentationMode,
+    smartSegmentationChannel,
+    smartSegmentationModels,
+    smartSegmentationModelId,
+    smartSegmentationModelBusy,
+    smartSegmentationBusy,
+    smartSegmentationMessage,
+    smartSegmentationProgress,
+    smartSegmentationError,
     rois,
     selectedRoiId,
+    annotationFillMode,
     canCopyRoisToPanes,
     onSetAnnotationTool,
+    onSetSmartSegmentationMode,
+    onSetSmartSegmentationChannel,
+    onSetSmartSegmentationModel,
+    onAddSmartSegmentationModel,
+    onRemoveSmartSegmentationModel,
+    onRetrySmartSegmentation,
     onSelectRoi,
     onDeleteRoi,
+    onSetAnnotationFillMode,
     onCopyRoisToPanes,
     onImportAnnotations,
     onExportAnnotations,
@@ -305,6 +345,121 @@ function AnnotationsPanel(props: {
           </button>
         ))}
       </div>
+
+      {annotationTool === 'smart' && (
+        <div className="smart-segmentation-controls">
+          <label>
+            Target
+            <select
+              value={smartSegmentationMode}
+              disabled={smartSegmentationBusy}
+              onChange={(event) =>
+                onSetSmartSegmentationMode(
+                  event.target.value as SmartSegmentationMode,
+                )
+              }
+            >
+              <option value="nucleus">Nucleus</option>
+              <option value="cluster">Cluster</option>
+            </select>
+          </label>
+          <label>
+            Channel
+            <select
+              value={smartSegmentationChannel}
+              disabled={smartSegmentationBusy}
+              onChange={(event) =>
+                onSetSmartSegmentationChannel(Number(event.target.value))
+              }
+            >
+              {Array.from(
+                { length: image.metadata?.Pixels?.SizeC ?? 1 },
+                (_, channelIndex) => (
+                  <option key={channelIndex} value={channelIndex}>
+                    {image.metadata?.Pixels?.Channels?.[channelIndex]?.Name ??
+                      `Channel ${channelIndex}`}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <label>
+            Model
+            <select
+              value={smartSegmentationModelId}
+              disabled={smartSegmentationBusy || smartSegmentationModelBusy}
+              onChange={(event) =>
+                onSetSmartSegmentationModel(event.target.value)
+              }
+            >
+              {smartSegmentationModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name} ({model.modelType.replace('_', '-').toUpperCase()})
+                  {!model.available && model.source === 'download'
+                    ? ' - downloads on first use'
+                    : ''}
+                  {!model.available && model.source === 'custom'
+                    ? ' - missing'
+                    : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="smart-segmentation-model-actions">
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={onAddSmartSegmentationModel}
+              disabled={smartSegmentationBusy || smartSegmentationModelBusy}
+            >
+              {smartSegmentationModelBusy ? 'Inspecting...' : 'Add checkpoint...'}
+            </button>
+            {smartSegmentationModels.some(
+              (model) =>
+                model.id === smartSegmentationModelId &&
+                model.source === 'custom',
+            ) && (
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={onRemoveSmartSegmentationModel}
+                disabled={smartSegmentationBusy || smartSegmentationModelBusy}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          <div className="smart-segmentation-hint">
+            Checkpoints must be SAM or micro-sam ViT-B, ViT-L, or ViT-H files.
+          </div>
+          {smartSegmentationBusy && (
+            <div className="smart-segmentation-status">
+              {smartSegmentationMessage ?? 'Working...'}
+              {smartSegmentationProgress !== null && (
+                <progress value={smartSegmentationProgress} max={1} />
+              )}
+            </div>
+          )}
+          {!smartSegmentationBusy && smartSegmentationMessage && (
+            <div className="smart-segmentation-status">
+              {smartSegmentationMessage}
+            </div>
+          )}
+          {smartSegmentationError && (
+            <div className="smart-segmentation-error">
+              <span>{smartSegmentationError}</span>
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={onRetrySmartSegmentation}
+                disabled={smartSegmentationBusy}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {rois.length === 0
         ? <div className="annotations-empty">No annotations</div>
@@ -350,6 +505,29 @@ function AnnotationsPanel(props: {
             })}
           </div>
         )}
+
+      {rois.length > 0 && (
+        <div
+          className="segmentation-mode"
+          role="radiogroup"
+          aria-label="Annotation fill"
+        >
+          {(["outline", "filled"] as AnnotationFillMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={annotationFillMode === mode}
+              className={`segmentation-mode-btn${
+                annotationFillMode === mode ? " active" : ""
+              }`}
+              onClick={() => onSetAnnotationFillMode(mode)}
+            >
+              {mode === "outline" ? "Outline" : "Filled"}
+            </button>
+          ))}
+        </div>
+      )}
 
       {rois.length > 0 && canCopyRoisToPanes && (
         <button
@@ -416,10 +594,12 @@ export function ControlsPanel(props: {
   castType: string;
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
-  annotationTool: AnnotationTool | null;
+  annotationTool: ActiveAnnotationTool | null;
   rois: FreehandRoiAnnotation[];
   selectedRoiId: string | null;
+  annotationFillMode: AnnotationFillMode;
   canCopyRoisToPanes: boolean;
+  onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
   onCopyRoisToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
@@ -437,7 +617,22 @@ export function ControlsPanel(props: {
   onToggleChannel: (i: number) => void;
   onSetChannelColor: (i: number, hex: string) => void;
   onSetChannelContrast: (i: number, min: number, max: number) => void;
-  onSetAnnotationTool: (tool: AnnotationTool | null) => void;
+  onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
+  smartSegmentationMode: SmartSegmentationMode;
+  smartSegmentationChannel: number;
+  smartSegmentationModels: SmartSegmentationModel[];
+  smartSegmentationModelId: string;
+  smartSegmentationModelBusy: boolean;
+  smartSegmentationBusy: boolean;
+  smartSegmentationMessage: string | null;
+  smartSegmentationProgress: number | null;
+  smartSegmentationError: string | null;
+  onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
+  onSetSmartSegmentationChannel: (channel: number) => void;
+  onSetSmartSegmentationModel: (modelId: string) => void;
+  onAddSmartSegmentationModel: () => void;
+  onRemoveSmartSegmentationModel: () => void;
+  onRetrySmartSegmentation: () => void;
   onSelectRoi: (id: string | null) => void;
   onDeleteRoi: (id: string) => void;
   onToggleSegmentation: () => void;
@@ -473,9 +668,20 @@ export function ControlsPanel(props: {
     onExpandHistogram,
     onResetHistogram,
     annotationTool,
+    smartSegmentationMode,
+    smartSegmentationChannel,
+    smartSegmentationModels,
+    smartSegmentationModelId,
+    smartSegmentationModelBusy,
+    smartSegmentationBusy,
+    smartSegmentationMessage,
+    smartSegmentationProgress,
+    smartSegmentationError,
     rois,
     selectedRoiId,
+    annotationFillMode,
     canCopyRoisToPanes,
+    onSetAnnotationFillMode,
     onCopyRoisToPanes,
     onImportAnnotations,
     onExportAnnotations,
@@ -494,6 +700,12 @@ export function ControlsPanel(props: {
     onSetChannelColor,
     onSetChannelContrast,
     onSetAnnotationTool,
+    onSetSmartSegmentationMode,
+    onSetSmartSegmentationChannel,
+    onSetSmartSegmentationModel,
+    onAddSmartSegmentationModel,
+    onRemoveSmartSegmentationModel,
+    onRetrySmartSegmentation,
     onSelectRoi,
     onDeleteRoi,
     onToggleSegmentation,
@@ -643,13 +855,31 @@ export function ControlsPanel(props: {
       </div>
 
       <AnnotationsPanel
+        image={image}
         annotationTool={annotationTool}
+        smartSegmentationMode={smartSegmentationMode}
+        smartSegmentationChannel={smartSegmentationChannel}
+        smartSegmentationModels={smartSegmentationModels}
+        smartSegmentationModelId={smartSegmentationModelId}
+        smartSegmentationModelBusy={smartSegmentationModelBusy}
+        smartSegmentationBusy={smartSegmentationBusy}
+        smartSegmentationMessage={smartSegmentationMessage}
+        smartSegmentationProgress={smartSegmentationProgress}
+        smartSegmentationError={smartSegmentationError}
         rois={rois}
         selectedRoiId={selectedRoiId}
+        annotationFillMode={annotationFillMode}
         canCopyRoisToPanes={canCopyRoisToPanes}
         onSetAnnotationTool={onSetAnnotationTool}
+        onSetSmartSegmentationMode={onSetSmartSegmentationMode}
+        onSetSmartSegmentationChannel={onSetSmartSegmentationChannel}
+        onSetSmartSegmentationModel={onSetSmartSegmentationModel}
+        onAddSmartSegmentationModel={onAddSmartSegmentationModel}
+        onRemoveSmartSegmentationModel={onRemoveSmartSegmentationModel}
+        onRetrySmartSegmentation={onRetrySmartSegmentation}
         onSelectRoi={onSelectRoi}
         onDeleteRoi={onDeleteRoi}
+        onSetAnnotationFillMode={onSetAnnotationFillMode}
         onCopyRoisToPanes={onCopyRoisToPanes}
         onImportAnnotations={onImportAnnotations}
         onExportAnnotations={onExportAnnotations}

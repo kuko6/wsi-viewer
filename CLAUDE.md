@@ -15,9 +15,11 @@ image processing (downcast to 8-bit, morphology, thresholding).
 
 ```bash
 npm install
-npm run dev      # Vite dev server + Electron (vite-plugin-electron); opens devtools
-npm run build    # tsc typecheck → vite build → electron-builder (packaged app in release/)
-npm run lint     # eslint, --max-warnings 0 (CI-strict: warnings fail)
+npm run dev           # Vite dev server + Electron (vite-plugin-electron); opens devtools
+npm run build:sidecar # uv/PyInstaller macOS arm64 Python sidecar in sidecar/dist/
+npm run build         # build sidecar → tsc → vite build → electron-builder (release/)
+npm run build:app     # tsc → vite build → electron-builder; reuses existing sidecar/dist/
+npm run lint          # eslint, --max-warnings 0 (CI-strict: warnings fail)
 ```
 
 There is **no test suite or test runner** configured — don't invent one or reference `npm test`.
@@ -149,12 +151,113 @@ toggling off restores `preDowncastLimits`.
 - Morphology is a **per-tile** op so it replicate-pads at tile borders → thin
   seams on the ~256px tile grid (documented, accepted). Threshold is pointwise
   and seam-free.
-- This morphology is intentionally **view-only and JS-only**. Future automatic
-  segmentation (Cellpose/StarDist/SAM) is planned as a **Python sidecar**
-  spawned from Electron main, returning GeoJSON into the existing segmentation
-  pipeline — it will do its own preprocessing and **must not** reuse this JS
-  morphology. Live per-tile filters stay in JS; on-demand whole-region
-  model work belongs in Python.
+- This morphology is intentionally **view-only and JS-only**. Smart
+  segmentation has its own raw-pixel preprocessing path and **must not** reuse
+  downcast, contrast, morphology, threshold, grayscale, or inversion output.
+  Live per-tile filters stay in JS; on-demand model work belongs in Python.
+
+### Click-based smart segmentation
+
+Introduced in commit `2402f0a3eb236eedccd45bc8f533ff9e2f5fb867`.
+
+The Smart Segment annotation tool creates one editable polygon from one click;
+it does **not** segment the whole WSI. It supports explicit **Nucleus** and
+**Clump / Organoid** modes and a single source-channel selector.
+
+The request path crosses all three process boundaries:
+
+1. `LowDprViewer.tsx` reports the click in level-0 image coordinates.
+2. `Pane.tsx` uses `lib/smartSegmentationCrop.ts` to read a bounded crop from
+   `image.loader[0]` (the original loader, never `processingInputLoader` or
+   `activeLoader`). Metadata-aware fields are ~128 µm for nuclei and ~1 mm for
+   clumps, with 512/2048-pixel fallbacks. Edge-touching masks retry with a
+   larger crop up to twice. Source crops are capped at 4096 px, tile reads are
+   concurrency-limited, and model input is downsampled to at most 1024 px while
+   retaining the source-coordinate transform.
+3. `lib/smartSegmentation.ts` invokes Electron IPC with typed raw pixel bytes.
+   A renderer-global lock prevents concurrent clicks across panes; per-pane
+   generation/abort refs discard stale results after image replacement, close,
+   or pane destruction.
+4. `electron/smartSegmentation.ts` validates and globally serializes requests,
+   owns one persistent sidecar process, and communicates through
+   length-prefixed stdin/stdout frames. Never send the WSI path to Python and
+   do not replace this transport with a localhost server.
+5. `sidecar/smart_segmentation_sidecar.py` robustly normalizes the selected
+   channel, replicates it to RGB, runs the selected SAM checkpoint with one
+   positive point, and chooses the highest-score mask containing the click. The
+   default is microscopy-tuned micro-sam `vit_b_lm`; imported SAM/micro-sam
+   ViT-B, ViT-L, and ViT-H checkpoints are also supported. It keeps only the
+   clicked connected component, rejects empty/tiny/implausibly large or
+   truncated masks, extracts and simplifies the exterior contour, and maps it
+   back to source crop coordinates. MPS is preferred with CPU fallback.
+
+The returned geometry is committed immediately as a normal `tool: "polygon"`
+ROI named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
+quantification, cross-pane copy, and GeoJSON export use the existing annotation
+pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
+must remain a polygon. Optional provenance (`mode`, source channel, model,
+score, generation time, crop attempts) is preserved in GeoJSON; polygon holes
+are intentionally omitted because the editor supports one exterior ring.
+
+#### Model and sidecar lifecycle
+
+- v1 packaging is macOS Apple Silicon only. `sidecar/build-macos-arm64.sh`
+  uses `uv` to provision pinned CPython 3.11.9, installs the pinned
+  dependencies, and creates a PyInstaller `onedir` artifact. Electron Builder
+  includes it through `extraResources`; `.venv`, `build`, and `dist` stay
+  untracked.
+- The runtime is bundled but model weights are not. On the first click without
+  a valid cached model, Electron displays a native consent dialog containing
+  the exact BioImage.IO download URL. No network request starts before the user
+  chooses **Download Model**.
+- The checkpoint is stored under `app.getPath("userData")/models`. Its official
+  micro-sam XXH128 is verified after download; a SHA-256 manifest is then
+  persisted and checked on later launches. Downloads use a temporary file,
+  expose progress to the renderer, and leave no partial model after failure.
+- A valid cached model skips both consent and download. Cancel/failure remains
+  retryable from the Smart Segment controls.
+- The Smart Segment controls expose a model library. **Add checkpoint...**
+  opens a native file picker for `.pt`/`.pth` files. Electron asks the sidecar
+  to inspect the checkpoint architecture before accepting it, copies accepted
+  files into `userData/models/custom`, stores their SHA-256 in
+  `custom-models.json`, and verifies that hash on first use each launch. The
+  original user-selected path is never retained or sent with inference
+  requests. Custom checkpoints must load through PyTorch's
+  `weights_only=True`; never enable pickle fallback for user files. Custom
+  models can be selected per pane and removed; changing the selected model
+  restarts the persistent sidecar because one process owns one loaded model.
+- Do not imply arbitrary model compatibility in the UI or docs. The current
+  sidecar uses Meta's `segment_anything` registry and accepts only SAM-shaped
+  ViT-B, ViT-L, and ViT-H checkpoints. MobileSAM/ViT-T, SAM 2, Cellpose, and
+  architecture-specific custom Python code need separate runtime support.
+- Keep timing logs for model cold load, crop extraction, embedding, inference,
+  model total, and total click latency; these are the manual performance
+  diagnostics for Apple Silicon.
+- **The sidecar's memory footprint is GPU, not CPU — don't chase a Python
+  "leak."** The ~4 GB you see in Activity Monitor during/after a click is the
+  **MPS Metal driver pool** in unified memory; `ps` RSS tops out at ~350–800 MB.
+  Measured profile: ~750 MB CPU + ~400 MB driver after model load → the ViT-B
+  image encoder in `predictor.set_image` balloons the driver pool to **~3.7 GB**
+  → `torch.mps.empty_cache()` returns it to **~400 MB**. The sidecar therefore
+  reclaims after **every** request — `predictor.reset_image()` + `gc.collect()`
+  + `torch.mps.empty_cache()` in a `finally` so it runs on success, error, and
+  the MPS→CPU fallback alike — plus `del state; gc.collect()` after
+  `load_state_dict` so the fresh model and the checkpoint state dict aren't both
+  resident during `model.to(device)`. This lowers the **idle** footprint (4 GB →
+  ~1.1 GB between clicks) but **not** the ~3.7 GB inference **peak**, which is
+  the encoder's fixed 1024² working set — only a smaller backbone (`vit_t_lm`)
+  cuts the peak.
+- The per-request `empty_cache()` is **free only because clicks are
+  interactive**, and that's load-bearing: a click is ~700 ms of GPU compute,
+  re-growing the pool on the next click is sub-millisecond and pipelines with
+  that compute (unified memory, no host→device copy), and the free itself runs
+  after the result is sent. The caching allocator only earns its keep under
+  high-frequency alloc churn — **if you ever batch many crops back-to-back, do
+  not free per crop**; keep the pool warm and call `empty_cache()` once at the
+  end. (Dev gotcha: the app spawns the prebuilt `sidecar/dist/` bundle, so
+  changes to `smart_segmentation_sidecar.py` need `npm run build:sidecar` — or
+  point `SMART_SEGMENTATION_SIDECAR` at the `.venv` python + source — before
+  they take effect.)
 
 ### Segmentation pipeline (`lib/geojson.ts` + `types.ts`)
 

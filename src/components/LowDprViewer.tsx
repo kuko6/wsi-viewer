@@ -21,6 +21,8 @@ import {
 } from 'deck.gl'
 import type { Layer } from 'deck.gl'
 import type {
+  ActiveAnnotationTool,
+  AnnotationFillMode,
   AnnotationPoint,
   AnnotationTool,
   FreehandRoiAnnotation,
@@ -292,11 +294,14 @@ export function LowDprViewer(props: {
   pickedSegmentation: PickedSegmentation | null
   rois: FreehandRoiAnnotation[]
   selectedRoiId: string | null
-  annotationTool: AnnotationTool | null
+  annotationFillMode: AnnotationFillMode
+  annotationTool: ActiveAnnotationTool | null
+  smartSegmentationBusy: boolean
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
   onPickFeature?: (picked: PickedSegmentation | null) => void
   onCreateRoi?: (points: AnnotationPoint[], tool: AnnotationTool) => void
+  onSmartSegment?: (point: AnnotationPoint) => void
   onUpdateRoiPoints?: (id: string, points: AnnotationPoint[]) => void
   onCommitRoiEdit?: (previous: FreehandRoiAnnotation) => void
   onSelectRoi?: (id: string | null) => void
@@ -310,6 +315,8 @@ export function LowDprViewer(props: {
     annotationTool,
     loader,
     onCreateRoi,
+    onSmartSegment,
+    smartSegmentationBusy,
     onUpdateRoiPoints,
     onCommitRoiEdit,
   } = props
@@ -420,7 +427,13 @@ export function LowDprViewer(props: {
   const handleAnnotationDragStart = useCallback(
     (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
       if (isRightButtonEvent(event.srcEvent)) return
-      if (editingHandleRef.current || !annotationTool || annotationTool === 'polygon' || !loader) return
+      if (
+        editingHandleRef.current ||
+        !annotationTool ||
+        annotationTool === 'polygon' ||
+        annotationTool === 'smart' ||
+        !loader
+      ) return
       const point = validPoint(info.coordinate)
       if (!point) return
       event.srcEvent?.preventDefault()
@@ -435,7 +448,12 @@ export function LowDprViewer(props: {
   const handleAnnotationDrag = useCallback(
     (info: { coordinate?: number[] | null }, event: { srcEvent?: Event }) => {
       if (isRightButtonEvent(event.srcEvent)) return
-      if (!drawingRef.current || !annotationTool || annotationTool === 'polygon') return
+      if (
+        !drawingRef.current ||
+        !annotationTool ||
+        annotationTool === 'polygon' ||
+        annotationTool === 'smart'
+      ) return
       event.srcEvent?.preventDefault()
       if (annotationTool === 'freehand') {
         appendDraftPoint(info.coordinate)
@@ -459,7 +477,11 @@ export function LowDprViewer(props: {
       event.srcEvent?.preventDefault()
       if (annotationTool === 'freehand') {
         appendDraftPoint(info.coordinate)
-      } else if (annotationTool && annotationTool !== 'polygon') {
+      } else if (
+        annotationTool &&
+        annotationTool !== 'polygon' &&
+        annotationTool !== 'smart'
+      ) {
         const start = draftStartRef.current
         const end = validPoint(info.coordinate)
         if (start && end) {
@@ -474,7 +496,13 @@ export function LowDprViewer(props: {
       const completed = draftRef.current
       draftRef.current = []
       setDraftPoints([])
-      if (completed.length >= 3 && annotationTool) onCreateRoi?.(completed, annotationTool)
+      if (
+        completed.length >= 3 &&
+        annotationTool &&
+        annotationTool !== 'smart'
+      ) {
+        onCreateRoi?.(completed, annotationTool)
+      }
     },
     [annotationTool, appendDraftPoint, onCreateRoi],
   )
@@ -1039,6 +1067,11 @@ export function LowDprViewer(props: {
           },
         }
       })
+      // In 'outline' mode we drop the translucent fill entirely; the selection
+      // highlight then reads purely from the thicker, brighter stroke. Picking is
+      // JS point-in-polygon (pickable:false), so clicking inside still works
+      // regardless of whether the polygon is filled.
+      const annotationsFilled = props.annotationFillMode === 'filled'
       layers.push(
         new GeoJsonLayer({
           id: `geojson-freehand-rois-#${DETAIL_VIEW_ID}#`,
@@ -1046,7 +1079,7 @@ export function LowDprViewer(props: {
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           stroked: true,
-          filled: true,
+          filled: annotationsFilled,
           lineWidthUnits: 'pixels',
           lineWidthMinPixels: 1,
           getLineWidth: ((feature: RoiFeature) =>
@@ -1108,7 +1141,10 @@ export function LowDprViewer(props: {
     }
     if (draftPoints.length > 1) {
       const draftPath =
-        annotationTool && annotationTool !== 'freehand' && draftPoints.length > 2
+        annotationTool &&
+        annotationTool !== 'freehand' &&
+        annotationTool !== 'smart' &&
+        draftPoints.length > 2
           ? [...draftPoints, draftPoints[0]]
           : draftPoints
       layers.push(
@@ -1156,6 +1192,7 @@ export function LowDprViewer(props: {
     props.loader,
     props.rois,
     props.selectedRoiId,
+    props.annotationFillMode,
     draftPoints,
     annotationTool,
     vertexHandles,
@@ -1176,6 +1213,18 @@ export function LowDprViewer(props: {
   // against the precomputed bbox/ring index, so clicks anywhere inside the
   // polygon area count — not just on the visible 1px stroke.
   const onDeckClick = useMemo(() => {
+    if (annotationTool === 'smart') {
+      return (
+        info: { coordinate?: number[] | null },
+        event?: { srcEvent?: MouseEvent },
+      ) => {
+        if (isRightButtonEvent(event?.srcEvent) || smartSegmentationBusy) return
+        const point = validPoint(info.coordinate)
+        if (!point || !loader) return
+        event?.srcEvent?.preventDefault()
+        onSmartSegment?.(point)
+      }
+    }
     if (annotationTool === 'polygon') {
       return (
         info: { coordinate?: number[] | null },
@@ -1275,6 +1324,8 @@ export function LowDprViewer(props: {
     props.rois,
     props.selectedRoiId,
     props.onSelectRoi,
+    onSmartSegment,
+    smartSegmentationBusy,
     annotationTool,
     loader,
     finishPolygonDraft,
@@ -1340,15 +1391,21 @@ export function LowDprViewer(props: {
           layers: overlayLayers,
           onClick: onDeckClick,
           onDragStart:
-            annotationTool && annotationTool !== 'polygon'
+            annotationTool &&
+            annotationTool !== 'polygon' &&
+            annotationTool !== 'smart'
               ? handleAnnotationDragStart
               : undefined,
           onDrag:
-            annotationTool && annotationTool !== 'polygon'
+            annotationTool &&
+            annotationTool !== 'polygon' &&
+            annotationTool !== 'smart'
               ? handleAnnotationDrag
               : undefined,
           onDragEnd:
-            annotationTool && annotationTool !== 'polygon'
+            annotationTool &&
+            annotationTool !== 'polygon' &&
+            annotationTool !== 'smart'
               ? handleAnnotationDragEnd
               : undefined,
           // NB: VivViewer hardcodes deck's `getCursor` *after* spreading

@@ -14,6 +14,23 @@ export type LoadedImage = {
 export type AnnotationPoint = [number, number]
 
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
+export type ActiveAnnotationTool = AnnotationTool | 'smart'
+export type SmartSegmentationMode = 'nucleus' | 'cluster'
+
+// Whether manual ROI annotations render as just an outline or as a translucent
+// filled polygon (still with an outline). Mirrors SegmentationFillMode but kept
+// separate so the two overlays can be toggled independently.
+export type AnnotationFillMode = 'outline' | 'filled'
+
+export type SmartSegmentationProvenance = {
+  mode: SmartSegmentationMode
+  channelIndex: number
+  channelName: string
+  model: string
+  score: number
+  generationTimeMs: number
+  cropAttempts: number
+}
 
 export type RoiBoundingBox = {
   minX: number
@@ -68,6 +85,7 @@ export type FreehandRoiAnnotation = {
   color: [number, number, number]
   createdAt: number
   quantification: RoiQuantification
+  smartSegmentation?: SmartSegmentationProvenance
 }
 
 export type SegmentationProperties = {

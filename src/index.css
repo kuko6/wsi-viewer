@@ -47,6 +47,10 @@ html, body, #root {
 .pane.annotating canvas#deckgl-overlay:active {
   cursor: crosshair !important;
 }
+.pane.smart-segmentation-busy canvas#deckgl-overlay,
+.pane.smart-segmentation-busy canvas#deckgl-overlay:active {
+  cursor: progress !important;
+}
 .viewer-interaction-shell.right-button-panning,
 .viewer-interaction-shell.right-button-panning *,
 .viewer-interaction-shell.right-button-panning canvas#deckgl-overlay,
@@ -386,6 +390,68 @@ html, body, #root {
   border-color: rgba(74, 222, 128, 0.7);
   background: rgba(74, 222, 128, 0.14);
   color: #f4fff7;
+}
+
+.smart-segmentation-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid #333;
+  border-radius: 5px;
+  background: #151515;
+}
+
+.smart-segmentation-controls label {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  color: #bbb;
+  font-size: 0.72rem;
+}
+
+.smart-segmentation-controls select {
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #202020;
+  color: #eee;
+  font: inherit;
+}
+
+.smart-segmentation-model-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.smart-segmentation-hint,
+.smart-segmentation-status,
+.smart-segmentation-error {
+  color: #999;
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.smart-segmentation-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #ddd;
+}
+
+.smart-segmentation-status progress {
+  width: 100%;
+}
+
+.smart-segmentation-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #fca5a5;
 }
 
 .annotations-toggle {

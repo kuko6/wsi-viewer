@@ -10,6 +10,14 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+sidecar/.venv
+sidecar/build
+sidecar/dist
+
+# Python bytecode (regenerated; version/machine-specific — never commit)
+__pycache__/
+*.py[cod]
+
 *.local
 
 # Editor directories and files
