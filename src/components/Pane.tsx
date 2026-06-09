@@ -19,7 +19,7 @@ import type {
 } from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
-import { loadAnyTiff, type TiffSource } from '../lib/loaders'
+import { loadImage, type ImageSource } from '../lib/loaders'
 import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
 import {
   buildGeoJsonSegmentation,
@@ -215,7 +215,7 @@ export function Pane(props: {
   isActive: boolean
   showActive: boolean
   onActivate: () => void
-  pendingFile?: TiffSource
+  pendingFile?: ImageSource
   pendingSegmentationFile?: SegmentationSource
   // One-shot list of annotations copied here from another pane (see App's
   // copyRoisToOtherPanes); consumed and cleared via onPendingRoisConsumed.
@@ -593,9 +593,15 @@ export function Pane(props: {
     setSelections(newSelections)
     setColors(newColors)
     setContrastLimits(newContrastLimits)
-    setChannelsVisible(Array.from({ length: sizeC }, (_, i) => i === 0))
-    // Start with just channel 0 in a slot — the only one initially visible.
-    setLoadedChannels([0])
+    const isRgb =
+      sizeC === 3 &&
+      ['Red', 'Green', 'Blue'].every(
+        (name, index) => meta?.Pixels?.Channels?.[index]?.Name === name,
+      )
+    setChannelsVisible(Array.from({ length: sizeC }, (_, i) => isRgb || i === 0))
+    // RGB inputs are represented as three Viv intensity channels. Loading and
+    // showing all slots reproduces the source image on first render.
+    setLoadedChannels(isRgb ? [0, 1, 2] : [0])
     setRenderTime(null)
     setMorphologyStack([])
     setMorphologyPreview(null)
@@ -654,7 +660,7 @@ export function Pane(props: {
     flushSync(() => setImage(null))
   }, [setImage])
 
-  const loadFile = async (source: TiffSource) => {
+  const loadFile = async (source: ImageSource) => {
     const loadGeneration = ++loadGenerationRef.current
     setIsLoading(true)
     setError(null)
@@ -663,7 +669,7 @@ export function Pane(props: {
     const start = performance.now()
     const displayName = source instanceof File ? source.name : source.name
     try {
-      const result = await loadAnyTiff(source)
+      const result = await loadImage(source)
       const t = performance.now() - start
       const loaded = {
         loader: result.data,
@@ -2246,15 +2252,21 @@ export function Pane(props: {
       {!hasImage && !replacing && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
-          <p>Drag and drop OME-TIFF / plain TIFF images, optionally with GeoJSON segmentation</p>
+          <p>Drag and drop TIFF, PNG, SVS, SCN, or OME-Zarr images, optionally with GeoJSON segmentation</p>
           <button className="btn" onClick={() => fileInputRef.current?.click()}>
             Or choose files
+          </button>
+          <button
+            className="btn"
+            onClick={() => window.ipcRenderer.send('image:pick-zarr')}
+          >
+            Choose OME-Zarr folder
           </button>
           <input
             ref={fileInputRef}
             className="file-input"
             type="file"
-            accept=".tif,.tiff,.ome.tif,.ome.tiff,.geojson,.json"
+            accept=".tif,.tiff,.ome.tif,.ome.tiff,.png,.svs,.scn,.geojson,.json"
             multiple
             onChange={(e) => {
               const files = Array.from(e.target.files ?? [])

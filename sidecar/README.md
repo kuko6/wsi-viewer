@@ -28,3 +28,9 @@ checkpoints are copied into `userData/models/custom`, hashed, and selected from
 the Smart Segment controls, so the original file can be moved or deleted.
 Imported files must load through PyTorch's safe `weights_only=True` path; the
 legacy pickle fallback is reserved for the checksum-pinned built-in model.
+
+The same build command also produces the separate `open-slide` executable.
+That process owns native OpenSlide handles for `.svs` and `.scn` files and
+returns requested RGB channel tiles to Electron. It is intentionally separate
+from smart segmentation so model restarts and GPU cleanup cannot interrupt
+image tile I/O.

@@ -149,6 +149,8 @@ function exportFileName(imageName?: string): string {
   const base = (imageName ?? 'annotations')
     .replace(/\.ome\.tiff?$/i, '')
     .replace(/\.tiff?$/i, '')
+    .replace(/\.ome\.zarr$/i, '')
+    .replace(/\.(?:png|svs|scn)$/i, '')
   return `${base || 'annotations'}-annotations.geojson`
 }
 

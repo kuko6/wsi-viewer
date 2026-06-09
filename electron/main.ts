@@ -9,13 +9,19 @@ import {
 } from "electron";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import {
   disposeSmartSegmentation,
   registerSmartSegmentationIpc,
 } from "./smartSegmentation";
+import {
+  disposeOpenSlide,
+  handleOpenSlideProtocol,
+  registerOpenSlideIpc,
+} from "./openSlide";
 
 // Must be called before app.whenReady, hence top-level. The privileges let
 // the renderer hit viv-file:// URLs through fetch() and GeoTIFF.js's Range
@@ -24,6 +30,28 @@ import {
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "viv-file",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+  {
+    scheme: "viv-zarr",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+  {
+    scheme: "viv-openslide",
     privileges: {
       standard: true,
       secure: true,
@@ -106,8 +134,8 @@ let menuState: RendererMenuState = {
 };
 
 const IMAGE_FILTERS = [{
-  name: "TIFF / OME-TIFF",
-  extensions: ["tif", "tiff", "ome.tif", "ome.tiff"],
+  name: "Microscopy images",
+  extensions: ["tif", "tiff", "ome.tif", "ome.tiff", "png", "svs", "scn"],
 }];
 const SEGMENTATION_FILTERS = [{
   name: "GeoJSON",
@@ -119,6 +147,16 @@ async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   const result = await dialog.showOpenDialog(win, {
     properties: ["openFile"],
     filters,
+  });
+  if (result.canceled || result.filePaths.length === 0) return;
+  win.webContents.send(channel, result.filePaths[0]);
+}
+
+async function pickDirectoryAndSend(channel: string) {
+  if (!win) return;
+  const result = await dialog.showOpenDialog(win, {
+    properties: ["openDirectory"],
+    title: "Open OME-Zarr Dataset",
   });
   if (result.canceled || result.filePaths.length === 0) return;
   win.webContents.send(channel, result.filePaths[0]);
@@ -188,6 +226,10 @@ function buildMenu() {
         label: "Open Image…",
         accelerator: "CmdOrCtrl+O",
         click: () => pickAndSend("menu:open-image", IMAGE_FILTERS),
+      },
+      {
+        label: "Open OME-Zarr Dataset…",
+        click: () => pickDirectoryAndSend("menu:open-image"),
       },
       {
         label: "Open Segmentation…",
@@ -468,6 +510,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   disposeSmartSegmentation();
+  disposeOpenSlide();
 });
 
 app.on("activate", () => {
@@ -478,6 +521,63 @@ app.on("activate", () => {
 
 app.whenReady().then(() => {
   registerSmartSegmentationIpc();
+  registerOpenSlideIpc();
+  const zarrRoots = new Map<string, string>();
+  ipcMain.removeHandler("image:register-zarr");
+  ipcMain.removeHandler("image:release-zarr");
+  ipcMain.handle("image:register-zarr", async (_event, rootPath: unknown) => {
+    if (typeof rootPath !== "string" || !path.isAbsolute(rootPath)) {
+      throw new Error("OME-Zarr path must be absolute");
+    }
+    const resolved = await realpath(rootPath);
+    const info = await stat(resolved);
+    if (!info.isDirectory()) throw new Error("OME-Zarr dataset must be a directory");
+    const lower = path.basename(resolved).toLowerCase();
+    if (!lower.endsWith(".zarr")) {
+      throw new Error("Selected directory must end in .zarr");
+    }
+    const id = randomUUID();
+    zarrRoots.set(id, resolved);
+    return { id, url: `viv-zarr://${id}/` };
+  });
+  ipcMain.handle("image:release-zarr", (_event, id: unknown) => {
+    if (typeof id === "string") zarrRoots.delete(id);
+  });
+  ipcMain.removeAllListeners("image:pick-zarr");
+  ipcMain.on("image:pick-zarr", () => {
+    void pickDirectoryAndSend("menu:open-image");
+  });
+  protocol.handle("viv-zarr", async (request) => {
+    try {
+      const url = new URL(request.url);
+      const root = zarrRoots.get(url.host);
+      if (!root) return new Response("OME-Zarr dataset is no longer open", { status: 404 });
+      const relativePath = decodeURIComponent(url.pathname.slice(1));
+      const candidate = path.resolve(root, relativePath);
+      if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+        return new Response("Invalid OME-Zarr path", { status: 403 });
+      }
+      const resolved = await realpath(candidate);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        return new Response("OME-Zarr symlink escapes the selected dataset", { status: 403 });
+      }
+      const info = await stat(resolved);
+      if (!info.isFile()) return new Response("Not found", { status: 404 });
+      return new Response(
+        Readable.toWeb(createReadStream(resolved)) as ReadableStream,
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(info.size),
+          },
+        },
+      );
+    } catch {
+      return new Response("Not found", { status: 404 });
+    }
+  });
+  protocol.handle("viv-openslide", handleOpenSlideProtocol);
   protocol.handle("viv-file", async (request) => {
     // Stream the file straight off disk, honoring Range requests so
     // GeoTIFF.js / loadOmeTiff lazily pull only the bytes they need (IFDs +

@@ -40,11 +40,13 @@ fi
 if command -v uv >/dev/null 2>&1; then
   uv pip install \
     --python "${VENV_DIR}/bin/python" \
-    -r "${SCRIPT_DIR}/requirements-macos-arm64.txt"
+    -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
+    -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
 else
   "${VENV_DIR}/bin/python" -m pip install --upgrade pip
   "${VENV_DIR}/bin/python" -m pip install \
-    -r "${SCRIPT_DIR}/requirements-macos-arm64.txt"
+    -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
+    -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
 fi
 
 cd "${PROJECT_DIR}"
@@ -54,3 +56,9 @@ cd "${PROJECT_DIR}"
   --distpath "${SCRIPT_DIR}/dist" \
   --workpath "${SCRIPT_DIR}/build" \
   "${SCRIPT_DIR}/smart-segmentation.spec"
+"${VENV_DIR}/bin/pyinstaller" \
+  --noconfirm \
+  --clean \
+  --distpath "${SCRIPT_DIR}/dist" \
+  --workpath "${SCRIPT_DIR}/build" \
+  "${SCRIPT_DIR}/open-slide.spec"
