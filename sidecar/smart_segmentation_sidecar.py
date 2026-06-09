@@ -309,6 +309,14 @@ class PredictorRuntime:
         rgb = np.repeat(normalized[..., None], 3, axis=2)
         normalize_ms = (time.perf_counter() - normalize_started) * 1000
 
+        if header.get("method", "click") == "area":
+            return self._segment_area(
+                header,
+                rgb,
+                normalize_ms,
+                total_started,
+            )
+
         embedding_started = time.perf_counter()
         with self._torch.inference_mode():
             self.predictor.set_image(rgb)
@@ -357,8 +365,7 @@ class PredictorRuntime:
             postprocess_ms = (time.perf_counter() - postprocess_started) * 1000
             return {
                 "type": "result",
-                "polygon": [],
-                "score": float(scores[best]),
+                "polygons": [],
                 "model": self.model_name,
                 "device": self.device,
                 "needsLargerCrop": True,
@@ -392,14 +399,135 @@ class PredictorRuntime:
         postprocess_ms = (time.perf_counter() - postprocess_started) * 1000
         return {
             "type": "result",
-            "polygon": polygon,
-            "score": float(scores[best]),
+            "polygons": [{"points": polygon, "score": float(scores[best])}],
             "model": self.model_name,
             "device": self.device,
             "needsLargerCrop": False,
             "timings": {
                 "normalizeMs": normalize_ms,
                 "embeddingMs": embedding_ms,
+                "inferenceMs": inference_ms,
+                "postprocessMs": postprocess_ms,
+                "totalMs": (time.perf_counter() - total_started) * 1000,
+            },
+        }
+
+    def _segment_area(
+        self,
+        header: dict[str, Any],
+        rgb: Any,
+        normalize_ms: float,
+        total_started: float,
+    ) -> dict[str, Any]:
+        import numpy as np
+        from scipy import ndimage
+        from segment_anything import SamAutomaticMaskGenerator
+        from segment_anything.utils.amg import rle_to_mask
+        from skimage.measure import approximate_polygon, find_contours
+
+        mode = str(header["mode"])
+        # AutomaticMaskGenerator reuses one image embedding for a grid of point
+        # prompts and performs SAM's built-in quality filtering and NMS. RLE
+        # output matters here: retaining hundreds of 1024-square boolean masks
+        # at once can otherwise add hundreds of MiB to the request peak.
+        generator = SamAutomaticMaskGenerator(
+            self.predictor.model,
+            points_per_side=32 if mode == "nucleus" else 20,
+            points_per_batch=32,
+            pred_iou_thresh=0.78 if mode == "nucleus" else 0.82,
+            stability_score_thresh=0.86,
+            stability_score_offset=1.0,
+            box_nms_thresh=0.7,
+            crop_n_layers=0,
+            min_mask_region_area=0,
+            output_mode="uncompressed_rle",
+        )
+        # Meta SAM's numpy coordinate transform explicitly uses `astype(float)`,
+        # which is float64. AutomaticMaskGenerator then moves that array to the
+        # predictor device without specifying a dtype; MPS rejects float64
+        # tensors. Keep this patch instance-local and cast only the transformed
+        # prompt grid that is about to cross onto the model device.
+        apply_coords = generator.predictor.transform.apply_coords
+
+        def apply_coords_float32(
+            coords: Any,
+            original_size: Any,
+        ) -> Any:
+            return apply_coords(coords, original_size).astype(
+                np.float32,
+                copy=False,
+            )
+
+        generator.predictor.transform.apply_coords = apply_coords_float32
+        inference_started = time.perf_counter()
+        with self._torch.inference_mode():
+            generated = generator.generate(rgb)
+        inference_ms = (time.perf_counter() - inference_started) * 1000
+
+        postprocess_started = time.perf_counter()
+        height, width = rgb.shape[:2]
+        min_area = 12 if mode == "nucleus" else 64
+        max_area = width * height * (0.20 if mode == "nucleus" else 0.85)
+        tolerance = 1.0 if mode == "nucleus" else 2.0
+        scale_x = float(header["sourceScaleX"])
+        scale_y = float(header["sourceScaleY"])
+        polygons: list[dict[str, Any]] = []
+        for candidate in generated:
+            mask = rle_to_mask(candidate["segmentation"])
+            if (
+                mask[0, :].any()
+                or mask[-1, :].any()
+                or mask[:, 0].any()
+                or mask[:, -1].any()
+            ):
+                continue
+            labels, count = ndimage.label(
+                mask,
+                structure=np.ones((3, 3), dtype=np.uint8),
+            )
+            if count == 0:
+                continue
+            component_sizes = np.bincount(labels.ravel())
+            component_sizes[0] = 0
+            component_id = int(component_sizes.argmax())
+            area = int(component_sizes[component_id])
+            if area < min_area or area > max_area:
+                continue
+            component = labels == component_id
+            contours = find_contours(component.astype(np.uint8), 0.5)
+            if not contours:
+                continue
+            contour = approximate_polygon(max(contours, key=len), tolerance)
+            if len(contour) > 1 and np.allclose(contour[0], contour[-1]):
+                contour = contour[:-1]
+            if len(contour) < 3:
+                continue
+            points = [
+                [float(column * scale_x), float(row * scale_y)]
+                for row, column in contour
+            ]
+            polygons.append(
+                {
+                    "points": points,
+                    "score": float(candidate["predicted_iou"]),
+                    "sortY": float(candidate["bbox"][1]),
+                    "sortX": float(candidate["bbox"][0]),
+                }
+            )
+        polygons.sort(key=lambda polygon: (polygon["sortY"], polygon["sortX"]))
+        for polygon in polygons:
+            polygon.pop("sortY")
+            polygon.pop("sortX")
+        postprocess_ms = (time.perf_counter() - postprocess_started) * 1000
+        return {
+            "type": "result",
+            "polygons": polygons[:1000],
+            "model": self.model_name,
+            "device": self.device,
+            "needsLargerCrop": False,
+            "timings": {
+                "normalizeMs": normalize_ms,
+                "embeddingMs": 0.0,
                 "inferenceMs": inference_ms,
                 "postprocessMs": postprocess_ms,
                 "totalMs": (time.perf_counter() - total_started) * 1000,

@@ -460,6 +460,9 @@ function validateRequest(request, pixels) {
   if (!request.modelId || typeof request.modelId !== "string") {
     throw new Error("Smart segmentation request is missing a model");
   }
+  if (request.method !== "click" && request.method !== "area") {
+    throw new Error("Smart segmentation method is invalid");
+  }
   if (request.mode !== "nucleus" && request.mode !== "cluster") {
     throw new Error("Smart segmentation target mode is invalid");
   }
@@ -480,8 +483,10 @@ function validateRequest(request, pixels) {
       `Smart segmentation pixel buffer has ${pixels.byteLength} bytes; expected ${expectedBytes}`
     );
   }
-  if (!Number.isFinite(request.clickX) || !Number.isFinite(request.clickY) || request.clickX < 0 || request.clickY < 0 || request.clickX >= request.width || request.clickY >= request.height) {
-    throw new Error("Smart segmentation click is outside the crop");
+  if (request.method === "click") {
+    if (!Number.isFinite(request.clickX) || !Number.isFinite(request.clickY) || request.clickX < 0 || request.clickY < 0 || request.clickX >= request.width || request.clickY >= request.height) {
+      throw new Error("Smart segmentation click is outside the crop");
+    }
   }
   if (!Number.isFinite(request.sourceScaleX) || !Number.isFinite(request.sourceScaleY) || request.sourceScaleX <= 0 || request.sourceScaleY <= 0) {
     throw new Error("Smart segmentation crop scale is invalid");
@@ -556,13 +561,13 @@ class SidecarClient {
     const header = Buffer.from(JSON.stringify({
       type: "segment",
       requestId: request.requestId,
+      method: request.method,
       mode: request.mode,
       channelIndex: request.channelIndex,
       width: request.width,
       height: request.height,
       dtype: request.dtype,
-      clickX: request.clickX,
-      clickY: request.clickY,
+      ...request.method === "click" ? { clickX: request.clickX, clickY: request.clickY } : {},
       sourceScaleX: request.sourceScaleX,
       sourceScaleY: request.sourceScaleY,
       attempt: request.attempt,
@@ -716,12 +721,11 @@ function registerSmartSegmentationIpc() {
         });
         sendStatus(event.sender, request.requestId, {
           stage: "running-inference",
-          message: "Segmenting clicked object..."
+          message: request.method === "area" ? "Segmenting objects in selected area..." : "Segmenting clicked object..."
         });
         const result = await sidecar.segment(request, pixels);
         return {
-          polygon: result.polygon,
-          score: result.score,
+          polygons: result.polygons,
           model: result.model,
           device: result.device,
           needsLargerCrop: result.needsLargerCrop,

@@ -50,8 +50,8 @@ export type SmartSegmentationCrop = {
   height: number
   originX: number
   originY: number
-  clickX: number
-  clickY: number
+  clickX?: number
+  clickY?: number
   sourceScaleX: number
   sourceScaleY: number
   reachedImageBoundary: boolean
@@ -197,50 +197,90 @@ function resizePixels(
   return output
 }
 
-export async function extractSmartSegmentationCrop(args: {
+type SmartSegmentationCropRequest = {
   loader: readonly unknown[]
   metadata: ImageMetadata | null | undefined
-  point: AnnotationPoint
   channelIndex: number
-  mode: SmartSegmentationMode
-  attempt: number
   signal?: AbortSignal
-}): Promise<SmartSegmentationCrop> {
-  const {
-    loader,
-    metadata,
-    point,
-    channelIndex,
-    mode,
-    attempt,
-    signal,
-  } = args
+} & (
+  | {
+      point: AnnotationPoint
+      mode: SmartSegmentationMode
+      attempt: number
+    }
+  | {
+      bounds: {
+        minX: number
+        minY: number
+        maxX: number
+        maxY: number
+      }
+    }
+)
+
+export async function extractSmartSegmentationCrop(
+  args: SmartSegmentationCropRequest,
+): Promise<SmartSegmentationCrop> {
+  const { loader, metadata, channelIndex, signal } = args
   const level = loader[0] as PixelLevel | undefined
   if (!level) throw new Error('Image has no level-0 loader')
   const shape = levelShape(level)
-  const multiplier = Math.pow(2, attempt)
-  const pixelSizeX = physicalPixelSizeMicrons(metadata, 'X')
-  const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
-  const fallback = MODE_FALLBACK_PIXELS[mode] * multiplier
-  const fieldMicrons = MODE_FIELD_MICRONS[mode] * multiplier
-  // Keep level-0 extraction bounded as well as model inference. A 4096-square
-  // uint16 crop is already 32 MiB before the 1024-pixel model downsample.
-  const desiredWidth = Math.min(
-    MAX_SOURCE_CROP_SIZE,
-    pixelSizeX ? fieldMicrons / pixelSizeX : fallback,
-  )
-  const desiredHeight = Math.min(
-    MAX_SOURCE_CROP_SIZE,
-    pixelSizeY ? fieldMicrons / pixelSizeY : fallback,
-  )
-  const startX = Math.max(0, Math.floor(point[0] - desiredWidth / 2))
-  const startY = Math.max(0, Math.floor(point[1] - desiredHeight / 2))
-  const endX = Math.min(shape.imageWidth, Math.ceil(point[0] + desiredWidth / 2))
-  const endY = Math.min(shape.imageHeight, Math.ceil(point[1] + desiredHeight / 2))
+  let point: AnnotationPoint | null = null
+  let startX: number
+  let startY: number
+  let endX: number
+  let endY: number
+  if ('bounds' in args) {
+    startX = Math.max(0, Math.floor(Math.min(args.bounds.minX, args.bounds.maxX)))
+    startY = Math.max(0, Math.floor(Math.min(args.bounds.minY, args.bounds.maxY)))
+    endX = Math.min(
+      shape.imageWidth,
+      Math.ceil(Math.max(args.bounds.minX, args.bounds.maxX)),
+    )
+    endY = Math.min(
+      shape.imageHeight,
+      Math.ceil(Math.max(args.bounds.minY, args.bounds.maxY)),
+    )
+    if (
+      endX - startX > MAX_SOURCE_CROP_SIZE ||
+      endY - startY > MAX_SOURCE_CROP_SIZE
+    ) {
+      throw new Error(
+        `Smart-segmentation areas are limited to ${MAX_SOURCE_CROP_SIZE} x ` +
+        `${MAX_SOURCE_CROP_SIZE} source pixels`,
+      )
+    }
+  } else {
+    const { mode, attempt } = args
+    point = args.point
+    const multiplier = Math.pow(2, attempt)
+    const pixelSizeX = physicalPixelSizeMicrons(metadata, 'X')
+    const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
+    const fallback = MODE_FALLBACK_PIXELS[mode] * multiplier
+    const fieldMicrons = MODE_FIELD_MICRONS[mode] * multiplier
+    // Keep level-0 extraction bounded as well as model inference. A 4096-square
+    // uint16 crop is already 32 MiB before the 1024-pixel model downsample.
+    const desiredWidth = Math.min(
+      MAX_SOURCE_CROP_SIZE,
+      pixelSizeX ? fieldMicrons / pixelSizeX : fallback,
+    )
+    const desiredHeight = Math.min(
+      MAX_SOURCE_CROP_SIZE,
+      pixelSizeY ? fieldMicrons / pixelSizeY : fallback,
+    )
+    startX = Math.max(0, Math.floor(point[0] - desiredWidth / 2))
+    startY = Math.max(0, Math.floor(point[1] - desiredHeight / 2))
+    endX = Math.min(shape.imageWidth, Math.ceil(point[0] + desiredWidth / 2))
+    endY = Math.min(shape.imageHeight, Math.ceil(point[1] + desiredHeight / 2))
+  }
   const width = endX - startX
   const height = endY - startY
   if (width <= 1 || height <= 1) {
-    throw new Error('The clicked point is outside the image')
+    throw new Error(
+      point
+        ? 'The clicked point is outside the image'
+        : 'The selected smart-segmentation area is outside the image',
+    )
   }
 
   const firstTileX = Math.floor(startX / shape.tileWidth)
@@ -342,8 +382,12 @@ export async function extractSmartSegmentationCrop(args: {
     height: modelHeight,
     originX: startX,
     originY: startY,
-    clickX: (point[0] - startX) / sourceScaleX,
-    clickY: (point[1] - startY) / sourceScaleY,
+    ...(point
+      ? {
+          clickX: (point[0] - startX) / sourceScaleX,
+          clickY: (point[1] - startY) / sourceScaleY,
+        }
+      : {}),
     sourceScaleX,
     sourceScaleY,
     reachedImageBoundary:

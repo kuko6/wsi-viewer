@@ -33,6 +33,7 @@ import type {
   SegmentationFillMode,
   SegmentationMode,
   SegmentationProperties,
+  SmartSegmentationMethod,
 } from '../types'
 import {
   buildSegmentationColorBuffer,
@@ -296,12 +297,14 @@ export function LowDprViewer(props: {
   selectedRoiId: string | null
   annotationFillMode: AnnotationFillMode
   annotationTool: ActiveAnnotationTool | null
+  smartSegmentationMethod: SmartSegmentationMethod
   smartSegmentationBusy: boolean
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
   onPickFeature?: (picked: PickedSegmentation | null) => void
   onCreateRoi?: (points: AnnotationPoint[], tool: AnnotationTool) => void
   onSmartSegment?: (point: AnnotationPoint) => void
+  onSmartSegmentArea?: (points: AnnotationPoint[]) => void
   onUpdateRoiPoints?: (id: string, points: AnnotationPoint[]) => void
   onCommitRoiEdit?: (previous: FreehandRoiAnnotation) => void
   onSelectRoi?: (id: string | null) => void
@@ -316,6 +319,8 @@ export function LowDprViewer(props: {
     loader,
     onCreateRoi,
     onSmartSegment,
+    onSmartSegmentArea,
+    smartSegmentationMethod,
     smartSegmentationBusy,
     onUpdateRoiPoints,
     onCommitRoiEdit,
@@ -431,7 +436,8 @@ export function LowDprViewer(props: {
         editingHandleRef.current ||
         !annotationTool ||
         annotationTool === 'polygon' ||
-        annotationTool === 'smart' ||
+        (annotationTool === 'smart' && smartSegmentationMethod === 'click') ||
+        smartSegmentationBusy ||
         !loader
       ) return
       const point = validPoint(info.coordinate)
@@ -442,7 +448,7 @@ export function LowDprViewer(props: {
       draftRef.current = annotationTool === 'freehand' ? [point] : []
       setDraftPoints(annotationTool === 'freehand' ? [point] : [])
     },
-    [annotationTool, loader],
+    [annotationTool, loader, smartSegmentationBusy, smartSegmentationMethod],
   )
 
   const handleAnnotationDrag = useCallback(
@@ -452,7 +458,7 @@ export function LowDprViewer(props: {
         !drawingRef.current ||
         !annotationTool ||
         annotationTool === 'polygon' ||
-        annotationTool === 'smart'
+        (annotationTool === 'smart' && smartSegmentationMethod === 'click')
       ) return
       event.srcEvent?.preventDefault()
       if (annotationTool === 'freehand') {
@@ -463,11 +469,12 @@ export function LowDprViewer(props: {
       const end = validPoint(info.coordinate)
       if (!start || !end) return
       const shiftKey = !!(event.srcEvent && 'shiftKey' in event.srcEvent && event.srcEvent.shiftKey)
-      const next = makeShapePoints(annotationTool, start, end, shiftKey)
+      const shapeTool = annotationTool === 'smart' ? 'rectangle' : annotationTool
+      const next = makeShapePoints(shapeTool, start, end, shiftKey)
       draftRef.current = next
       setDraftPoints(next)
     },
-    [annotationTool, appendDraftPoint],
+    [annotationTool, appendDraftPoint, smartSegmentationMethod],
   )
 
   const handleAnnotationDragEnd = useCallback(
@@ -480,13 +487,14 @@ export function LowDprViewer(props: {
       } else if (
         annotationTool &&
         annotationTool !== 'polygon' &&
-        annotationTool !== 'smart'
+        (annotationTool !== 'smart' || smartSegmentationMethod === 'area')
       ) {
         const start = draftStartRef.current
         const end = validPoint(info.coordinate)
         if (start && end) {
           const shiftKey = !!(event.srcEvent && 'shiftKey' in event.srcEvent && event.srcEvent.shiftKey)
-          const next = makeShapePoints(annotationTool, start, end, shiftKey)
+          const shapeTool = annotationTool === 'smart' ? 'rectangle' : annotationTool
+          const next = makeShapePoints(shapeTool, start, end, shiftKey)
           draftRef.current = next
           setDraftPoints(next)
         }
@@ -498,13 +506,25 @@ export function LowDprViewer(props: {
       setDraftPoints([])
       if (
         completed.length >= 3 &&
+        annotationTool === 'smart' &&
+        smartSegmentationMethod === 'area'
+      ) {
+        onSmartSegmentArea?.(completed)
+      } else if (
+        completed.length >= 3 &&
         annotationTool &&
         annotationTool !== 'smart'
       ) {
         onCreateRoi?.(completed, annotationTool)
       }
     },
-    [annotationTool, appendDraftPoint, onCreateRoi],
+    [
+      annotationTool,
+      appendDraftPoint,
+      onCreateRoi,
+      onSmartSegmentArea,
+      smartSegmentationMethod,
+    ],
   )
 
   const finishPolygonDraft = useCallback(() => {
@@ -1143,7 +1163,7 @@ export function LowDprViewer(props: {
       const draftPath =
         annotationTool &&
         annotationTool !== 'freehand' &&
-        annotationTool !== 'smart' &&
+        (annotationTool !== 'smart' || smartSegmentationMethod === 'area') &&
         draftPoints.length > 2
           ? [...draftPoints, draftPoints[0]]
           : draftPoints
@@ -1195,6 +1215,7 @@ export function LowDprViewer(props: {
     props.annotationFillMode,
     draftPoints,
     annotationTool,
+    smartSegmentationMethod,
     vertexHandles,
     handleVertexDragStart,
     handleVertexDrag,
@@ -1213,7 +1234,7 @@ export function LowDprViewer(props: {
   // against the precomputed bbox/ring index, so clicks anywhere inside the
   // polygon area count — not just on the visible 1px stroke.
   const onDeckClick = useMemo(() => {
-    if (annotationTool === 'smart') {
+    if (annotationTool === 'smart' && smartSegmentationMethod === 'click') {
       return (
         info: { coordinate?: number[] | null },
         event?: { srcEvent?: MouseEvent },
@@ -1325,6 +1346,7 @@ export function LowDprViewer(props: {
     props.selectedRoiId,
     props.onSelectRoi,
     onSmartSegment,
+    smartSegmentationMethod,
     smartSegmentationBusy,
     annotationTool,
     loader,
@@ -1393,19 +1415,19 @@ export function LowDprViewer(props: {
           onDragStart:
             annotationTool &&
             annotationTool !== 'polygon' &&
-            annotationTool !== 'smart'
+            (annotationTool !== 'smart' || smartSegmentationMethod === 'area')
               ? handleAnnotationDragStart
               : undefined,
           onDrag:
             annotationTool &&
             annotationTool !== 'polygon' &&
-            annotationTool !== 'smart'
+            (annotationTool !== 'smart' || smartSegmentationMethod === 'area')
               ? handleAnnotationDrag
               : undefined,
           onDragEnd:
             annotationTool &&
             annotationTool !== 'polygon' &&
-            annotationTool !== 'smart'
+            (annotationTool !== 'smart' || smartSegmentationMethod === 'area')
               ? handleAnnotationDragEnd
               : undefined,
           // NB: VivViewer hardcodes deck's `getCursor` *after* spreading

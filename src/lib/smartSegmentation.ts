@@ -23,13 +23,14 @@ export type SmartSegmentationStatus = {
 export type SmartSegmentationRequest = {
   requestId: string
   modelId: string
+  method: 'click' | 'area'
   mode: SmartSegmentationMode
   channelIndex: number
   width: number
   height: number
   dtype: SmartSegmentationDtype
-  clickX: number
-  clickY: number
+  clickX?: number
+  clickY?: number
   sourceScaleX: number
   sourceScaleY: number
   attempt: number
@@ -51,8 +52,10 @@ export type SmartSegmentationModelImportResult = {
 }
 
 export type SmartSegmentationResponse = {
-  polygon: AnnotationPoint[]
-  score: number
+  polygons: {
+    points: AnnotationPoint[]
+    score: number
+  }[]
   model: string
   device: string
   needsLargerCrop: boolean

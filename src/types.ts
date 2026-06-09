@@ -16,6 +16,7 @@ export type AnnotationPoint = [number, number]
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
 export type ActiveAnnotationTool = AnnotationTool | 'smart'
 export type SmartSegmentationMode = 'nucleus' | 'cluster'
+export type SmartSegmentationMethod = 'click' | 'area'
 
 // Whether manual ROI annotations render as just an outline or as a translucent
 // filled polygon (still with an outline). Mirrors SegmentationFillMode but kept
@@ -24,6 +25,7 @@ export type AnnotationFillMode = 'outline' | 'filled'
 
 export type SmartSegmentationProvenance = {
   mode: SmartSegmentationMode
+  method?: SmartSegmentationMethod
   channelIndex: number
   channelName: string
   model: string

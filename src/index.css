@@ -447,11 +447,82 @@ html, body, #root {
   width: 100%;
 }
 
+.smart-segmentation-sidebar-note {
+  padding-left: 7px;
+  border-left: 2px solid rgba(74, 222, 128, 0.55);
+  color: #b7d7c0;
+}
+
 .smart-segmentation-error {
   display: flex;
   flex-direction: column;
   gap: 6px;
   color: #fca5a5;
+}
+
+.smart-segmentation-overlay {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  z-index: 25;
+  display: flex;
+  width: min(430px, calc(100% - 32px));
+  transform: translateX(-50%);
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  border-radius: 8px;
+  background: rgba(8, 18, 13, 0.92);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.smart-segmentation-spinner {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 2px solid rgba(74, 222, 128, 0.25);
+  border-top-color: #4ade80;
+  border-radius: 50%;
+  animation: smart-segmentation-spin 0.8s linear infinite;
+}
+
+.smart-segmentation-overlay-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  color: #dcfce7;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.smart-segmentation-overlay-copy strong {
+  color: #f4fff7;
+  font-size: 0.82rem;
+}
+
+.smart-segmentation-overlay-copy progress {
+  width: 100%;
+}
+
+.smart-segmentation-slow-note {
+  margin-top: 2px;
+  color: #b7d7c0;
+}
+
+@keyframes smart-segmentation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smart-segmentation-spinner {
+    animation: none;
+  }
 }
 
 .annotations-toggle {

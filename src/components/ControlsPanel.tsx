@@ -11,6 +11,7 @@ import type {
   SegmentationFillMode,
   SegmentationMode,
   SmartSegmentationMode,
+  SmartSegmentationMethod,
 } from "../types";
 import { hexToRgb, rgbToHex } from "../lib/color";
 import { getDomainMax } from "../lib/contrast";
@@ -262,11 +263,14 @@ function AnnotationsPanel(props: {
   image: LoadedImage;
   annotationTool: ActiveAnnotationTool | null;
   smartSegmentationMode: SmartSegmentationMode;
+  smartSegmentationMethod: SmartSegmentationMethod;
   smartSegmentationChannel: number;
   smartSegmentationModels: SmartSegmentationModel[];
   smartSegmentationModelId: string;
   smartSegmentationModelBusy: boolean;
   smartSegmentationBusy: boolean;
+  smartSegmentationElapsedSeconds: number;
+  smartSegmentationStartingModel: boolean;
   smartSegmentationMessage: string | null;
   smartSegmentationProgress: number | null;
   smartSegmentationError: string | null;
@@ -276,6 +280,7 @@ function AnnotationsPanel(props: {
   canCopyRoisToPanes: boolean;
   onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
   onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
+  onSetSmartSegmentationMethod: (method: SmartSegmentationMethod) => void;
   onSetSmartSegmentationChannel: (channel: number) => void;
   onSetSmartSegmentationModel: (modelId: string) => void;
   onAddSmartSegmentationModel: () => void;
@@ -292,11 +297,14 @@ function AnnotationsPanel(props: {
     image,
     annotationTool,
     smartSegmentationMode,
+    smartSegmentationMethod,
     smartSegmentationChannel,
     smartSegmentationModels,
     smartSegmentationModelId,
     smartSegmentationModelBusy,
     smartSegmentationBusy,
+    smartSegmentationElapsedSeconds,
+    smartSegmentationStartingModel,
     smartSegmentationMessage,
     smartSegmentationProgress,
     smartSegmentationError,
@@ -306,6 +314,7 @@ function AnnotationsPanel(props: {
     canCopyRoisToPanes,
     onSetAnnotationTool,
     onSetSmartSegmentationMode,
+    onSetSmartSegmentationMethod,
     onSetSmartSegmentationChannel,
     onSetSmartSegmentationModel,
     onAddSmartSegmentationModel,
@@ -348,6 +357,21 @@ function AnnotationsPanel(props: {
 
       {annotationTool === 'smart' && (
         <div className="smart-segmentation-controls">
+          <label>
+            Method
+            <select
+              value={smartSegmentationMethod}
+              disabled={smartSegmentationBusy}
+              onChange={(event) =>
+                onSetSmartSegmentationMethod(
+                  event.target.value as SmartSegmentationMethod,
+                )
+              }
+            >
+              <option value="click">Click one object</option>
+              <option value="area">Draw area (all objects)</option>
+            </select>
+          </label>
           <label>
             Target
             <select
@@ -430,11 +454,34 @@ function AnnotationsPanel(props: {
             )}
           </div>
           <div className="smart-segmentation-hint">
+            {smartSegmentationMethod === 'area'
+              ? 'Drag a rectangle up to 4096 x 4096 source pixels. Objects touching its edge are omitted.'
+              : 'Click an object to create one editable outline.'}
+          </div>
+          <div className="smart-segmentation-hint">
             Checkpoints must be SAM or micro-sam ViT-B, ViT-L, or ViT-H files.
           </div>
           {smartSegmentationBusy && (
-            <div className="smart-segmentation-status">
-              {smartSegmentationMessage ?? 'Working...'}
+            <div
+              className="smart-segmentation-status"
+              role="status"
+              aria-live="polite"
+            >
+              <span>
+                {smartSegmentationMessage ?? 'Working...'}
+                {smartSegmentationElapsedSeconds > 0 && (
+                  <span aria-hidden="true">
+                    {' '}({smartSegmentationElapsedSeconds}s)
+                  </span>
+                )}
+              </span>
+              {smartSegmentationStartingModel &&
+                smartSegmentationElapsedSeconds >= 8 && (
+                  <span className="smart-segmentation-sidebar-note">
+                    The first run after installing or updating can be
+                    considerably slower while the model initializes.
+                  </span>
+                )}
               {smartSegmentationProgress !== null && (
                 <progress value={smartSegmentationProgress} max={1} />
               )}
@@ -619,15 +666,19 @@ export function ControlsPanel(props: {
   onSetChannelContrast: (i: number, min: number, max: number) => void;
   onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
   smartSegmentationMode: SmartSegmentationMode;
+  smartSegmentationMethod: SmartSegmentationMethod;
   smartSegmentationChannel: number;
   smartSegmentationModels: SmartSegmentationModel[];
   smartSegmentationModelId: string;
   smartSegmentationModelBusy: boolean;
   smartSegmentationBusy: boolean;
+  smartSegmentationElapsedSeconds: number;
+  smartSegmentationStartingModel: boolean;
   smartSegmentationMessage: string | null;
   smartSegmentationProgress: number | null;
   smartSegmentationError: string | null;
   onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
+  onSetSmartSegmentationMethod: (method: SmartSegmentationMethod) => void;
   onSetSmartSegmentationChannel: (channel: number) => void;
   onSetSmartSegmentationModel: (modelId: string) => void;
   onAddSmartSegmentationModel: () => void;
@@ -669,11 +720,14 @@ export function ControlsPanel(props: {
     onResetHistogram,
     annotationTool,
     smartSegmentationMode,
+    smartSegmentationMethod,
     smartSegmentationChannel,
     smartSegmentationModels,
     smartSegmentationModelId,
     smartSegmentationModelBusy,
     smartSegmentationBusy,
+    smartSegmentationElapsedSeconds,
+    smartSegmentationStartingModel,
     smartSegmentationMessage,
     smartSegmentationProgress,
     smartSegmentationError,
@@ -701,6 +755,7 @@ export function ControlsPanel(props: {
     onSetChannelContrast,
     onSetAnnotationTool,
     onSetSmartSegmentationMode,
+    onSetSmartSegmentationMethod,
     onSetSmartSegmentationChannel,
     onSetSmartSegmentationModel,
     onAddSmartSegmentationModel,
@@ -858,11 +913,14 @@ export function ControlsPanel(props: {
         image={image}
         annotationTool={annotationTool}
         smartSegmentationMode={smartSegmentationMode}
+        smartSegmentationMethod={smartSegmentationMethod}
         smartSegmentationChannel={smartSegmentationChannel}
         smartSegmentationModels={smartSegmentationModels}
         smartSegmentationModelId={smartSegmentationModelId}
         smartSegmentationModelBusy={smartSegmentationModelBusy}
         smartSegmentationBusy={smartSegmentationBusy}
+        smartSegmentationElapsedSeconds={smartSegmentationElapsedSeconds}
+        smartSegmentationStartingModel={smartSegmentationStartingModel}
         smartSegmentationMessage={smartSegmentationMessage}
         smartSegmentationProgress={smartSegmentationProgress}
         smartSegmentationError={smartSegmentationError}
@@ -872,6 +930,7 @@ export function ControlsPanel(props: {
         canCopyRoisToPanes={canCopyRoisToPanes}
         onSetAnnotationTool={onSetAnnotationTool}
         onSetSmartSegmentationMode={onSetSmartSegmentationMode}
+        onSetSmartSegmentationMethod={onSetSmartSegmentationMethod}
         onSetSmartSegmentationChannel={onSetSmartSegmentationChannel}
         onSetSmartSegmentationModel={onSetSmartSegmentationModel}
         onAddSmartSegmentationModel={onAddSmartSegmentationModel}
