@@ -17,6 +17,7 @@
 //     Annotations ▸ …) target the right pane.
 
 import type { ActiveAnnotationTool } from '../types'
+import type { SnapshotExportRequest } from './viewSnapshot'
 
 type PaneMenuState = {
   hasImage: boolean
@@ -245,6 +246,9 @@ ipc?.on('menu:copy-rois-to-panes', () => {
 ipc?.on('menu:export-annotations', () => {
   target.dispatchEvent(new Event('export-annotations'))
 })
+ipc?.on('menu:export-view', (_e: unknown, request: SnapshotExportRequest) => {
+  target.dispatchEvent(new CustomEvent('export-view', { detail: request }))
+})
 
 export type MenuEventMap = {
   'open-image': string
@@ -270,6 +274,7 @@ export type MenuEventMap = {
   'open-channel-histogram': number
   'copy-rois-to-panes': void
   'export-annotations': void
+  'export-view': SnapshotExportRequest
 }
 
 export function onMenuEvent<K extends keyof MenuEventMap>(

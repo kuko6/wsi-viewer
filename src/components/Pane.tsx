@@ -64,6 +64,11 @@ import {
   type SmartSegmentationModel,
 } from '../lib/smartSegmentation'
 import { extractSmartSegmentationCrop } from '../lib/smartSegmentationCrop'
+import {
+  exportViewSnapshot,
+  type SnapshotExportRequest,
+  type SnapshotLegend,
+} from '../lib/viewSnapshot'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -345,6 +350,8 @@ export function Pane(props: {
   const [thresholdPreviewEnabled, setThresholdPreviewEnabled] = useState(false)
   const [morphologyOpen, setMorphologyOpen] = useState(false)
   const [thresholdingOpen, setThresholdingOpen] = useState(false)
+  const [pendingSnapshot, setPendingSnapshot] =
+    useState<SnapshotExportRequest | null>(null)
 
   // Recomputed only when the segmentation changes; passed to the controls so
   // the user can override individual classes. The list is sorted by count so
@@ -409,6 +416,7 @@ export function Pane(props: {
   // identity on every quantification status flip.
   const roisRef = useRef(rois)
   const selectedRoiIdRef = useRef(selectedRoiId)
+  const snapshotCapturingRef = useRef(false)
   useEffect(() => {
     roisRef.current = rois
   }, [rois])
@@ -1755,6 +1763,19 @@ export function Pane(props: {
     }))
   }, [image, channelCount])
 
+  const snapshotLegend = useMemo<SnapshotLegend>(() => {
+    const sourceChannels = image?.metadata?.Pixels?.Channels ?? []
+    return {
+      imageName: image?.fileName ?? 'Image',
+      channels: visibleChannelIndices.map((channelIndex) => ({
+        name: sourceChannels[channelIndex]?.Name ?? `Channel ${channelIndex}`,
+        color: grayscaleEnabled
+          ? [255, 255, 255]
+          : colors[channelIndex] ?? [255, 255, 255],
+      })),
+    }
+  }, [colors, grayscaleEnabled, image, visibleChannelIndices])
+
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
   // the native menu's checkmarks and enabled states stay current.
@@ -1891,6 +1912,34 @@ export function Pane(props: {
       if (!isActiveRef.current || roisRef.current.length === 0) return
       exportAnnotations()
     })
+    const offExportView = onMenuEvent('export-view', (request) => {
+      if (!isActiveRef.current || !image) return
+      if (request.includeOverlays) {
+        const canvas =
+          containerRef.current?.querySelector<HTMLCanvasElement>(
+            'canvas#deckgl-overlay',
+          )
+        if (!canvas) {
+          window.alert('The image view is not ready to export.')
+          return
+        }
+        void exportViewSnapshot(
+          canvas,
+          image.fileName,
+          request,
+          snapshotLegend,
+        ).catch((error) => {
+          console.error('view snapshot export failed:', error)
+          window.alert(
+            error instanceof Error
+              ? error.message
+              : 'The image view could not be exported.',
+          )
+        })
+        return
+      }
+      setPendingSnapshot(request)
+    })
     return () => {
       offAnnotationTool()
       offFreehand()
@@ -1902,6 +1951,7 @@ export function Pane(props: {
       offOpenChannelHistogram()
       offCopyToPanes()
       offExport()
+      offExportView()
     }
   }, [
     copyRoiHistogramCsv,
@@ -1912,8 +1962,39 @@ export function Pane(props: {
     image,
     openRoiHistogramModal,
     setAnnotationToolActive,
+    snapshotLegend,
     undoLastRoiAction,
   ])
+
+  const capturePendingSnapshot = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      if (!pendingSnapshot || !image || snapshotCapturingRef.current) return
+      snapshotCapturingRef.current = true
+      // exportViewSnapshot copies the WebGL canvas into a separate 2D canvas
+      // before its first await. Restore overlays immediately after that copy
+      // instead of leaving the live viewer bare while the save dialog is open.
+      const exportPromise = exportViewSnapshot(
+        canvas,
+        image.fileName,
+        pendingSnapshot,
+        snapshotLegend,
+      )
+      setPendingSnapshot(null)
+      void exportPromise
+        .catch((error) => {
+          console.error('view snapshot export failed:', error)
+          window.alert(
+            error instanceof Error
+              ? error.message
+              : 'The image view could not be exported.',
+          )
+        })
+        .finally(() => {
+          snapshotCapturingRef.current = false
+        })
+    },
+    [image, pendingSnapshot, snapshotLegend],
+  )
 
   // Cache for full-res histograms: keyed by channel index, scoped to the
   // current activeLoader. Cleared whenever the loader identity changes
@@ -2294,6 +2375,9 @@ export function Pane(props: {
           channelsVisible={activeVisible}
           selections={activeSelections}
           invertBackground={invertEnabled}
+          exportOverlaysVisible={
+            pendingSnapshot === null || pendingSnapshot.includeOverlays
+          }
           height={dims.height}
           width={dims.width}
           initialViewState={initialViewState}
@@ -2314,6 +2398,7 @@ export function Pane(props: {
           smartSegmentationBusy={smartSegmentationGlobalBusy}
           onViewportLoad={onViewportLoad}
           onViewStateChange={({ viewState: vs }) => onViewStateChange(vs)}
+          onAfterRender={capturePendingSnapshot}
           onPickFeature={setPickedSegmentation}
           onCreateRoi={addFreehandRoi}
           onSmartSegment={(point) => {

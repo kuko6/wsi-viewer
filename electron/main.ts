@@ -10,7 +10,7 @@ import {
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import {
   disposeSmartSegmentation,
@@ -114,6 +114,51 @@ const SEGMENTATION_FILTERS = [{
   extensions: ["geojson", "json"],
 }];
 
+type SnapshotScale = 1 | 0.5 | 0.25;
+
+function snapshotResolutionItems(): MenuItemConstructorOptions[] {
+  const items: { label: string; scale: SnapshotScale }[] = [
+    { label: "Full Size (100%)", scale: 1 },
+    { label: "Half Size (50%)", scale: 0.5 },
+    { label: "Quarter Size (25%)", scale: 0.25 },
+  ];
+  return items.map(({ label, scale }) => ({
+    label,
+    click: () => chooseSnapshotOverlays(scale),
+  }));
+}
+
+async function chooseSnapshotOverlays(scale: SnapshotScale) {
+  if (!win) return;
+  const result = await dialog.showMessageBox(win, {
+    type: "question",
+    title: "Export View",
+    message: "Include visible overlays in the exported image?",
+    detail: "Overlays include segmentation, annotations, selections, and edit handles.",
+    buttons: ["Image Only", "Include Overlays", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (result.response === 2) return;
+  const legendResult = await dialog.showMessageBox(win, {
+    type: "question",
+    title: "Export View",
+    message: "Add an image and channel legend?",
+    detail: "The legend is appended to the right side of the exported PNG.",
+    buttons: ["Include Legend", "No Legend", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (legendResult.response === 2) return;
+  win.webContents.send("menu:export-view", {
+    scale,
+    includeOverlays: result.response === 1,
+    includeLegend: legendResult.response === 0,
+  });
+}
+
 async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -207,6 +252,11 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+E",
         enabled: menuState.hasRois,
         click: () => win?.webContents.send("menu:export-annotations"),
+      },
+      {
+        label: "Export View as PNG",
+        enabled: menuState.hasImage,
+        submenu: snapshotResolutionItems(),
       },
       { type: "separator" },
       {
@@ -457,6 +507,31 @@ function createWindow() {
 ipcMain.on("menu:state", (_event, state: Partial<RendererMenuState>) => {
   menuState = { ...menuState, ...state };
   buildMenu();
+});
+
+ipcMain.handle("snapshot:save", async (_event, payload: unknown) => {
+  if (!win || typeof payload !== "object" || payload === null) return null;
+  const candidate = payload as {
+    bytes?: unknown;
+    defaultPath?: unknown;
+  };
+  if (
+    typeof candidate.defaultPath !== "string" ||
+    !(candidate.bytes instanceof Uint8Array)
+  ) {
+    throw new Error("Invalid snapshot export request");
+  }
+
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: candidate.defaultPath,
+    filters: [{
+      name: "PNG Image",
+      extensions: ["png"],
+    }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath, candidate.bytes);
+  return result.filePath;
 });
 
 app.on("window-all-closed", () => {
