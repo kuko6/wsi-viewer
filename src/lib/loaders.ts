@@ -52,15 +52,45 @@ type PixelTile = {
   height: number
 }
 
+// Keep this list aligned with electron/openSlide.ts. TIFF stays on Viv's
+// metadata-preserving reader; these distinct OpenSlide extensions always use
+// the native sidecar.
+const OPENSLIDE_EXTENSIONS = [
+  'avs',
+  'bif',
+  'czi',
+  'dcm',
+  'mrxs',
+  'ndpi',
+  'scn',
+  'svs',
+  'svslide',
+  'vms',
+  'vmu',
+] as const
+
+export function isOpenSlideImageName(name: string): boolean {
+  const lower = name.toLowerCase()
+  return OPENSLIDE_EXTENSIONS.some((extension) =>
+    lower.endsWith(`.${extension}`),
+  )
+}
+
 function sourceName(source: ImageSource): string {
   return source instanceof File ? source.name : source.name
 }
 
-function extensionKind(name: string): 'png' | 'zarr' | 'openslide' | 'tiff' {
+function extensionKind(name: string): 'bitmap' | 'zarr' | 'openslide' | 'tiff' {
   const lower = name.toLowerCase()
-  if (lower.endsWith('.png')) return 'png'
+  if (
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg')
+  ) {
+    return 'bitmap'
+  }
   if (lower.endsWith('.ome.zarr') || lower.endsWith('.zarr')) return 'zarr'
-  if (lower.endsWith('.svs') || lower.endsWith('.scn')) return 'openslide'
+  if (isOpenSlideImageName(lower)) return 'openslide'
   return 'tiff'
 }
 
@@ -78,7 +108,9 @@ function basenameFromPathish(value: string): string {
 }
 
 function stripImageExtension(fileName: string): string {
-  return fileName.replace(/\.(?:ome\.)?(?:tiff?|zarr)$/i, '').replace(/\.(?:png|svs|scn)$/i, '')
+  return fileName
+    .replace(/\.(?:ome\.)?(?:tiff?|zarr)$/i, '')
+    .replace(/\.(?:png|jpe?g|avs|bif|czi|dcm|mrxs|ndpi|scn|svs|svslide|vms|vmu)$/i, '')
 }
 
 function withPlainTiffChannelName(metadata: unknown, displayName: string): unknown {
@@ -193,7 +225,7 @@ class RgbPixelSource {
     width: number,
     height: number,
   ): PixelTile {
-    if (this.disposed) throw new Error('PNG image has been released')
+    if (this.disposed) throw new Error('Bitmap image has been released')
     if (channel < 0 || channel > 2) throw new Error(`Invalid RGB channel ${channel}`)
     const out = new Uint8Array(width * height)
     let dst = 0
@@ -210,7 +242,7 @@ class RgbPixelSource {
     selection: { c?: number }
     signal?: AbortSignal
   }): Promise<PixelTile> {
-    if (args.signal?.aborted) throw new DOMException('PNG tile read aborted', 'AbortError')
+    if (args.signal?.aborted) throw new DOMException('Bitmap tile read aborted', 'AbortError')
     const startX = args.x * this.tileSize
     const startY = args.y * this.tileSize
     const width = Math.max(0, Math.min(this.tileSize, this.width - startX))
@@ -222,7 +254,7 @@ class RgbPixelSource {
     selection: { c?: number }
     signal?: AbortSignal
   }): Promise<PixelTile> {
-    if (args.signal?.aborted) throw new DOMException('PNG raster read aborted', 'AbortError')
+    if (args.signal?.aborted) throw new DOMException('Bitmap raster read aborted', 'AbortError')
     return this.readChannel(args.selection.c ?? 0, 0, 0, this.width, this.height)
   }
 
@@ -232,7 +264,7 @@ class RgbPixelSource {
   }
 }
 
-async function loadPng(source: ImageSource) {
+async function loadBitmap(source: ImageSource) {
   const blob =
     source instanceof File
       ? source
@@ -243,10 +275,10 @@ async function loadPng(source: ImageSource) {
   try {
     if (bitmap.width > 4096 || bitmap.height > 4096) {
       throw new Error(
-        `PNG is ${bitmap.width}×${bitmap.height}; non-pyramidal images are limited to 4096×4096`,
+        `${sourceName(source)} is ${bitmap.width}×${bitmap.height}; non-pyramidal images are limited to 4096×4096`,
       )
     }
-    // Canvas compositing is deliberate: transparent PNG pixels otherwise
+    // Canvas compositing is deliberate: transparent bitmap pixels otherwise
     // become black, which is surprising for brightfield imagery.
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const context = canvas.getContext('2d', { willReadFrequently: true })
@@ -602,7 +634,7 @@ async function loadOpenSlide(source: LocalImageSource) {
 
 export async function loadImage(source: ImageSource) {
   const kind = extensionKind(sourceName(source))
-  if (kind === 'png') return loadPng(source)
+  if (kind === 'bitmap') return loadBitmap(source)
   if (kind === 'zarr') {
     if (source instanceof File || source.kind !== 'local') {
       throw new Error('OME-Zarr must be opened as a local dataset directory')
@@ -616,7 +648,7 @@ export async function loadImage(source: ImageSource) {
       return loadOpenSlide({ kind: 'local', path, name: source.name })
     }
     if (source.kind !== 'local') {
-      throw new Error('SVS and SCN slides must be opened from local disk')
+      throw new Error('OpenSlide images must be opened from local disk')
     }
     return loadOpenSlide(source)
   }

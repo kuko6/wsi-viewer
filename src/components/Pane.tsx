@@ -2252,7 +2252,7 @@ export function Pane(props: {
       {!hasImage && !replacing && (
         <div className={`dropzone${dragOver ? ' dragover' : ''}`}>
           <h1>WSI viewer</h1>
-          <p>Drag and drop TIFF, PNG, SVS, SCN, or OME-Zarr images, optionally with GeoJSON segmentation</p>
+          <p>Drag and drop TIFF, JPEG, PNG, OpenSlide, or OME-Zarr images, optionally with GeoJSON segmentation</p>
           <button className="btn" onClick={() => fileInputRef.current?.click()}>
             Or choose files
           </button>
@@ -2266,7 +2266,7 @@ export function Pane(props: {
             ref={fileInputRef}
             className="file-input"
             type="file"
-            accept=".tif,.tiff,.ome.tif,.ome.tiff,.png,.svs,.scn,.geojson,.json"
+            accept=".tif,.tiff,.ome.tif,.ome.tiff,.png,.jpg,.jpeg,.avs,.bif,.czi,.dcm,.mrxs,.ndpi,.scn,.svs,.svslide,.vms,.vmu,.geojson,.json"
             multiple
             onChange={(e) => {
               const files = Array.from(e.target.files ?? [])

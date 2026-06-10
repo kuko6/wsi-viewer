@@ -26,6 +26,31 @@ type PendingRequest = {
 const MAX_HEADER_BYTES = 1024 * 1024
 const MAX_TILE_BYTES = 3 * 256 * 256
 
+// Keep this list aligned with src/lib/loaders.ts. TIFF stays on Viv's
+// metadata-preserving reader; these distinct OpenSlide extensions always use
+// the native sidecar. Some formats use companion files, which OpenSlide
+// resolves relative to the selected index file.
+export const OPENSLIDE_EXTENSIONS = [
+  'avs',
+  'bif',
+  'czi',
+  'dcm',
+  'mrxs',
+  'ndpi',
+  'scn',
+  'svs',
+  'svslide',
+  'vms',
+  'vmu',
+] as const
+
+function isOpenSlidePath(filePath: string): boolean {
+  const lower = filePath.toLowerCase()
+  return OPENSLIDE_EXTENSIONS.some((extension) =>
+    lower.endsWith(`.${extension}`),
+  )
+}
+
 function executablePath(): string {
   const configured = process.env.OPENSLIDE_SIDECAR
   if (configured) return configured
@@ -64,7 +89,7 @@ class OpenSlideManager {
     child.on('error', (error) => {
       const detail =
         (error as NodeJS.ErrnoException).code === 'ENOENT'
-          ? 'OpenSlide runtime is unavailable. Run npm run build:sidecar before opening SVS/SCN files.'
+          ? 'OpenSlide runtime is unavailable. Run npm run build:sidecar before opening OpenSlide images.'
           : error.message
       this.failChild(new Error(detail))
     })
@@ -152,9 +177,8 @@ class OpenSlideManager {
 
   async open(filePath: string): Promise<OpenSlideInfo> {
     if (!path.isAbsolute(filePath)) throw new Error('Slide path must be absolute')
-    const lower = filePath.toLowerCase()
-    if (!lower.endsWith('.svs') && !lower.endsWith('.scn')) {
-      throw new Error('OpenSlide input must be an SVS or SCN file')
+    if (!isOpenSlidePath(filePath)) {
+      throw new Error('Unsupported OpenSlide file extension')
     }
     const { response } = await this.request({ type: 'open', path: filePath })
     const info = response.result as OpenSlideInfo

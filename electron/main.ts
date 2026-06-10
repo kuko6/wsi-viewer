@@ -20,6 +20,7 @@ import {
 import {
   disposeOpenSlide,
   handleOpenSlideProtocol,
+  OPENSLIDE_EXTENSIONS,
   registerOpenSlideIpc,
 } from "./openSlide";
 
@@ -135,7 +136,16 @@ let menuState: RendererMenuState = {
 
 const IMAGE_FILTERS = [{
   name: "Microscopy images",
-  extensions: ["tif", "tiff", "ome.tif", "ome.tiff", "png", "svs", "scn"],
+  extensions: [
+    "tif",
+    "tiff",
+    "ome.tif",
+    "ome.tiff",
+    "png",
+    "jpg",
+    "jpeg",
+    ...OPENSLIDE_EXTENSIONS,
+  ],
 }];
 const SEGMENTATION_FILTERS = [{
   name: "GeoJSON",

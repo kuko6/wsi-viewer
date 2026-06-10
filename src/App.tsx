@@ -7,7 +7,7 @@ import {
   segmentationMatchKey,
   type SegmentationSource,
 } from './lib/geojson'
-import type { ImageSource } from './lib/loaders'
+import { isOpenSlideImageName, type ImageSource } from './lib/loaders'
 import { releaseLoadedImage } from './lib/imageLifecycle'
 import {
   nameFromPath,
@@ -342,8 +342,7 @@ export default function App() {
         if (!path) return file
         const lower = file.name.toLowerCase()
         if (
-          lower.endsWith('.svs') ||
-          lower.endsWith('.scn') ||
+          isOpenSlideImageName(lower) ||
           lower.endsWith('.ome.zarr') ||
           lower.endsWith('.zarr')
         ) {
@@ -452,8 +451,7 @@ export default function App() {
       const name = nameFromPath(filePath)
       const lower = name.toLowerCase()
       const source: ImageSource =
-        lower.endsWith('.svs') ||
-        lower.endsWith('.scn') ||
+        isOpenSlideImageName(lower) ||
         lower.endsWith('.ome.zarr') ||
         lower.endsWith('.zarr')
           ? { kind: 'local', path: filePath, name }
