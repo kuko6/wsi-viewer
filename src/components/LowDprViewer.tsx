@@ -279,6 +279,7 @@ export function LowDprViewer(props: {
   channelsVisible: boolean[]
   selections: any[]
   invertBackground: boolean
+  exportOverlaysVisible: boolean
   height: number
   width: number
   initialViewState: any
@@ -305,6 +306,7 @@ export function LowDprViewer(props: {
   onUpdateRoiPoints?: (id: string, points: AnnotationPoint[]) => void
   onCommitRoiEdit?: (previous: FreehandRoiAnnotation) => void
   onSelectRoi?: (id: string | null) => void
+  onAfterRender?: (canvas: HTMLCanvasElement) => void
 }) {
   const {
     height,
@@ -1203,8 +1205,11 @@ export function LowDprViewer(props: {
   ])
 
   const overlayLayers = useMemo(
-    () => [...segmentationLayers, ...annotationLayers],
-    [segmentationLayers, annotationLayers],
+    () =>
+      props.exportOverlaysVisible
+        ? [...segmentationLayers, ...annotationLayers]
+        : [],
+    [props.exportOverlaysVisible, segmentationLayers, annotationLayers],
   )
 
   // deck.gl populates `info.coordinate` by unprojecting the click position
@@ -1408,6 +1413,9 @@ export function LowDprViewer(props: {
             annotationTool !== 'smart'
               ? handleAnnotationDragEnd
               : undefined,
+          onAfterRender: ({ gl }: { gl: WebGL2RenderingContext }) => {
+            props.onAfterRender?.(gl.canvas as HTMLCanvasElement)
+          },
           // NB: VivViewer hardcodes deck's `getCursor` *after* spreading
           // deckProps, so passing one here is ignored — it always renders
           // crosshair/grabbing regardless of mode. The annotate-vs-pan cursor is
