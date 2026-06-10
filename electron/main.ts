@@ -10,7 +10,7 @@ import {
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import {
   disposeSmartSegmentation,
@@ -114,6 +114,20 @@ const SEGMENTATION_FILTERS = [{
   extensions: ["geojson", "json"],
 }];
 
+type SnapshotScale = 1 | 0.5 | 0.25;
+
+function snapshotResolutionItems(): MenuItemConstructorOptions[] {
+  const items: { label: string; scale: SnapshotScale }[] = [
+    { label: "Original View Size", scale: 1 },
+    { label: "Medium (50%)", scale: 0.5 },
+    { label: "Small (25%)", scale: 0.25 },
+  ];
+  return items.map(({ label, scale }) => ({
+    label,
+    click: () => win?.webContents.send("menu:export-view-options", scale),
+  }));
+}
+
 async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -207,6 +221,11 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+E",
         enabled: menuState.hasRois,
         click: () => win?.webContents.send("menu:export-annotations"),
+      },
+      {
+        label: "Export View as PNG",
+        enabled: menuState.hasImage,
+        submenu: snapshotResolutionItems(),
       },
       { type: "separator" },
       {
@@ -457,6 +476,31 @@ function createWindow() {
 ipcMain.on("menu:state", (_event, state: Partial<RendererMenuState>) => {
   menuState = { ...menuState, ...state };
   buildMenu();
+});
+
+ipcMain.handle("snapshot:save", async (_event, payload: unknown) => {
+  if (!win || typeof payload !== "object" || payload === null) return null;
+  const candidate = payload as {
+    bytes?: unknown;
+    defaultPath?: unknown;
+  };
+  if (
+    typeof candidate.defaultPath !== "string" ||
+    !(candidate.bytes instanceof Uint8Array)
+  ) {
+    throw new Error("Invalid snapshot export request");
+  }
+
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: candidate.defaultPath,
+    filters: [{
+      name: "PNG Image",
+      extensions: ["png"],
+    }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath, candidate.bytes);
+  return result.filePath;
 });
 
 app.on("window-all-closed", () => {

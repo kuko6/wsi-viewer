@@ -781,6 +781,17 @@ const SEGMENTATION_FILTERS = [{
   name: "GeoJSON",
   extensions: ["geojson", "json"]
 }];
+function snapshotResolutionItems() {
+  const items = [
+    { label: "Original View Size", scale: 1 },
+    { label: "Medium (50%)", scale: 0.5 },
+    { label: "Small (25%)", scale: 0.25 }
+  ];
+  return items.map(({ label, scale }) => ({
+    label,
+    click: () => win == null ? void 0 : win.webContents.send("menu:export-view-options", scale)
+  }));
+}
 async function pickAndSend(channel, filters) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -856,6 +867,11 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+E",
         enabled: menuState.hasRois,
         click: () => win == null ? void 0 : win.webContents.send("menu:export-annotations")
+      },
+      {
+        label: "Export View as PNG",
+        enabled: menuState.hasImage,
+        submenu: snapshotResolutionItems()
       },
       { type: "separator" },
       {
@@ -1085,6 +1101,23 @@ function createWindow() {
 ipcMain.on("menu:state", (_event, state) => {
   menuState = { ...menuState, ...state };
   buildMenu();
+});
+ipcMain.handle("snapshot:save", async (_event, payload) => {
+  if (!win || typeof payload !== "object" || payload === null) return null;
+  const candidate = payload;
+  if (typeof candidate.defaultPath !== "string" || !(candidate.bytes instanceof Uint8Array)) {
+    throw new Error("Invalid snapshot export request");
+  }
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: candidate.defaultPath,
+    filters: [{
+      name: "PNG Image",
+      extensions: ["png"]
+    }]
+  });
+  if (result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath, candidate.bytes);
+  return result.filePath;
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
