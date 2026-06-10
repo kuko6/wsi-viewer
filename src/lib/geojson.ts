@@ -21,6 +21,8 @@ export function segmentationMatchKey(fileName: string) {
     .toLowerCase()
     .replace(/\.ome\.tiff?$/, '')
     .replace(/\.tiff?$/, '')
+    .replace(/\.(?:png|jpe?g|avs|bif|czi|dcm|mrxs|ndpi|scn|svs|svslide|vms|vmu)$/, '')
+    .replace(/\.ome\.zarr$/, '')
     .replace(/\.geojson$/, '')
     .replace(/\.json$/, '')
 }

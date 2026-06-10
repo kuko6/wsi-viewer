@@ -7,7 +7,7 @@ import {
   segmentationMatchKey,
   type SegmentationSource,
 } from './lib/geojson'
-import type { TiffSource } from './lib/loaders'
+import { isOpenSlideImageName, type ImageSource } from './lib/loaders'
 import { releaseLoadedImage } from './lib/imageLifecycle'
 import {
   nameFromPath,
@@ -37,7 +37,7 @@ type PaneSlot = {
   image: LoadedImage | null
   viewState: any | null
   flex: number
-  pendingFile?: TiffSource
+  pendingFile?: ImageSource
   pendingSegmentationFile?: SegmentationSource
   pendingRois?: FreehandRoiAnnotation[]
   isMirror: boolean
@@ -337,9 +337,18 @@ export default function App() {
       // GeoTIFF's BlockedSource (block cache + batched range reads) and lets the
       // worker pool actually parallelize. Files without a path (non-Electron or
       // unusual sources) fall back to the Blob path.
-      const toImageSource = (file: File): TiffSource => {
+      const toImageSource = (file: File): ImageSource => {
         const path = (file as { path?: string }).path
-        return path ? { url: pathToLocalUrl(path), name: file.name } : file
+        if (!path) return file
+        const lower = file.name.toLowerCase()
+        if (
+          isOpenSlideImageName(lower) ||
+          lower.endsWith('.ome.zarr') ||
+          lower.endsWith('.zarr')
+        ) {
+          return { kind: 'local', path, name: file.name }
+        }
+        return { kind: 'url', url: pathToLocalUrl(path), name: file.name }
       }
 
       const next = [...prev]
@@ -439,10 +448,14 @@ export default function App() {
       // Build a URL-shaped source so Viv can lazily fetch tile bytes through
       // the viv-file:// protocol handler rather than us reading the whole
       // file into memory and shipping it over IPC.
-      const source: TiffSource = {
-        url: pathToLocalUrl(filePath),
-        name: nameFromPath(filePath),
-      }
+      const name = nameFromPath(filePath)
+      const lower = name.toLowerCase()
+      const source: ImageSource =
+        isOpenSlideImageName(lower) ||
+        lower.endsWith('.ome.zarr') ||
+        lower.endsWith('.zarr')
+          ? { kind: 'local', path: filePath, name }
+          : { kind: 'url', url: pathToLocalUrl(filePath), name }
       const target = activeOr()
       if (!target) return
       setPanes((prev) =>

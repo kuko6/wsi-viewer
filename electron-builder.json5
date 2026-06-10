@@ -18,6 +18,13 @@
       "filter": [
         "**/*"
       ]
+    },
+    {
+      "from": "sidecar/dist/open-slide",
+      "to": "open-slide",
+      "filter": [
+        "**/*"
+      ]
     }
   ],
   "mac": {

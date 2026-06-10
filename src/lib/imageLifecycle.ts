@@ -8,9 +8,12 @@ export function releaseLoadedImage(image: LoadedImage) {
   releaseLoaderArray(image.loader)
 }
 
-function callDisposer(disposer: (() => void | Promise<void>) | undefined) {
+function callDisposer(
+  owner: object,
+  disposer: (() => void | Promise<void>) | undefined,
+) {
   try {
-    const result = disposer?.()
+    const result = disposer?.call(owner)
     if (result && typeof result.catch === 'function') {
       void result.catch(() => undefined)
     }
@@ -30,10 +33,11 @@ export function releaseLoaderArray(loader: any[]) {
       destroy?: () => void
       dispose?: () => void
     } | null
-    callDisposer(disposable?.abort)
-    callDisposer(disposable?.close)
-    callDisposer(disposable?.destroy)
-    callDisposer(disposable?.dispose)
+    if (!disposable) continue
+    callDisposer(disposable, disposable.abort)
+    callDisposer(disposable, disposable.close)
+    callDisposer(disposable, disposable.destroy)
+    callDisposer(disposable, disposable.dispose)
   }
 
   loader.length = 0
