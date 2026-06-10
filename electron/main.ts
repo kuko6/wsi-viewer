@@ -118,45 +118,14 @@ type SnapshotScale = 1 | 0.5 | 0.25;
 
 function snapshotResolutionItems(): MenuItemConstructorOptions[] {
   const items: { label: string; scale: SnapshotScale }[] = [
-    { label: "Full Size (100%)", scale: 1 },
-    { label: "Half Size (50%)", scale: 0.5 },
-    { label: "Quarter Size (25%)", scale: 0.25 },
+    { label: "Original View Size", scale: 1 },
+    { label: "Medium (50%)", scale: 0.5 },
+    { label: "Small (25%)", scale: 0.25 },
   ];
   return items.map(({ label, scale }) => ({
     label,
-    click: () => chooseSnapshotOverlays(scale),
+    click: () => win?.webContents.send("menu:export-view-options", scale),
   }));
-}
-
-async function chooseSnapshotOverlays(scale: SnapshotScale) {
-  if (!win) return;
-  const result = await dialog.showMessageBox(win, {
-    type: "question",
-    title: "Export View",
-    message: "Include visible overlays in the exported image?",
-    detail: "Overlays include segmentation, annotations, selections, and edit handles.",
-    buttons: ["Image Only", "Include Overlays", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-    noLink: true,
-  });
-  if (result.response === 2) return;
-  const legendResult = await dialog.showMessageBox(win, {
-    type: "question",
-    title: "Export View",
-    message: "Add an image and channel legend?",
-    detail: "The legend is appended to the right side of the exported PNG.",
-    buttons: ["Include Legend", "No Legend", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-    noLink: true,
-  });
-  if (legendResult.response === 2) return;
-  win.webContents.send("menu:export-view", {
-    scale,
-    includeOverlays: result.response === 1,
-    includeLegend: legendResult.response === 0,
-  });
 }
 
 async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {

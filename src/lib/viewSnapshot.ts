@@ -1,14 +1,24 @@
 export type SnapshotScale = 1 | 0.5 | 0.25
+export type SnapshotLegendPosition =
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
 
 export type SnapshotExportRequest = {
   scale: SnapshotScale
   includeOverlays: boolean
   includeLegend: boolean
+  legendPosition: SnapshotLegendPosition
 }
 
 export type SnapshotLegend = {
   imageName: string
   channels: {
+    name: string
+    color: [number, number, number]
+  }[]
+  annotations: {
     name: string
     color: [number, number, number]
   }[]
@@ -51,60 +61,154 @@ function escapeXml(text: string): string {
   )
 }
 
+function wrapText(
+  context: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+): string[] {
+  context.save()
+  context.font =
+    `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+  const lines: string[] = []
+  let remaining = text
+  while (remaining.length > 0) {
+    if (context.measureText(remaining).width <= maxWidth) {
+      lines.push(remaining)
+      break
+    }
+    let fit = 1
+    let preferredBreak = -1
+    while (
+      fit < remaining.length &&
+      context.measureText(remaining.slice(0, fit + 1)).width <= maxWidth
+    ) {
+      if (/[\s_\-./]/.test(remaining[fit])) preferredBreak = fit + 1
+      fit++
+    }
+    const breakAt = preferredBreak > 0 ? preferredBreak : fit
+    lines.push(remaining.slice(0, breakAt).trimEnd())
+    remaining = remaining.slice(breakAt).trimStart()
+  }
+  context.restore()
+  return lines.length > 0 ? lines : ['']
+}
+
 async function drawLegend(
   context: CanvasRenderingContext2D,
   legend: SnapshotLegend,
   canvasWidth: number,
   canvasHeight: number,
   pixelDensity: number,
+  position: SnapshotLegendPosition,
+  includeAnnotations: boolean,
+  exportScale: SnapshotScale,
 ): Promise<void> {
-  const margin = 12
-  const padding = 11
-  const width = Math.min(205, canvasWidth - margin * 2)
-  if (width < 110 || canvasHeight < 80) return
-  const rowHeight = 19
-  const headerHeight = 31
-  const availableRows = Math.max(
-    0,
-    Math.floor((canvasHeight - margin * 2 - headerHeight - padding) / rowHeight),
-  )
-  const maxChannelRows =
-    legend.channels.length > availableRows
-      ? Math.max(0, availableRows - 1)
-      : availableRows
-  const visibleChannels = legend.channels.slice(0, maxChannelRows)
-  const omittedCount = legend.channels.length - visibleChannels.length
-  const footerHeight = omittedCount > 0 ? rowHeight : 0
-  const bodyHeight =
-    legend.channels.length === 0 ? rowHeight : visibleChannels.length * rowHeight
-  const height =
-    padding + headerHeight + bodyHeight + footerHeight
-  const left = canvasWidth - margin - width
-  const top = margin
+  // Keep the card proportional to the exported image. Without this, the
+  // fixed 205px card dominates a 25% snapshot even though the image itself
+  // has been reduced to one quarter of the viewer dimensions.
+  const scaled = (value: number) => value * exportScale
+  const margin = scaled(12)
+  const padding = scaled(11)
+  const width = Math.min(scaled(205), canvasWidth - margin * 2)
+  if (width < scaled(110) || canvasHeight < scaled(80)) return
+  const minimumRowHeight = scaled(19)
+  const entryLineHeight = scaled(14)
+  const titleLineHeight = scaled(15)
+  const entries = [
+    ...legend.channels.map((channel) => ({ ...channel, kind: 'channel' as const })),
+    ...(includeAnnotations
+      ? legend.annotations.map((annotation) => ({
+          ...annotation,
+          kind: 'annotation' as const,
+        }))
+      : []),
+  ]
   const textWidth = width - padding * 2
-  const channelTextWidth = textWidth - 18
-  const channelRows = visibleChannels.map((channel, index) => {
-    const rowTop = padding + headerHeight + index * rowHeight
-    const [r, g, b] = channel.color
-    return `
-      <circle cx="${padding + 5}" cy="${rowTop + 6}" r="4.5"
-        fill="rgb(${r},${g},${b})" stroke="rgba(255,255,255,0.4)" />
-      <text x="${padding + 17}" y="${rowTop + 10}"
-        clip-path="url(#channel-clip-${index})">${escapeXml(channel.name)}</text>
-      <clipPath id="channel-clip-${index}">
-        <rect x="${padding + 17}" y="${rowTop - 3}"
-          width="${channelTextWidth}" height="${rowHeight}" />
+  const channelTextWidth = textWidth - scaled(18)
+  const titleLines = wrapText(
+    context,
+    legend.imageName,
+    textWidth,
+    scaled(13),
+  )
+  const headerHeight = titleLines.length * titleLineHeight + scaled(10)
+  const layouts = entries.map((entry) => {
+    const lines = wrapText(context, entry.name, channelTextWidth, scaled(12))
+    return {
+      ...entry,
+      lines,
+      height: Math.max(
+        minimumRowHeight,
+        lines.length * entryLineHeight + scaled(4),
+      ),
+    }
+  })
+  const maxHeight = canvasHeight - margin * 2
+  const visibleLayouts: typeof layouts = []
+  let usedHeight = padding + headerHeight
+  for (const layout of layouts) {
+    if (usedHeight + layout.height > maxHeight) break
+    visibleLayouts.push(layout)
+    usedHeight += layout.height
+  }
+  let omittedCount = layouts.length - visibleLayouts.length
+  if (omittedCount > 0) {
+    while (
+      visibleLayouts.length > 0 &&
+      usedHeight + minimumRowHeight > maxHeight
+    ) {
+      const removed = visibleLayouts.pop()
+      if (removed) usedHeight -= removed.height
+      omittedCount++
+    }
+  }
+  const footerHeight = omittedCount > 0 ? minimumRowHeight : 0
+  const emptyHeight = entries.length === 0 ? minimumRowHeight : 0
+  const height = usedHeight + footerHeight + emptyHeight
+  const left = position.endsWith('right') ? canvasWidth - margin - width : margin
+  const top = position.startsWith('bottom')
+    ? canvasHeight - margin - height
+    : margin
+  let rowTop = padding + headerHeight
+  const legendRows = visibleLayouts.map((entry, index) => {
+    const [r, g, b] = entry.color
+    const swatch = entry.kind === 'channel'
+      ? `<circle cx="${padding + scaled(5)}" cy="${rowTop + scaled(6)}"
+          r="${scaled(4.5)}"
+          fill="rgb(${r},${g},${b})" stroke="rgba(255,255,255,0.4)" />`
+      : `<line x1="${padding}" y1="${rowTop + scaled(6)}"
+          x2="${padding + scaled(10)}" y2="${rowTop + scaled(6)}"
+          stroke="rgb(${r},${g},${b})" stroke-width="${scaled(2.5)}"
+          stroke-linecap="round" />`
+    const text = entry.lines.map((line, lineIndex) => `
+      <tspan x="${padding + scaled(17)}"
+        y="${rowTop + scaled(10) + lineIndex * entryLineHeight}">
+        ${escapeXml(line)}
+      </tspan>`).join('')
+    const result = `
+      ${swatch}
+      <text clip-path="url(#entry-clip-${index})">${text}</text>
+      <clipPath id="entry-clip-${index}">
+        <rect x="${padding + scaled(17)}" y="${rowTop - scaled(3)}"
+          width="${channelTextWidth}" height="${entry.height}" />
       </clipPath>`
+    rowTop += entry.height
+    return result
   }).join('')
-  const emptyRow = legend.channels.length === 0
-    ? `<text x="${padding}" y="${padding + headerHeight + 10}">No displayed channels</text>`
+  const emptyRow = entries.length === 0
+    ? `<text x="${padding}" y="${padding + headerHeight + scaled(10)}">No legend entries</text>`
     : ''
   const footer = omittedCount > 0
-    ? `<text class="muted" x="${padding + 17}"
-        y="${padding + headerHeight + visibleChannels.length * rowHeight + 10}">
+    ? `<text class="muted" x="${padding + scaled(17)}"
+        y="${usedHeight + scaled(10)}">
         +${omittedCount} more
       </text>`
     : ''
+  const titleText = titleLines.map((line, index) => `
+    <tspan x="${padding}" y="${padding + scaled(10) + index * titleLineHeight}">
+      ${escapeXml(line)}
+    </tspan>`).join('')
   const svg = `
     <svg xmlns="http://www.w3.org/2000/svg"
       width="${width * pixelDensity}" height="${height * pixelDensity}"
@@ -112,21 +216,23 @@ async function drawLegend(
       <style>
         text {
           fill: #e2e8f0;
-          font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          font: ${scaled(12)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
           dominant-baseline: alphabetic;
         }
-        .title { fill: #f8fafc; font-size: 13px; }
-        .muted { fill: #94a3b8; font-size: 11px; }
+        .title { fill: #f8fafc; font-size: ${scaled(13)}px; }
+        .muted { fill: #94a3b8; font-size: ${scaled(11)}px; }
       </style>
       <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}"
-        rx="7" fill="rgba(18,20,23,0.68)" stroke="rgba(255,255,255,0.2)" />
+        rx="${scaled(7)}" fill="rgba(18,20,23,0.68)"
+        stroke="rgba(255,255,255,0.2)" />
       <clipPath id="title-clip">
-        <rect x="${padding}" y="5" width="${textWidth}" height="${headerHeight}" />
+        <rect x="${padding}" y="${scaled(5)}"
+          width="${textWidth}" height="${headerHeight}" />
       </clipPath>
-      <text class="title" x="${padding}" y="${padding + 10}"
-        clip-path="url(#title-clip)">${escapeXml(legend.imageName)}</text>
+      <text class="title" x="${padding}" y="${padding + scaled(10)}"
+        clip-path="url(#title-clip)">${titleText}</text>
       ${emptyRow}
-      ${channelRows}
+      ${legendRows}
       ${footer}
     </svg>`
 
@@ -186,6 +292,9 @@ export async function exportViewSnapshot(
       imageWidth,
       imageHeight,
       pixelDensity,
+      request.legendPosition,
+      request.includeOverlays,
+      request.scale,
     )
   }
 

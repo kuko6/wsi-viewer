@@ -68,6 +68,7 @@ import {
   exportViewSnapshot,
   type SnapshotExportRequest,
   type SnapshotLegend,
+  type SnapshotScale,
 } from '../lib/viewSnapshot'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
@@ -76,6 +77,7 @@ import { RoiInspector } from './RoiInspector'
 import { HistogramModal } from './HistogramModal'
 import { MorphologyModal } from './MorphologyModal'
 import { ThresholdModal } from './ThresholdModal'
+import { ExportViewDialog } from './ExportViewDialog'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 const FREEHAND_MIN_VERTEX_COUNT = 3
@@ -352,6 +354,12 @@ export function Pane(props: {
   const [thresholdingOpen, setThresholdingOpen] = useState(false)
   const [pendingSnapshot, setPendingSnapshot] =
     useState<SnapshotExportRequest | null>(null)
+  const [exportDialogScale, setExportDialogScale] =
+    useState<SnapshotScale | null>(null)
+
+  useEffect(() => {
+    setExportDialogScale(null)
+  }, [image])
 
   // Recomputed only when the segmentation changes; passed to the controls so
   // the user can override individual classes. The list is sorted by count so
@@ -1773,8 +1781,24 @@ export function Pane(props: {
           ? [255, 255, 255]
           : colors[channelIndex] ?? [255, 255, 255],
       })),
+      annotations: rois.map((roi) => ({
+        name: roi.name,
+        // Selected annotations render with the viewer's yellow highlight
+        // instead of their stored ROI color.
+        color:
+          roi.id === selectedRoiId
+            ? [255, 235, 0]
+            : roi.color,
+      })),
     }
-  }, [colors, grayscaleEnabled, image, visibleChannelIndices])
+  }, [
+    colors,
+    grayscaleEnabled,
+    image,
+    rois,
+    selectedRoiId,
+    visibleChannelIndices,
+  ])
 
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
@@ -1912,33 +1936,9 @@ export function Pane(props: {
       if (!isActiveRef.current || roisRef.current.length === 0) return
       exportAnnotations()
     })
-    const offExportView = onMenuEvent('export-view', (request) => {
+    const offExportView = onMenuEvent('export-view-options', (scale) => {
       if (!isActiveRef.current || !image) return
-      if (request.includeOverlays) {
-        const canvas =
-          containerRef.current?.querySelector<HTMLCanvasElement>(
-            'canvas#deckgl-overlay',
-          )
-        if (!canvas) {
-          window.alert('The image view is not ready to export.')
-          return
-        }
-        void exportViewSnapshot(
-          canvas,
-          image.fileName,
-          request,
-          snapshotLegend,
-        ).catch((error) => {
-          console.error('view snapshot export failed:', error)
-          window.alert(
-            error instanceof Error
-              ? error.message
-              : 'The image view could not be exported.',
-          )
-        })
-        return
-      }
-      setPendingSnapshot(request)
+      setExportDialogScale(scale)
     })
     return () => {
       offAnnotationTool()
@@ -1965,6 +1965,39 @@ export function Pane(props: {
     snapshotLegend,
     undoLastRoiAction,
   ])
+
+  const beginSnapshotExport = useCallback(
+    (request: SnapshotExportRequest) => {
+      if (!image) return
+      setExportDialogScale(null)
+      if (!request.includeOverlays) {
+        setPendingSnapshot(request)
+        return
+      }
+      const canvas =
+        containerRef.current?.querySelector<HTMLCanvasElement>(
+          'canvas#deckgl-overlay',
+        )
+      if (!canvas) {
+        window.alert('The image view is not ready to export.')
+        return
+      }
+      void exportViewSnapshot(
+        canvas,
+        image.fileName,
+        request,
+        snapshotLegend,
+      ).catch((error) => {
+        console.error('view snapshot export failed:', error)
+        window.alert(
+          error instanceof Error
+            ? error.message
+            : 'The image view could not be exported.',
+        )
+      })
+    },
+    [image, snapshotLegend],
+  )
 
   const capturePendingSnapshot = useCallback(
     (canvas: HTMLCanvasElement) => {
@@ -2543,6 +2576,14 @@ export function Pane(props: {
             setRoiHistogramModal(null)
             setRoiModalHistogram(null)
           }}
+        />
+      )}
+
+      {hasImage && exportDialogScale !== null && (
+        <ExportViewDialog
+          scale={exportDialogScale}
+          onExport={beginSnapshotExport}
+          onClose={() => setExportDialogScale(null)}
         />
       )}
 
