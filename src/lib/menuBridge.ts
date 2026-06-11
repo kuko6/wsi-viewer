@@ -31,6 +31,8 @@ type PaneMenuState = {
   canCopyRoisToPanes: boolean
   canUndoRoiAction: boolean
   canCopySelectedRoiHistogram: boolean
+  canCopyImageAnnotationHistograms: boolean
+  canCopyAllAnnotationHistograms: boolean
   selectedRoiChannels: {
     channelIndex: number
     channelName: string
@@ -61,6 +63,8 @@ type PublishedMenuState = {
   canCopyRoisToPanes: boolean
   canUndoRoiAction: boolean
   canCopySelectedRoiHistogram: boolean
+  canCopyImageAnnotationHistograms: boolean
+  canCopyAllAnnotationHistograms: boolean
   selectedRoiChannels: { channelIndex: number; channelName: string }[]
   imageChannels: { channelIndex: number; channelName: string }[]
   canClosePane: boolean
@@ -85,6 +89,8 @@ function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): bool
     a.canCopyRoisToPanes === b.canCopyRoisToPanes &&
     a.canUndoRoiAction === b.canUndoRoiAction &&
     a.canCopySelectedRoiHistogram === b.canCopySelectedRoiHistogram &&
+    a.canCopyImageAnnotationHistograms === b.canCopyImageAnnotationHistograms &&
+    a.canCopyAllAnnotationHistograms === b.canCopyAllAnnotationHistograms &&
     a.canClosePane === b.canClosePane &&
     a.canMirror === b.canMirror &&
     a.canLink === b.canLink &&
@@ -118,6 +124,11 @@ function publish() {
     canCopyRoisToPanes: active?.canCopyRoisToPanes ?? false,
     canUndoRoiAction: active?.canUndoRoiAction ?? false,
     canCopySelectedRoiHistogram: active?.canCopySelectedRoiHistogram ?? false,
+    canCopyImageAnnotationHistograms:
+      active?.canCopyImageAnnotationHistograms ?? false,
+    canCopyAllAnnotationHistograms: Array.from(paneStates.values()).some(
+      (state) => state.canCopyAllAnnotationHistograms,
+    ),
     selectedRoiChannels: active?.selectedRoiChannels ?? [],
     imageChannels: active?.imageChannels ?? [],
     canClosePane: appCanClosePane,
@@ -231,8 +242,11 @@ ipc?.on('menu:clear-roi-selection', () => {
 ipc?.on('menu:copy-selected-roi-histogram', () => {
   target.dispatchEvent(new Event('copy-selected-roi-histogram'))
 })
-ipc?.on('menu:copy-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
-  target.dispatchEvent(new CustomEvent('copy-selected-roi-channel-histogram', { detail: channelIndex }))
+ipc?.on('menu:copy-image-annotation-histograms', () => {
+  target.dispatchEvent(new Event('copy-image-annotation-histograms'))
+})
+ipc?.on('menu:copy-all-annotation-histograms', () => {
+  target.dispatchEvent(new Event('copy-all-annotation-histograms'))
 })
 ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
   target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
@@ -269,7 +283,8 @@ export type MenuEventMap = {
   'delete-selected-roi': void
   'clear-roi-selection': void
   'copy-selected-roi-histogram': void
-  'copy-selected-roi-channel-histogram': number
+  'copy-image-annotation-histograms': void
+  'copy-all-annotation-histograms': void
   'open-selected-roi-channel-histogram': number
   'open-channel-histogram': number
   'copy-rois-to-panes': void

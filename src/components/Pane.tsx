@@ -70,6 +70,11 @@ import {
   type SnapshotLegend,
   type SnapshotScale,
 } from '../lib/viewSnapshot'
+import type {
+  AnnotationHistogramExporter,
+  AnnotationHistogramGroup,
+} from '../lib/allAnnotationHistograms'
+import { allAnnotationHistogramsToTsv } from '../lib/allAnnotationHistograms'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -78,6 +83,7 @@ import { HistogramModal } from './HistogramModal'
 import { MorphologyModal } from './MorphologyModal'
 import { ThresholdModal } from './ThresholdModal'
 import { ExportViewDialog } from './ExportViewDialog'
+import { CopyAnnotationChannelsDialog } from './CopyAnnotationChannelsDialog'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 const FREEHAND_MIN_VERTEX_COUNT = 3
@@ -96,6 +102,11 @@ const ANNOTATION_TOOLS: AnnotationTool[] = ['freehand', 'rectangle', 'polygon', 
 type RoiHistogramModalState = {
   roiId: string
   channelIndex: number
+}
+
+type CopyAnnotationChannelsState = {
+  roiId: string
+  initialChannels: number[]
 }
 
 type SmartSegmentationUiState = {
@@ -235,6 +246,10 @@ export function Pane(props: {
   onPendingSegmentationFileConsumed: () => void
   onPendingRoisConsumed: () => void
   onCopyRoisToOtherPanes: (rois: FreehandRoiAnnotation[]) => void
+  onAnnotationHistogramExporterChange: (
+    paneId: string,
+    exporter: AnnotationHistogramExporter | null,
+  ) => void
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
   onSplit: () => void
@@ -261,6 +276,7 @@ export function Pane(props: {
     onPendingSegmentationFileConsumed,
     onPendingRoisConsumed,
     onCopyRoisToOtherPanes,
+    onAnnotationHistogramExporterChange,
     onViewStateChange,
     onComputedViewState,
     onSplit,
@@ -324,6 +340,10 @@ export function Pane(props: {
   const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
   const [roiHistogramModal, setRoiHistogramModal] =
     useState<RoiHistogramModalState | null>(null)
+  const [copyAnnotationChannels, setCopyAnnotationChannels] =
+    useState<CopyAnnotationChannelsState | null>(null)
+  const [copyPaneAnnotationChannels, setCopyPaneAnnotationChannels] =
+    useState<number[] | null>(null)
   const [roiModalHistogram, setRoiModalHistogram] = useState<ChannelHistogram | null>(null)
   // When downcast is on we render an in-memory uint8 loader that bakes the
   // snapshotted contrast windows into the pixel data. preDowncastLimits is
@@ -359,6 +379,8 @@ export function Pane(props: {
 
   useEffect(() => {
     setExportDialogScale(null)
+    setCopyAnnotationChannels(null)
+    setCopyPaneAnnotationChannels(null)
   }, [image])
 
   // Recomputed only when the segmentation changes; passed to the controls so
@@ -1461,23 +1483,23 @@ export function Pane(props: {
     downloadAnnotationsGeoJson(roisRef.current, image?.fileName)
   }, [image])
 
-  // Cmd/Ctrl+C on the selected annotation: copy its pixel values — the same per-channel
-  // histograms (pixel_value → count) the row "Copy" buttons produce, but for
-  // every visible channel at once, as one tab-separated table with a column per
-  // channel (the pixel_value column is shared since all channels use the same
-  // bins). Reads the annotation through refs so its identity only tracks the loader /
-  // channel inputs the histogram actually depends on.
-  const copySelectedRoiHistogramCsv = useCallback(async () => {
+  // Copy the chosen channels for one annotation as a single tab-separated
+  // table. The dialog defaults to visible channels but may request any source
+  // channel; reads still go through the pane's active processing loader.
+  const copySelectedRoiHistogramCsv = useCallback(async (
+    roiId: string,
+    channelIndices: number[],
+  ) => {
     if (!image || !activeLoader) return
-    const roi = roisRef.current.find((r) => r.id === selectedRoiIdRef.current)
-    if (!roi || visibleChannelIndices.length === 0) return
+    const roi = roisRef.current.find((r) => r.id === roiId)
+    if (!roi || channelIndices.length === 0) return
     const domain = effectiveDomainMax
     const integer =
       downcastEnabled ||
       (sourcePixelType !== 'float' && sourcePixelType !== 'double')
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
     const histograms: ChannelHistogram[] = []
-    for (const channelIndex of visibleChannelIndices) {
+    for (const channelIndex of channelIndices) {
       histograms.push(
         await computeRoiHistogramForChannel({
           loader: activeLoader,
@@ -1491,12 +1513,15 @@ export function Pane(props: {
     }
     const first = histograms[0]
     if (!first) return
-    const names = visibleChannelIndices.map(
+    const names = channelIndices.map(
       (c) => sourceChannels[c]?.Name ?? `Channel ${c}`,
     )
     const width = first.binWidth
     const integerWidth = Number.isInteger(width)
-    const lines = [['pixel_value', ...names].join('\t')]
+    const lines = [[
+      image.fileName,
+      ...names.map((name) => `${roi.name} (${name})`),
+    ].join('\t')]
     for (let i = 0; i < first.binCount; i++) {
       const low = i * width
       const lowStr = integerWidth ? String(low) : low.toFixed(4)
@@ -1506,11 +1531,22 @@ export function Pane(props: {
   }, [
     image,
     activeLoader,
-    visibleChannelIndices,
     effectiveDomainMax,
     downcastEnabled,
     sourcePixelType,
   ])
+
+  const openCopyAnnotationChannelsDialog = useCallback(() => {
+    const roiId = selectedRoiIdRef.current
+    if (!image || !roiId || colors.length === 0) return
+    setCopyAnnotationChannels({
+      roiId,
+      initialChannels:
+        visibleChannelIndices.length > 0
+          ? visibleChannelIndices
+          : colors.map((_, index) => index),
+    })
+  }, [colors, image, visibleChannelIndices])
 
   const copyRoiHistogramCsv = useCallback(
     async (
@@ -1540,15 +1576,118 @@ export function Pane(props: {
       const channelName =
         image.metadata?.Pixels?.Channels?.[channelIndex]?.Name ??
         `Channel ${channelIndex}`
-      await navigator.clipboard.writeText(histogramToCsv(histogram, channelName))
+      const imageChannelLabel = `${image.fileName} (${channelName})`
+      await navigator.clipboard.writeText(
+        histogramToCsv(histogram, roi.name, imageChannelLabel),
+      )
     },
     [activeLoader, downcastEnabled, effectiveDomainMax, image, rois, sourcePixelType],
   )
+
+  const exportAllAnnotationHistograms = useCallback(async (
+    channelIndices: number[],
+  ): Promise<AnnotationHistogramGroup[]> => {
+    if (!image || !activeLoader || channelIndices.length === 0) return []
+    const annotations = roisRef.current
+    if (annotations.length === 0) return []
+
+    const domain = effectiveDomainMax
+    const integer =
+      downcastEnabled ||
+      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
+    const sourceChannels = image.metadata?.Pixels?.Channels ?? []
+    const groups: AnnotationHistogramGroup[] = []
+    for (const channelIndex of channelIndices) {
+      const channelName =
+        sourceChannels[channelIndex]?.Name ?? `Channel ${channelIndex}`
+      const histograms: AnnotationHistogramGroup['annotations'] = []
+      for (const roi of annotations) {
+        histograms.push({
+          name: roi.name,
+          histogram: await computeRoiHistogramForChannel({
+            loader: activeLoader,
+            points: roi.points,
+            channelIndex,
+            domainMax: domain,
+            binCount: 256,
+            integerDomain: integer,
+          }),
+        })
+      }
+      groups.push({
+        imageName: image.fileName,
+        channelName: colors.length > 1 ? channelName : null,
+        annotations: histograms,
+      })
+    }
+    return groups
+  }, [
+    activeLoader,
+    downcastEnabled,
+    effectiveDomainMax,
+    image,
+    sourcePixelType,
+    colors.length,
+  ])
+
+  const annotationHistogramExporter = useMemo<AnnotationHistogramExporter | null>(
+    () => {
+      if (!image || rois.length === 0 || colors.length === 0) return null
+      const sourceChannels = image.metadata?.Pixels?.Channels ?? []
+      return {
+        imageName: image.fileName,
+        channelNames: colors.map(
+          (_, channelIndex) =>
+            sourceChannels[channelIndex]?.Name ?? `Channel ${channelIndex}`,
+        ),
+        initialChannels:
+          visibleChannelIndices.length > 0
+            ? visibleChannelIndices
+            : colors.map((_, channelIndex) => channelIndex),
+        annotationCount: rois.length,
+        exportChannels: exportAllAnnotationHistograms,
+      }
+    },
+    [
+      colors,
+      exportAllAnnotationHistograms,
+      image,
+      rois.length,
+      visibleChannelIndices,
+    ],
+  )
+
+  const openCopyPaneAnnotationChannelsDialog = useCallback(() => {
+    if (!image || roisRef.current.length === 0 || colors.length === 0) return
+    setCopyPaneAnnotationChannels(
+      visibleChannelIndices.length > 0
+        ? visibleChannelIndices
+        : colors.map((_, channelIndex) => channelIndex),
+    )
+  }, [colors, image, visibleChannelIndices])
+
+  const copyPaneAnnotationHistograms = useCallback(async (
+    channelIndices: number[],
+  ) => {
+    const groups = await exportAllAnnotationHistograms(channelIndices)
+    const tsv = allAnnotationHistogramsToTsv(groups)
+    if (tsv) await navigator.clipboard.writeText(tsv)
+  }, [exportAllAnnotationHistograms])
+
+  useEffect(() => {
+    onAnnotationHistogramExporterChange(paneId, annotationHistogramExporter)
+    return () => onAnnotationHistogramExporterChange(paneId, null)
+  }, [
+    annotationHistogramExporter,
+    onAnnotationHistogramExporterChange,
+    paneId,
+  ])
 
   useEffect(() => {
     if (!image || !isActive) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditableShortcutTarget(event.target)) return
+      if (copyAnnotationChannels || copyPaneAnnotationChannels) return
       const key = event.key.toLowerCase()
       const command = event.metaKey || event.ctrlKey
       if (command && !event.shiftKey && !event.altKey && key === 'z') {
@@ -1562,19 +1701,26 @@ export function Pane(props: {
         return
       }
       if (command && !event.shiftKey && !event.altKey && key === 'c') {
-        // Only intercept the copy when there's a selected annotation with visible
-        // channels to read; otherwise leave the OS copy (e.g. of a text
-        // selection) alone.
+        // A selected annotation has first priority. With no annotation or
+        // segmentation selection, copy every annotation in the active pane.
+        // Otherwise leave normal OS copy (e.g. text selection) untouched.
         if (selectedRoiId && visibleChannelIndices.length > 0) {
           event.preventDefault()
-          void copySelectedRoiHistogramCsv()
+          openCopyAnnotationChannelsDialog()
+        } else if (
+          !pickedSegmentation &&
+          rois.length > 0 &&
+          colors.length > 0
+        ) {
+          event.preventDefault()
+          openCopyPaneAnnotationChannelsDialog()
         }
         return
       }
       if (command && event.shiftKey && !event.altKey && key === 'c') {
         if (selectedRoiId && visibleChannelIndices.length > 0) {
           event.preventDefault()
-          void copySelectedRoiHistogramCsv()
+          openCopyAnnotationChannelsDialog()
         }
         return
       }
@@ -1649,16 +1795,21 @@ export function Pane(props: {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [
-    copySelectedRoiHistogramCsv,
     copyRoisToOtherPanes,
     deleteRoi,
     canCopyRois,
     annotationTool,
+    colors.length,
+    copyAnnotationChannels,
+    copyPaneAnnotationChannels,
     image,
     isActive,
     rois.length,
     selectedRoiId,
     visibleChannelIndices,
+    openCopyAnnotationChannelsDialog,
+    openCopyPaneAnnotationChannelsDialog,
+    pickedSegmentation,
     setAnnotationToolActive,
     undoLastRoiAction,
   ])
@@ -1823,6 +1974,14 @@ export function Pane(props: {
       canUndoRoiAction,
       canCopySelectedRoiHistogram:
         image !== null && selectedRoiId !== null && visibleChannelIndices.length > 0,
+      canCopyImageAnnotationHistograms:
+        image !== null &&
+        rois.length > 0 &&
+        selectedRoiId === null &&
+        pickedSegmentation === null &&
+        colors.length > 0,
+      canCopyAllAnnotationHistograms:
+        image !== null && rois.length > 0 && visibleChannelIndices.length > 0,
       selectedRoiChannels: selectedRoiMenuChannels,
       imageChannels: imageMenuChannels,
     })
@@ -1839,10 +1998,12 @@ export function Pane(props: {
     freehandMode,
     rois.length,
     selectedRoiId,
+    pickedSegmentation,
     canCopyRois,
     canUndoRoiAction,
     selectedRoiMenuChannels,
     imageMenuChannels,
+    colors.length,
     visibleChannelIndices.length,
   ])
 
@@ -1916,14 +2077,13 @@ export function Pane(props: {
     })
     const offCopyHistogram = onMenuEvent('copy-selected-roi-histogram', () => {
       if (!isActiveRef.current) return
-      void copySelectedRoiHistogramCsv()
+      openCopyAnnotationChannelsDialog()
     })
-    const offCopyChannelHistogram = onMenuEvent(
-      'copy-selected-roi-channel-histogram',
-      (channelIndex) => {
-        if (!isActiveRef.current) return
-        const selected = selectedRoiIdRef.current
-        if (selected) void copyRoiHistogramCsv(selected, channelIndex)
+    const offCopyImageHistograms = onMenuEvent(
+      'copy-image-annotation-histograms',
+      () => {
+        if (!isActiveRef.current || roisRef.current.length === 0) return
+        openCopyPaneAnnotationChannelsDialog()
       },
     )
     const offOpenChannelHistogram = onMenuEvent(
@@ -1953,7 +2113,7 @@ export function Pane(props: {
       offDelete()
       offClearSelection()
       offCopyHistogram()
-      offCopyChannelHistogram()
+      offCopyImageHistograms()
       offOpenChannelHistogram()
       offCopyToPanes()
       offExport()
@@ -1962,10 +2122,11 @@ export function Pane(props: {
   }, [
     copyRoiHistogramCsv,
     copyRoisToOtherPanes,
-    copySelectedRoiHistogramCsv,
     deleteRoi,
     exportAnnotations,
     image,
+    openCopyAnnotationChannelsDialog,
+    openCopyPaneAnnotationChannelsDialog,
     openRoiHistogramModal,
     setAnnotationToolActive,
     snapshotLegend,
@@ -2310,6 +2471,9 @@ export function Pane(props: {
   const roiHistogramRoi = roiHistogramModal
     ? rois.find((roi) => roi.id === roiHistogramModal.roiId) ?? null
     : null
+  const copyAnnotationRoi = copyAnnotationChannels
+    ? rois.find((roi) => roi.id === copyAnnotationChannels.roiId) ?? null
+    : null
   const roiHistogramDomainMax = effectiveDomainMax
   const roiHistogramContrast =
     roiHistogramModal === null
@@ -2596,6 +2760,51 @@ export function Pane(props: {
           scale={exportDialogScale}
           onExport={beginSnapshotExport}
           onClose={() => setExportDialogScale(null)}
+        />
+      )}
+
+      {hasImage && copyAnnotationChannels && copyAnnotationRoi && image && (
+        <CopyAnnotationChannelsDialog
+          title="Copy Annotation Histogram"
+          subtitle={copyAnnotationRoi.name}
+          channelNames={colors.map(
+            (_, index) =>
+              image.metadata?.Pixels?.Channels?.[index]?.Name ??
+              `Channel ${index}`,
+          )}
+          initialChannels={copyAnnotationChannels.initialChannels}
+          onCopy={(channelIndices) => {
+            setCopyAnnotationChannels(null)
+            void copySelectedRoiHistogramCsv(
+              copyAnnotationRoi.id,
+              channelIndices,
+            ).catch((error) => {
+              console.warn('Annotation histogram copy failed:', error)
+            })
+          }}
+          onClose={() => setCopyAnnotationChannels(null)}
+        />
+      )}
+
+      {hasImage && copyPaneAnnotationChannels && image && (
+        <CopyAnnotationChannelsDialog
+          title="Copy Image Annotation Histograms"
+          subtitle={`${image.fileName} · ${rois.length} ${
+            rois.length === 1 ? 'annotation' : 'annotations'
+          }`}
+          channelNames={colors.map(
+            (_, index) =>
+              image.metadata?.Pixels?.Channels?.[index]?.Name ??
+              `Channel ${index}`,
+          )}
+          initialChannels={copyPaneAnnotationChannels}
+          onCopy={(channelIndices) => {
+            setCopyPaneAnnotationChannels(null)
+            void copyPaneAnnotationHistograms(channelIndices).catch((error) => {
+              console.warn('Image annotation histogram copy failed:', error)
+            })
+          }}
+          onClose={() => setCopyPaneAnnotationChannels(null)}
         />
       )}
 

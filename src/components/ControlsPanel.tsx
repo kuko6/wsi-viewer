@@ -252,7 +252,7 @@ const ANNOTATION_TOOLS: { tool: ActiveAnnotationTool; label: string }[] = [
   { tool: 'rectangle', label: 'Rectangle' },
   { tool: 'polygon', label: 'Polygon' },
   { tool: 'ellipse', label: 'Ellipse' },
-  { tool: 'smart', label: 'Smart Segment' },
+  { tool: 'smart', label: 'Click' },
 ]
 
 // The selected annotation's full quantification now lives in the floating RoiInspector

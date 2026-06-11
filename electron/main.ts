@@ -95,6 +95,8 @@ type RendererMenuState = {
   canCopyRoisToPanes: boolean;
   canUndoRoiAction: boolean;
   canCopySelectedRoiHistogram: boolean;
+  canCopyImageAnnotationHistograms: boolean;
+  canCopyAllAnnotationHistograms: boolean;
   selectedRoiChannels: {
     channelIndex: number;
     channelName: string;
@@ -126,6 +128,8 @@ let menuState: RendererMenuState = {
   canCopyRoisToPanes: false,
   canUndoRoiAction: false,
   canCopySelectedRoiHistogram: false,
+  canCopyImageAnnotationHistograms: false,
+  canCopyAllAnnotationHistograms: false,
   selectedRoiChannels: [],
   imageChannels: [],
   canClosePane: false,
@@ -191,24 +195,14 @@ function buildMenu() {
   const template: MenuItemConstructorOptions[] = [];
   const selectedRoiChannelItems: MenuItemConstructorOptions[] =
     menuState.selectedRoiChannels.length > 0
-      ? menuState.selectedRoiChannels.flatMap((channel) => [
-        {
-          label: `Copy ${channel.channelName}`,
-          click: () =>
-            win?.webContents.send(
-              "menu:copy-selected-roi-channel-histogram",
-              channel.channelIndex,
-            ),
-        },
-        {
-          label: `Open ${channel.channelName} Histogram`,
+      ? menuState.selectedRoiChannels.map((channel) => ({
+          label: channel.channelName,
           click: () =>
             win?.webContents.send(
               "menu:open-selected-roi-channel-histogram",
               channel.channelIndex,
             ),
-        },
-      ])
+        }))
       : [{ label: "No quantified channels", enabled: false }];
 
   // One item per image channel for Image ▸ Expand Histogram — opens that
@@ -379,7 +373,7 @@ function buildMenu() {
           win?.webContents.send("menu:set-annotation-tool", "ellipse"),
       },
       {
-        label: "Smart Segment Tool",
+        label: "Click Tool",
         type: "radio",
         accelerator: "CmdOrCtrl+Shift+S",
         checked: menuState.annotationTool === "smart",
@@ -421,7 +415,20 @@ function buildMenu() {
         click: () => win?.webContents.send("menu:copy-selected-roi-histogram"),
       },
       {
-        label: "Selected Annotation Channel Histograms",
+        label: "Copy Image Annotation Histograms",
+        accelerator: "CmdOrCtrl+C",
+        enabled: menuState.canCopyImageAnnotationHistograms,
+        click: () =>
+          win?.webContents.send("menu:copy-image-annotation-histograms"),
+      },
+      {
+        label: "Copy All Image Annotation Histograms",
+        enabled: menuState.canCopyAllAnnotationHistograms,
+        click: () =>
+          win?.webContents.send("menu:copy-all-annotation-histograms"),
+      },
+      {
+        label: "Open Selected Annotation Histogram",
         enabled: menuState.selectedRoiChannels.length > 0,
         submenu: selectedRoiChannelItems,
       },
