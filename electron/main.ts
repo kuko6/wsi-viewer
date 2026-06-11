@@ -210,6 +210,29 @@ async function pickDirectoryAndSend(channel: string) {
   win.webContents.send(channel, result.filePaths[0]);
 }
 
+function parseByteRange(
+  value: string,
+  fileSize: number,
+): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || fileSize <= 0 || (!match[1] && !match[2])) return null;
+
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
+    return {
+      start: Math.max(0, fileSize - suffixLength),
+      end: fileSize - 1,
+    };
+  }
+
+  const start = Number(match[1]);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= fileSize) return null;
+  const requestedEnd = match[2] ? Number(match[2]) : fileSize - 1;
+  if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) return null;
+  return { start, end: Math.min(requestedEnd, fileSize - 1) };
+}
+
 function buildMenu() {
   const isMac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [];
@@ -691,15 +714,14 @@ app.whenReady().then(() => {
     };
 
     if (rangeHeader) {
-      const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
-      const start = m && m[1] ? parseInt(m[1], 10) : 0;
-      const end = m && m[2] ? parseInt(m[2], 10) : fileSize - 1;
-      if (start > end || start >= fileSize) {
+      const range = parseByteRange(rangeHeader, fileSize);
+      if (!range) {
         return new Response(null, {
           status: 416,
           headers: { "Content-Range": `bytes */${fileSize}` },
         });
       }
+      const { start, end } = range;
       const stream = createReadStream(filePath, { start, end });
       return new Response(Readable.toWeb(stream) as ReadableStream, {
         status: 206,

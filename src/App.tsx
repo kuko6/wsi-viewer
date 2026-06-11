@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
 import type {
   FreehandRoiAnnotation,
@@ -30,13 +29,15 @@ import {
   CopyBulkAnnotationHistogramsDialog,
   type BulkHistogramImageOption,
 } from './components/CopyBulkAnnotationHistogramsDialog'
+import type { PendingImageLoad } from './lib/paneCommands'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
 // through drag-reorders instead of staying glued to a position.
-// `pendingFile` is a one-shot "load this file" command; the pane consumes
-// it on mount/change and clears it via `onPendingFileConsumed`.
-// `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
+// `pendingImageLoad` is a one-shot image command. A matching GeoJSON source is
+// carried inside the same command so it cannot load against the outgoing image
+// during an asynchronous replacement. `pendingSegmentationFile` is reserved
+// for standalone GeoJSON loads onto the current image.
 // `pendingRois` is the same one-shot pattern for annotations copied here from another
 // pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
@@ -44,7 +45,7 @@ type PaneSlot = {
   id: string
   image: LoadedImage | null
   viewState: any | null
-  pendingFile?: ImageSource
+  pendingImageLoad?: PendingImageLoad
   pendingSegmentationFile?: SegmentationSource
   pendingRois?: FreehandRoiAnnotation[]
 }
@@ -393,6 +394,7 @@ export default function App() {
   const [activePaneId, setActivePaneId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
+  const closingPaneIdsRef = useRef(new Set<string>())
   const annotationHistogramExportersRef =
     useRef(new Map<string, AnnotationHistogramExporter>())
 
@@ -499,23 +501,22 @@ export default function App() {
     )
   }
 
-  const closePane = (id: string) => {
-    // Two-phase close so the deck.gl finalize leak doesn't fire with the
-    // image still attached. Phase 1 swaps the pane's image to null and
-    // flushSync forces React to commit + run effects — LowDprViewer rebuilds
-    // its layerConfig with BLANK_LOADER, deck.gl diffs the MultiscaleImageLayer
-    // (and any segmentation layers) and finalizes their state through the
-    // working diff path, releasing tile cache and segmentation buffers.
-    // Phase 2 (next frame, after deck.gl's animation loop has actually
-    // processed the layer update) actually removes the pane; the unmount
-    // then leaks an empty Deck instead of one full of tiles.
-    flushSync(() => {
-      setPanes((prev) =>
-        prev.map((p) =>
-          p.id === id ? { ...p, image: null, viewState: null } : p,
-        ),
-      )
-    })
+  const closePane = (id: string, prepareClose: () => void) => {
+    const closing = closingPaneIdsRef.current
+    const currentPanes = panesRef.current
+    if (
+      closing.has(id) ||
+      !currentPanes.some((pane) => pane.id === id) ||
+      currentPanes.length - closing.size <= 1
+    ) {
+      return
+    }
+    closing.add(id)
+
+    // Pane owns phase 1 because it must invalidate in-flight image and
+    // segmentation requests before synchronously swapping to BLANK_LOADER.
+    // App owns phase 2 because removing the pane also changes shared layout.
+    prepareClose()
     // Two RAFs: frame 1 lets deck.gl process the layer diff (image →
     // BLANK_LOADER, segmentation layers removed) on its own animation loop;
     // frame 2 lets it actually finalize the layer state from that diff before
@@ -523,6 +524,11 @@ export default function App() {
     // segmentation finalize occasionally lags into the second frame.
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
+        const current = panesRef.current
+        if (current.length <= 1 || !current.some((pane) => pane.id === id)) {
+          closing.delete(id)
+          return
+        }
         setPanes((prev) => {
           const next = prev.filter((p) => p.id !== id)
           if (next.length <= 1) setSynchronized(false)
@@ -682,8 +688,10 @@ export default function App() {
           id: newPaneIds[index],
           image: null,
           viewState: null,
-          pendingFile: toImageSource(file),
-          pendingSegmentationFile: segmentationForImage(file, index),
+          pendingImageLoad: {
+            source: toImageSource(file),
+            segmentation: segmentationForImage(file, index),
+          },
         }))
         const before = edgeZone === 'left' || edgeZone === 'top'
         next.splice(before ? idx : idx + 1, 0, ...inserted)
@@ -692,16 +700,21 @@ export default function App() {
 
       next[idx] = {
         ...next[idx],
-        pendingFile: toImageSource(imageFiles[0]),
-        pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
+        pendingImageLoad: {
+          source: toImageSource(imageFiles[0]),
+          segmentation: segmentationForImage(imageFiles[0], 0),
+        },
+        pendingSegmentationFile: undefined,
       }
       for (let i = 1; i < imageFiles.length; i++) {
         next.splice(idx + i, 0, {
           id: newPaneIds[i - 1],
           image: null,
           viewState: null,
-          pendingFile: toImageSource(imageFiles[i]),
-          pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
+          pendingImageLoad: {
+            source: toImageSource(imageFiles[i]),
+            segmentation: segmentationForImage(imageFiles[i], i),
+          },
         })
       }
       return next
@@ -724,9 +737,11 @@ export default function App() {
     }
   }
 
-  const clearPendingFile = (id: string) => {
+  const clearPendingImageLoad = (id: string) => {
     setPanes((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, pendingFile: undefined } : p)),
+      prev.map((p) =>
+        p.id === id ? { ...p, pendingImageLoad: undefined } : p,
+      ),
     )
   }
 
@@ -768,6 +783,11 @@ export default function App() {
   const activeIdRef = useRef<string | null>(activePaneId)
   useEffect(() => {
     panesRef.current = panes
+    for (const id of closingPaneIdsRef.current) {
+      if (!panes.some((pane) => pane.id === id)) {
+        closingPaneIdsRef.current.delete(id)
+      }
+    }
     reportCanClosePane(panes.length > 1)
   }, [panes])
 
@@ -843,7 +863,13 @@ export default function App() {
       if (!target) return
       setPanes((prev) =>
         prev.map((p) =>
-          p.id === target.id ? { ...p, pendingFile: source } : p,
+          p.id === target.id
+            ? {
+                ...p,
+                pendingImageLoad: { source },
+                pendingSegmentationFile: undefined,
+              }
+            : p,
         ),
       )
     })
@@ -860,22 +886,6 @@ export default function App() {
           p.id === target.id ? { ...p, pendingSegmentationFile: source } : p,
         ),
       )
-    })
-    const offCloseImage = onMenuEvent('close-image', () => {
-      const target = activeOr((p) => p.image !== null)
-      if (!target) return
-      flushSync(() => {
-        setPanes((prev) =>
-          prev.map((p) =>
-            p.id === target.id ? { ...p, image: null, viewState: null } : p,
-          ),
-        )
-      })
-    })
-    const offClosePane = onMenuEvent('close-pane', () => {
-      if (panesRef.current.length <= 1) return
-      const target = activeOr()
-      if (target) closePane(target.id)
     })
     const offSplitRight = onMenuEvent('split-right', () => {
       const target = activeOr()
@@ -904,8 +914,6 @@ export default function App() {
     return () => {
       offOpen()
       offSeg()
-      offCloseImage()
-      offClosePane()
       offSplitRight()
       offSplitBelow()
       offMirror()
@@ -997,14 +1005,16 @@ export default function App() {
               isActive={slot.id === activePaneId}
               showActive={panes.length > 1}
               onActivate={() => setActivePaneId(slot.id)}
-              pendingFile={slot.pendingFile}
+              pendingImageLoad={slot.pendingImageLoad}
               pendingSegmentationFile={slot.pendingSegmentationFile}
               pendingRois={slot.pendingRois}
               canCopyRois={canCopyRois}
               onLoadFiles={(files, zone) =>
                 loadFilesIntoPanes(slot.id, files, zone)
               }
-              onPendingFileConsumed={() => clearPendingFile(slot.id)}
+              onPendingImageLoadConsumed={() =>
+                clearPendingImageLoad(slot.id)
+              }
               onPendingSegmentationFileConsumed={() =>
                 clearPendingSegmentationFile(slot.id)
               }
@@ -1025,7 +1035,9 @@ export default function App() {
                 handlePaneDrop(sourceId, slot.id, zone)
               }
               onClosePane={
-                panes.length > 1 ? () => closePane(slot.id) : undefined
+                panes.length > 1
+                  ? (prepareClose) => closePane(slot.id, prepareClose)
+                  : undefined
               }
             />
           </div>

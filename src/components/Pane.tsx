@@ -86,6 +86,7 @@ import { MorphologyModal } from './MorphologyModal'
 import { ThresholdModal } from './ThresholdModal'
 import { ExportViewDialog } from './ExportViewDialog'
 import { CopyAnnotationChannelsDialog } from './CopyAnnotationChannelsDialog'
+import type { PendingImageLoad } from '../lib/paneCommands'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 const FREEHAND_MIN_VERTEX_COUNT = 3
@@ -116,6 +117,11 @@ type SmartSegmentationUiState = {
   message: string | null
   progress: number | null
   error: string | null
+}
+
+type QueuedSegmentationLoad = {
+  source: SegmentationSource
+  loader: LoadedImage['loader']
 }
 
 type RoiUndoAction =
@@ -235,7 +241,7 @@ export function Pane(props: {
   isActive: boolean
   showActive: boolean
   onActivate: () => void
-  pendingFile?: ImageSource
+  pendingImageLoad?: PendingImageLoad
   pendingSegmentationFile?: SegmentationSource
   // One-shot list of annotations copied here from another pane (see App's
   // copyRoisToOtherPanes); consumed and cleared via onPendingRoisConsumed.
@@ -244,7 +250,7 @@ export function Pane(props: {
   // panes" affordance, which is meaningless with nowhere to copy to.
   canCopyRois: boolean
   onLoadFiles: (files: File[], zone: PaneDropZone) => void
-  onPendingFileConsumed: () => void
+  onPendingImageLoadConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
   onPendingRoisConsumed: () => void
   onCopyRoisToOtherPanes: (rois: FreehandRoiAnnotation[]) => void
@@ -257,7 +263,7 @@ export function Pane(props: {
   onSplitRight: () => void
   onSplitBelow: () => void
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
-  onClosePane?: () => void
+  onClosePane?: (prepareClose: () => void) => void
 }) {
   const {
     paneId,
@@ -270,12 +276,12 @@ export function Pane(props: {
     isActive,
     showActive,
     onActivate,
-    pendingFile,
+    pendingImageLoad,
     pendingSegmentationFile,
     pendingRois,
     canCopyRois,
     onLoadFiles,
-    onPendingFileConsumed,
+    onPendingImageLoadConsumed,
     onPendingSegmentationFileConsumed,
     onPendingRoisConsumed,
     onCopyRoisToOtherPanes,
@@ -396,6 +402,8 @@ export function Pane(props: {
   )
   const [segmentationError, setSegmentationError] = useState<string | null>(null)
   const [segmentationLoading, setSegmentationLoading] = useState(false)
+  const [queuedSegmentationLoad, setQueuedSegmentationLoad] =
+    useState<QueuedSegmentationLoad | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   // True only during the brief teardown gap of an image *replace* (see
   // loadFile): the image is momentarily null but we don't want the empty-pane
@@ -414,6 +422,7 @@ export function Pane(props: {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
+  const segmentationGenerationRef = useRef(0)
   const smartSegmentationGenerationRef = useRef(0)
   const smartSegmentationRequestIdRef = useRef<string | null>(null)
   const smartSegmentationAbortRef = useRef<AbortController | null>(null)
@@ -450,6 +459,8 @@ export function Pane(props: {
   // identity on every quantification status flip.
   const roisRef = useRef(rois)
   const selectedRoiIdRef = useRef(selectedRoiId)
+  const imageRef = useRef(image)
+  imageRef.current = image
   const snapshotCapturingRef = useRef(false)
   useEffect(() => {
     roisRef.current = rois
@@ -477,10 +488,12 @@ export function Pane(props: {
 
   useEffect(() => {
     const loadGeneration = loadGenerationRef
+    const segmentationGeneration = segmentationGenerationRef
     const smartGeneration = smartSegmentationGenerationRef
     const smartAbort = smartSegmentationAbortRef
     return () => {
       loadGeneration.current++
+      segmentationGeneration.current++
       smartGeneration.current++
       smartAbort.current?.abort()
     }
@@ -547,6 +560,7 @@ export function Pane(props: {
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
     smartSegmentationGenerationRef.current++
+    segmentationGenerationRef.current++
     smartSegmentationAbortRef.current?.abort()
     smartSegmentationAbortRef.current = null
     smartSegmentationRequestIdRef.current = null
@@ -573,6 +587,8 @@ export function Pane(props: {
       setLoadedChannels([])
       setRenderTime(null)
       setSegmentation(null)
+      setSegmentationLoading(false)
+      setQueuedSegmentationLoad(null)
       setSegmentationError(null)
       setPickedSegmentation(null)
       setHistograms([])
@@ -695,6 +711,11 @@ export function Pane(props: {
 
   const closeImage = useCallback(() => {
     loadGenerationRef.current++
+    segmentationGenerationRef.current++
+    setQueuedSegmentationLoad(null)
+    setSegmentationLoading(false)
+    setIsLoading(false)
+    setReplacing(false)
     // Mirror App.closePane's pattern: force the image=null commit synchronously
     // so deck.gl receives loader=null and segmentationLayers=[] in the same
     // render and processes the diff (MultiscaleImageLayer → BLANK_LOADER,
@@ -702,8 +723,18 @@ export function Pane(props: {
     flushSync(() => setImage(null))
   }, [setImage])
 
-  const loadFile = async (source: ImageSource) => {
+  const requestClosePane = useCallback(() => {
+    onClosePane?.(closeImage)
+  }, [closeImage, onClosePane])
+
+  const loadFile = async (
+    source: ImageSource,
+    matchingSegmentation?: SegmentationSource,
+  ) => {
     const loadGeneration = ++loadGenerationRef.current
+    segmentationGenerationRef.current++
+    setQueuedSegmentationLoad(null)
+    setSegmentationLoading(false)
     setIsLoading(true)
     setError(null)
     setSegmentation(null)
@@ -756,11 +787,23 @@ export function Pane(props: {
               return
             }
             setImage(loaded)
+            if (matchingSegmentation) {
+              setQueuedSegmentationLoad({
+                source: matchingSegmentation,
+                loader: loaded.loader,
+              })
+            }
             setReplacing(false)
           })
         })
       } else {
         setImage(loaded)
+        if (matchingSegmentation) {
+          setQueuedSegmentationLoad({
+            source: matchingSegmentation,
+            loader: loaded.loader,
+          })
+        }
       }
     } catch (err) {
       if (loadGeneration !== loadGenerationRef.current) return
@@ -771,15 +814,19 @@ export function Pane(props: {
     }
   }
 
-  // App hands the pane a `pendingFile` when a multi-file selection routes one
-  // of the picked files here. Consume + clear in one shot.
+  // A matching segmentation remains attached to the image command until the
+  // intended loader is committed. This prevents GeoJSON from loading against
+  // the outgoing image during replacement.
   useEffect(() => {
-    if (pendingFile) {
-      loadFile(pendingFile)
-      onPendingFileConsumed()
+    if (pendingImageLoad) {
+      void loadFile(
+        pendingImageLoad.source,
+        pendingImageLoad.segmentation,
+      )
+      onPendingImageLoadConsumed()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingFile])
+  }, [pendingImageLoad])
 
   // These are passed to the memoized ChannelsList — they must have stable
   // references across renders or the memo won't skip work during pan.
@@ -1007,6 +1054,9 @@ export function Pane(props: {
   }, [])
 
   const clearSegmentation = useCallback(() => {
+    segmentationGenerationRef.current++
+    setQueuedSegmentationLoad(null)
+    setSegmentationLoading(false)
     setSegmentation(null)
     setSegmentationError(null)
     setPickedSegmentation(null)
@@ -1414,12 +1464,24 @@ export function Pane(props: {
   // ROI merge path and all remaining features into the segmentation overlay.
   // Mixed QuPath exports therefore load both kinds of object from one file.
   const loadGeoJsonFile = useCallback(
-    async (source: SegmentationSource) => {
+    async (
+      source: SegmentationSource,
+      expectedLoader?: LoadedImage['loader'],
+    ) => {
+      const targetLoader = expectedLoader ?? imageRef.current?.loader
+      if (!targetLoader) return
+      const generation = ++segmentationGenerationRef.current
       setSegmentationLoading(true)
       setSegmentationError(null)
       try {
         const start = performance.now()
         const { data, fileName } = await readGeoJsonFeatureCollection(source)
+        if (
+          generation !== segmentationGenerationRef.current ||
+          imageRef.current?.loader !== targetLoader
+        ) {
+          return
+        }
         const { annotations, segmentations } = partitionGeoJsonFeatures(data)
         const importedRois = annotationsFromGeoJson(annotations)
         if (importedRois.length > 0) importRois(importedRois)
@@ -1430,6 +1492,13 @@ export function Pane(props: {
             fileName,
             start,
           )
+          if (
+            generation !== segmentationGenerationRef.current ||
+            imageRef.current?.loader !== targetLoader
+          ) {
+            releaseSegmentation(loaded)
+            return
+          }
           setSegmentation(loaded)
           setSegmentationVisible(true)
           setSegmentationMode('cell')
@@ -1445,26 +1514,55 @@ export function Pane(props: {
           throw new Error('GeoJSON contains no supported polygon features')
         }
       } catch (err) {
+        if (generation !== segmentationGenerationRef.current) return
         console.error(err)
         setSegmentationError(
           err instanceof Error ? err.message : 'Failed to load GeoJSON',
         )
       } finally {
-        setSegmentationLoading(false)
+        if (generation === segmentationGenerationRef.current) {
+          setSegmentationLoading(false)
+        }
       }
     },
     [importRois],
   )
 
   useEffect(() => {
-    if (!image || !pendingSegmentationFile) return
-    void loadGeoJsonFile(pendingSegmentationFile)
+    if (
+      !queuedSegmentationLoad ||
+      !image ||
+      image.loader !== queuedSegmentationLoad.loader
+    ) {
+      return
+    }
+    setQueuedSegmentationLoad(null)
+    void loadGeoJsonFile(
+      queuedSegmentationLoad.source,
+      queuedSegmentationLoad.loader,
+    )
+  }, [image, loadGeoJsonFile, queuedSegmentationLoad])
+
+  useEffect(() => {
+    if (
+      !image ||
+      !pendingSegmentationFile ||
+      isLoading ||
+      replacing ||
+      queuedSegmentationLoad
+    ) {
+      return
+    }
+    void loadGeoJsonFile(pendingSegmentationFile, image.loader)
     onPendingSegmentationFileConsumed()
   }, [
     image,
+    isLoading,
     loadGeoJsonFile,
     onPendingSegmentationFileConsumed,
     pendingSegmentationFile,
+    queuedSegmentationLoad,
+    replacing,
   ])
 
   // Consume the one-shot copy handed down by App when another pane copies its
@@ -1835,6 +1933,14 @@ export function Pane(props: {
   }, [segmentationLoaded, clearSegmentation])
 
   useEffect(() => {
+    const offCloseImage = onMenuEvent('close-image', () => {
+      if (!isActiveRef.current || !image) return
+      closeImage()
+    })
+    const offClosePane = onMenuEvent('close-pane', () => {
+      if (!isActiveRef.current || !onClosePane) return
+      requestClosePane()
+    })
     const offType = onMenuEvent('set-type', ({ type, scope }) => {
       if ((scope === 'active' && !isActiveRef.current) || !image) return
       const wantsDowncast = type === 'uint8'
@@ -1842,8 +1948,20 @@ export function Pane(props: {
       if (wantsDowncast && !canDowncast) return
       toggleDowncast()
     })
-    return () => offType()
-  }, [image, downcastEnabled, canDowncast, toggleDowncast])
+    return () => {
+      offCloseImage()
+      offClosePane()
+      offType()
+    }
+  }, [
+    image,
+    downcastEnabled,
+    canDowncast,
+    closeImage,
+    onClosePane,
+    requestClosePane,
+    toggleDowncast,
+  ])
 
   useEffect(() => {
     const offMorph = onMenuEvent('morphology', () => {
@@ -2574,7 +2692,11 @@ export function Pane(props: {
           -
         </button>
         {onClosePane && (
-          <button className="btn-icon" onClick={onClosePane} title="Close pane">
+          <button
+            className="btn-icon"
+            onClick={requestClosePane}
+            title="Close pane"
+          >
             x
           </button>
         )}
