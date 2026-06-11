@@ -192,10 +192,10 @@ export function reportSynchronized(value: boolean) {
 const target = new EventTarget()
 
 const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
-ipc?.on('menu:open-image', (_e: unknown, filePath: string) => {
+ipc?.on('menu:open-image', (filePath: string) => {
   target.dispatchEvent(new CustomEvent('open-image', { detail: filePath }))
 })
-ipc?.on('menu:open-segmentation', (_e: unknown, filePath: string) => {
+ipc?.on('menu:open-segmentation', (filePath: string) => {
   target.dispatchEvent(new CustomEvent('open-segmentation', { detail: filePath }))
 })
 ipc?.on('menu:close-segmentation', () => {
@@ -210,7 +210,6 @@ ipc?.on('menu:close-pane', () => {
 ipc?.on(
   'menu:set-type',
   (
-    _e: unknown,
     type: 'uint8' | 'uint16',
     scope: 'active' | 'all',
   ) => {
@@ -240,10 +239,10 @@ ipc?.on('menu:match-to-first', () => {
 ipc?.on('menu:toggle-sync', () => {
   target.dispatchEvent(new Event('toggle-sync'))
 })
-ipc?.on('menu:set-freehand-mode', (_e: unknown, active: boolean) => {
+ipc?.on('menu:set-freehand-mode', (active: boolean) => {
   target.dispatchEvent(new CustomEvent('set-freehand-mode', { detail: active }))
 })
-ipc?.on('menu:set-annotation-tool', (_e: unknown, tool: ActiveAnnotationTool | null) => {
+ipc?.on('menu:set-annotation-tool', (tool: ActiveAnnotationTool | null) => {
   target.dispatchEvent(new CustomEvent('set-annotation-tool', { detail: tool }))
 })
 ipc?.on('menu:undo-roi-action', () => {
@@ -264,10 +263,10 @@ ipc?.on('menu:copy-image-annotation-histograms', () => {
 ipc?.on('menu:copy-all-annotation-histograms', () => {
   target.dispatchEvent(new Event('copy-all-annotation-histograms'))
 })
-ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
+ipc?.on('menu:open-selected-roi-channel-histogram', (channelIndex: number) => {
   target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
 })
-ipc?.on('menu:open-channel-histogram', (_e: unknown, channelIndex: number) => {
+ipc?.on('menu:open-channel-histogram', (channelIndex: number) => {
   target.dispatchEvent(new CustomEvent('open-channel-histogram', { detail: channelIndex }))
 })
 ipc?.on('menu:copy-rois-to-panes', () => {
@@ -276,7 +275,7 @@ ipc?.on('menu:copy-rois-to-panes', () => {
 ipc?.on('menu:export-annotations', () => {
   target.dispatchEvent(new Event('export-annotations'))
 })
-ipc?.on('menu:export-view-options', (_e: unknown, scale: SnapshotScale) => {
+ipc?.on('menu:export-view-options', (scale: SnapshotScale) => {
   target.dispatchEvent(new CustomEvent('export-view-options', { detail: scale }))
 })
 

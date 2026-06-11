@@ -83,7 +83,7 @@ let globallyBusy = false
 
 ipc?.on(
   'smart-segmentation:status',
-  (_event: unknown, status: SmartSegmentationStatus) => {
+  (status: SmartSegmentationStatus) => {
     statusTarget.dispatchEvent(
       new CustomEvent<SmartSegmentationStatus>('status', { detail: status }),
     )
@@ -130,14 +130,17 @@ export async function requestSmartSegmentation(
   if (!ipc) {
     throw new Error('Smart segmentation is available only in Electron')
   }
-  return ipc.invoke('smart-segmentation:segment', request)
+  return ipc.invoke<SmartSegmentationResponse>(
+    'smart-segmentation:segment',
+    request,
+  )
 }
 
 export async function listSmartSegmentationModels(): Promise<
   SmartSegmentationModel[]
 > {
   if (!ipc) return []
-  return ipc.invoke('smart-segmentation:list-models')
+  return ipc.invoke<SmartSegmentationModel[]>('smart-segmentation:list-models')
 }
 
 export function onSmartSegmentationModelsChange(
@@ -156,7 +159,9 @@ export async function importSmartSegmentationModel(): Promise<
   if (!ipc) {
     throw new Error('Smart segmentation is available only in Electron')
   }
-  const result = await ipc.invoke('smart-segmentation:import-model')
+  const result = await ipc.invoke<SmartSegmentationModelImportResult>(
+    'smart-segmentation:import-model',
+  )
   modelTarget.dispatchEvent(
     new CustomEvent<SmartSegmentationModel[]>('models', {
       detail: result.models,
@@ -171,7 +176,10 @@ export async function removeSmartSegmentationModel(
   if (!ipc) {
     throw new Error('Smart segmentation is available only in Electron')
   }
-  const models = await ipc.invoke('smart-segmentation:remove-model', modelId)
+  const models = await ipc.invoke<SmartSegmentationModel[]>(
+    'smart-segmentation:remove-model',
+    modelId,
+  )
   modelTarget.dispatchEvent(
     new CustomEvent<SmartSegmentationModel[]>('models', { detail: models }),
   )

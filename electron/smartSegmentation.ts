@@ -121,6 +121,9 @@ const MODEL_URL =
 // cryptographic SHA-256 and require it on every subsequent launch.
 const MODEL_OFFICIAL_XXH128 = 'fe9252a29f3f4ea53c15a06de471e186'
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const MODEL_TOOL_TIMEOUT_MS = 2 * 60 * 1000
+const SIDECAR_START_TIMEOUT_MS = 3 * 60 * 1000
+const SEGMENTATION_TIMEOUT_MS = 2 * 60 * 1000
 
 const DTYPE_BYTES: Record<SmartSegmentationDtype, number> = {
   uint8: 1,
@@ -334,10 +337,21 @@ function inspectModel(filePath: string): Promise<SmartSegmentationModelType> {
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk
     })
-    child.on('error', (error) => reject(new Error(
-      `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`,
-    )))
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      child.kill()
+      reject(new Error('Smart-segmentation model inspection timed out'))
+    }, MODEL_TOOL_TIMEOUT_MS)
+    child.on('error', (error) => {
+      clearTimeout(timeout)
+      reject(new Error(
+        `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`,
+      ))
+    })
     child.on('exit', (code) => {
+      clearTimeout(timeout)
+      if (timedOut) return
       if (code !== 0) {
         reject(new Error(stderr.trim() || 'Model inspection failed'))
         return
@@ -449,7 +463,14 @@ function verifyOfficialModelHash(filePath: string): Promise<void> {
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk
     })
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      child.kill()
+      reject(new Error('Smart-segmentation model verification timed out'))
+    }, MODEL_TOOL_TIMEOUT_MS)
     child.on('error', (error) => {
+      clearTimeout(timeout)
       reject(
         new Error(
           `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`,
@@ -457,6 +478,8 @@ function verifyOfficialModelHash(filePath: string): Promise<void> {
       )
     })
     child.on('exit', (code) => {
+      clearTimeout(timeout)
+      if (timedOut) return
       if (code === 0) resolve()
       else reject(new Error(stderr.trim() || 'Model checksum verification failed'))
     })
@@ -705,6 +728,8 @@ class SidecarClient {
   private readyReject: ((error: Error) => void) | null = null
   private responseResolve: ((message: SidecarResult) => void) | null = null
   private responseReject: ((error: Error) => void) | null = null
+  private readyTimeout: ReturnType<typeof setTimeout> | null = null
+  private responseTimeout: ReturnType<typeof setTimeout> | null = null
 
   async start(model: ResolvedModel): Promise<SidecarReady> {
     if (this.process && this.startPromise && this.modelId === model.id) {
@@ -732,6 +757,12 @@ class SidecarClient {
     })
     this.process = child
     this.modelId = model.id
+    this.readyTimeout = setTimeout(() => {
+      this.failProcess(
+        child,
+        new Error(`Loading ${model.name} timed out`),
+      )
+    }, SIDECAR_START_TIMEOUT_MS)
     child.stdout.on('data', (chunk: Buffer) => this.consumeStdout(chunk))
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
@@ -761,6 +792,10 @@ class SidecarClient {
     if (this.responseResolve) {
       throw new Error('Smart-segmentation sidecar received concurrent requests')
     }
+    const child = this.process
+    if (!child) {
+      throw new Error('Smart-segmentation sidecar stopped before inference')
+    }
     const response = new Promise<SidecarResult>((resolve, reject) => {
       this.responseResolve = resolve
       this.responseReject = reject
@@ -782,12 +817,30 @@ class SidecarClient {
     }), 'utf8')
     const length = Buffer.allocUnsafe(4)
     length.writeUInt32BE(header.byteLength)
-    this.process.stdin.write(Buffer.concat([length, header, pixels]))
+    this.responseTimeout = setTimeout(() => {
+      this.failProcess(
+        child,
+        new Error('Smart-segmentation inference timed out'),
+      )
+    }, SEGMENTATION_TIMEOUT_MS)
+    child.stdin.write(Buffer.concat([length, header, pixels]), (error) => {
+      if (error && this.process === child) {
+        this.failProcess(child, error)
+      }
+    })
     return response
   }
 
   dispose() {
     const child = this.process
+    const error = new Error('Smart-segmentation sidecar was stopped')
+    this.readyReject?.(error)
+    this.responseReject?.(error)
+    this.clearTimeouts()
+    this.readyResolve = null
+    this.readyReject = null
+    this.responseResolve = null
+    this.responseReject = null
     this.process = null
     this.modelId = null
     this.startPromise = null
@@ -834,17 +887,23 @@ class SidecarClient {
 
   private handleMessage(message: SidecarMessage) {
     if (message.type === 'ready') {
+      if (this.readyTimeout) clearTimeout(this.readyTimeout)
+      this.readyTimeout = null
       this.readyResolve?.(message)
       this.readyResolve = null
       this.readyReject = null
       return
     }
     if (message.type === 'error') {
+      if (this.responseTimeout) clearTimeout(this.responseTimeout)
+      this.responseTimeout = null
       this.responseReject?.(new Error(message.message))
       this.responseResolve = null
       this.responseReject = null
       return
     }
+    if (this.responseTimeout) clearTimeout(this.responseTimeout)
+    this.responseTimeout = null
     this.responseResolve?.(message)
     this.responseResolve = null
     this.responseReject = null
@@ -855,6 +914,7 @@ class SidecarClient {
     error: Error,
   ) {
     if (this.process !== child) return
+    this.clearTimeouts()
     this.readyReject?.(error)
     this.responseReject?.(error)
     this.readyResolve = null
@@ -865,6 +925,17 @@ class SidecarClient {
     this.modelId = null
     this.startPromise = null
     this.stdout = Buffer.alloc(0)
+    child.removeAllListeners()
+    child.stdout.removeAllListeners()
+    child.stderr.removeAllListeners()
+    if (!child.killed) child.kill()
+  }
+
+  private clearTimeouts() {
+    if (this.readyTimeout) clearTimeout(this.readyTimeout)
+    if (this.responseTimeout) clearTimeout(this.responseTimeout)
+    this.readyTimeout = null
+    this.responseTimeout = null
   }
 }
 

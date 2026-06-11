@@ -1,20 +1,76 @@
 import { ipcRenderer, contextBridge } from 'electron'
 
+const RECEIVE_CHANNELS = new Set([
+  'menu:clear-roi-selection',
+  'menu:close-image',
+  'menu:close-pane',
+  'menu:close-segmentation',
+  'menu:copy-all-annotation-histograms',
+  'menu:copy-image-annotation-histograms',
+  'menu:copy-rois-to-panes',
+  'menu:copy-selected-roi-histogram',
+  'menu:delete-selected-roi',
+  'menu:export-annotations',
+  'menu:export-view-options',
+  'menu:match-to-first',
+  'menu:mirror',
+  'menu:morphology',
+  'menu:open-channel-histogram',
+  'menu:open-image',
+  'menu:open-segmentation',
+  'menu:open-selected-roi-channel-histogram',
+  'menu:set-annotation-tool',
+  'menu:set-freehand-mode',
+  'menu:set-type',
+  'menu:split-below',
+  'menu:split-right',
+  'menu:thresholding',
+  'menu:toggle-sync',
+  'menu:undo-roi-action',
+  'smart-segmentation:status',
+])
+
+const SEND_CHANNELS = new Set([
+  'image:pick-zarr',
+  'menu:state',
+])
+
+const INVOKE_CHANNELS = new Set([
+  'image:close-slide',
+  'image:open-slide',
+  'image:register-zarr',
+  'image:release-zarr',
+  'smart-segmentation:import-model',
+  'smart-segmentation:list-models',
+  'smart-segmentation:remove-model',
+  'smart-segmentation:segment',
+  'snapshot:save',
+])
+
+function assertAllowed(channels: Set<string>, channel: string) {
+  if (!channels.has(channel)) {
+    throw new Error(`IPC channel is not exposed to the renderer: ${channel}`)
+  }
+}
+
 contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(...args: Parameters<typeof ipcRenderer.on>) {
-    const [channel, listener] = args
-    return ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
+  on(channel: string, listener: (...args: unknown[]) => void) {
+    assertAllowed(RECEIVE_CHANNELS, channel)
+    // Never expose IpcRendererEvent: it contains Electron internals that the
+    // isolated renderer does not need. Return the exact-wrapper cleanup so
+    // future subscribers can reliably detach without retaining the event.
+    const subscription = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => {
+      listener(...args)
+    }
+    ipcRenderer.on(channel, subscription)
+    return () => ipcRenderer.removeListener(channel, subscription)
   },
-  off(...args: Parameters<typeof ipcRenderer.off>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.off(channel, ...omit)
+  send(channel: string, ...args: unknown[]) {
+    assertAllowed(SEND_CHANNELS, channel)
+    ipcRenderer.send(channel, ...args)
   },
-  send(...args: Parameters<typeof ipcRenderer.send>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.send(channel, ...omit)
-  },
-  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.invoke(channel, ...omit)
+  invoke(channel: string, ...args: unknown[]) {
+    assertAllowed(INVOKE_CHANNELS, channel)
+    return ipcRenderer.invoke(channel, ...args)
   },
 })

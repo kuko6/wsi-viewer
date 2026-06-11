@@ -21,10 +21,12 @@ type SidecarResponse = {
 type PendingRequest = {
   resolve: (value: { response: SidecarResponse; payload: Buffer }) => void
   reject: (error: Error) => void
+  timeout: ReturnType<typeof setTimeout>
 }
 
 const MAX_HEADER_BYTES = 1024 * 1024
 const MAX_TILE_BYTES = 3 * 256 * 256
+const SIDECAR_REQUEST_TIMEOUT_MS = 2 * 60 * 1000
 
 // Keep this list aligned with src/lib/loaders.ts. TIFF stays on Viv's
 // metadata-preserving reader; these distinct OpenSlide extensions always use
@@ -91,18 +93,24 @@ class OpenSlideManager {
         (error as NodeJS.ErrnoException).code === 'ENOENT'
           ? 'OpenSlide runtime is unavailable. Run npm run build:sidecar before opening OpenSlide images.'
           : error.message
-      this.failChild(new Error(detail))
+      this.failChild(child, new Error(detail))
     })
     child.on('exit', (code, signal) => {
       this.failChild(
+        child,
         new Error(`OpenSlide sidecar exited (${signal ?? code ?? 'unknown'})`),
       )
     })
     return child
   }
 
-  private failChild(error: Error) {
+  private failChild(
+    source: ChildProcessWithoutNullStreams,
+    error: Error,
+  ) {
+    if (this.child !== source) return
     const child = this.child
+    if (this.pending) clearTimeout(this.pending.timeout)
     this.pending?.reject(error)
     this.pending = null
     this.child = null
@@ -112,10 +120,14 @@ class OpenSlideManager {
   }
 
   private consumeResponse() {
-    if (!this.pending || this.buffer.length < 4) return
+    const child = this.child
+    if (!child || !this.pending || this.buffer.length < 4) return
     const headerLength = this.buffer.readUInt32BE(0)
     if (headerLength <= 0 || headerLength > MAX_HEADER_BYTES) {
-      this.failChild(new Error('OpenSlide sidecar returned an invalid frame'))
+      this.failChild(
+        child,
+        new Error('OpenSlide sidecar returned an invalid frame'),
+      )
       return
     }
     if (this.buffer.length < 4 + headerLength) return
@@ -125,12 +137,18 @@ class OpenSlideManager {
         this.buffer.subarray(4, 4 + headerLength).toString('utf8'),
       ) as SidecarResponse
     } catch {
-      this.failChild(new Error('OpenSlide sidecar returned invalid JSON'))
+      this.failChild(
+        child,
+        new Error('OpenSlide sidecar returned invalid JSON'),
+      )
       return
     }
     const payloadLength = response.payloadLength ?? 0
     if (payloadLength < 0 || payloadLength > MAX_TILE_BYTES) {
-      this.failChild(new Error('OpenSlide sidecar returned an oversized tile'))
+      this.failChild(
+        child,
+        new Error('OpenSlide sidecar returned an oversized tile'),
+      )
       return
     }
     const frameLength = 4 + headerLength + payloadLength
@@ -138,6 +156,7 @@ class OpenSlideManager {
     const payload = this.buffer.subarray(4 + headerLength, frameLength)
     this.buffer = this.buffer.subarray(frameLength)
     const pending = this.pending
+    clearTimeout(pending.timeout)
     this.pending = null
     if (!response.ok) {
       pending.reject(new Error(response.error || 'OpenSlide request failed'))
@@ -162,11 +181,20 @@ class OpenSlideManager {
         const body = Buffer.from(JSON.stringify(message), 'utf8')
         const prefix = Buffer.allocUnsafe(4)
         prefix.writeUInt32BE(body.length)
-        this.pending = { resolve, reject }
+        const pending: PendingRequest = {
+          resolve,
+          reject,
+          timeout: setTimeout(() => {
+            this.failChild(
+              child,
+              new Error('OpenSlide sidecar request timed out'),
+            )
+          }, SIDECAR_REQUEST_TIMEOUT_MS),
+        }
+        this.pending = pending
         child.stdin.write(Buffer.concat([prefix, body]), (error) => {
-          if (error && this.pending) {
-            this.pending = null
-            reject(error)
+          if (error && this.pending === pending) {
+            this.failChild(child, error)
           }
         })
       })
@@ -233,6 +261,7 @@ class OpenSlideManager {
     const child = this.child
     this.child = null
     this.handles.clear()
+    if (this.pending) clearTimeout(this.pending.timeout)
     this.pending?.reject(new Error('OpenSlide sidecar was stopped'))
     this.pending = null
     if (child && !child.killed) child.kill()

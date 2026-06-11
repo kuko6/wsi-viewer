@@ -21,14 +21,18 @@ declare namespace NodeJS {
   }
 }
 
-// The renderer-side surface we expose from preload.ts. Only the four
-// functions the renderer actually calls — not the full Electron IpcRenderer
-// (which expects to be running in a Node context).
+// The renderer-side surface exposed from preload.ts. The implementation
+// allowlists channels and strips IpcRendererEvent before invoking listeners.
 interface ExposedIpcRenderer {
-  on(channel: string, listener: (event: unknown, ...args: any[]) => void): void
-  off(channel: string, listener: (...args: any[]) => void): void
-  send(channel: string, ...args: any[]): void
-  invoke(channel: string, ...args: any[]): Promise<any>
+  on<TArgs extends unknown[]>(
+    channel: string,
+    listener: (...args: TArgs) => void,
+  ): () => void
+  send(channel: string, ...args: unknown[]): void
+  invoke<TResult = unknown>(
+    channel: string,
+    ...args: unknown[]
+  ): Promise<TResult>
 }
 
 interface Window {

@@ -405,10 +405,10 @@ async function loadLocalOmeZarr(source: LocalImageSource) {
   // The renderer receives only an opaque protocol root. Electron resolves
   // every requested Zarr key beneath the selected directory and rejects path
   // traversal and symlink escapes.
-  const registration = await window.ipcRenderer.invoke('image:register-zarr', source.path) as {
+  const registration = await window.ipcRenderer.invoke<{
     id: string
     url: string
-  }
+  }>('image:register-zarr', source.path)
   let released = false
   const release = () => {
     if (released) return
@@ -581,7 +581,10 @@ class OpenSlidePixelSource {
 }
 
 async function loadOpenSlide(source: LocalImageSource) {
-  const info = await window.ipcRenderer.invoke('image:open-slide', source.path) as OpenSlideInfo
+  const info = await window.ipcRenderer.invoke<OpenSlideInfo>(
+    'image:open-slide',
+    source.path,
+  )
   let released = false
   const release = () => {
     if (released) return
