@@ -53,6 +53,7 @@ let appSynchronized = false
 
 type PublishedMenuState = {
   hasImage: boolean
+  hasMultipleImages: boolean
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
@@ -79,6 +80,7 @@ let lastPublished: PublishedMenuState | null = null
 function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): boolean {
   return (
     a.hasImage === b.hasImage &&
+    a.hasMultipleImages === b.hasMultipleImages &&
     a.hasSegmentation === b.hasSegmentation &&
     a.downcastEnabled === b.downcastEnabled &&
     a.canDowncast === b.canDowncast &&
@@ -114,6 +116,8 @@ function publish() {
   const active = activePaneId ? paneStates.get(activePaneId) : undefined
   const next: PublishedMenuState = {
     hasImage: active?.hasImage ?? false,
+    hasMultipleImages:
+      Array.from(paneStates.values()).filter((state) => state.hasImage).length > 1,
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
     canDowncast: active?.canDowncast ?? false,
@@ -203,9 +207,18 @@ ipc?.on('menu:close-image', () => {
 ipc?.on('menu:close-pane', () => {
   target.dispatchEvent(new Event('close-pane'))
 })
-ipc?.on('menu:set-type', (_e: unknown, t: 'uint8' | 'uint16') => {
-  target.dispatchEvent(new CustomEvent('set-type', { detail: t }))
-})
+ipc?.on(
+  'menu:set-type',
+  (
+    _e: unknown,
+    type: 'uint8' | 'uint16',
+    scope: 'active' | 'all',
+  ) => {
+    target.dispatchEvent(
+      new CustomEvent('set-type', { detail: { type, scope } }),
+    )
+  },
+)
 ipc?.on('menu:morphology', () => {
   target.dispatchEvent(new Event('morphology'))
 })
@@ -270,7 +283,10 @@ export type MenuEventMap = {
   'close-segmentation': void
   'close-image': void
   'close-pane': void
-  'set-type': 'uint8' | 'uint16'
+  'set-type': {
+    type: 'uint8' | 'uint16'
+    scope: 'active' | 'all'
+  }
   'morphology': void
   'thresholding': void
   'split': void

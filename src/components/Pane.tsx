@@ -1831,8 +1831,8 @@ export function Pane(props: {
   }, [segmentationLoaded, clearSegmentation])
 
   useEffect(() => {
-    const offType = onMenuEvent('set-type', (type) => {
-      if (!isActiveRef.current || !image) return
+    const offType = onMenuEvent('set-type', ({ type, scope }) => {
+      if ((scope === 'active' && !isActiveRef.current) || !image) return
       const wantsDowncast = type === 'uint8'
       if (wantsDowncast === downcastEnabled) return
       if (wantsDowncast && !canDowncast) return

@@ -85,6 +85,7 @@ let win: BrowserWindow | null;
 // last clicked), so pane-scoped actions like Image ▸ Type apply to it alone.
 type RendererMenuState = {
   hasImage: boolean;
+  hasMultipleImages: boolean;
   hasSegmentation: boolean;
   downcastEnabled: boolean;
   canDowncast: boolean;
@@ -118,6 +119,7 @@ type AnnotationTool =
   | "smart";
 let menuState: RendererMenuState = {
   hasImage: false,
+  hasMultipleImages: false,
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
@@ -178,6 +180,24 @@ async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   });
   if (result.canceled || result.filePaths.length === 0) return;
   win.webContents.send(channel, result.filePaths[0]);
+}
+
+async function requestImageType(type: "uint8" | "uint16") {
+  if (!win) return;
+  let scope: "active" | "all" = "active";
+  if (menuState.hasMultipleImages) {
+    const label = type === "uint8" ? "8-bit" : "16-bit";
+    const result = await dialog.showMessageBox(win, {
+      type: "question",
+      buttons: ["All Images", "This Image Only"],
+      defaultId: 0,
+      cancelId: 1,
+      message: `Apply ${label} type casting to all open images?`,
+      detail: "Choose whether to update every open image or only the active image.",
+    });
+    scope = result.response === 0 ? "all" : "active";
+  }
+  win.webContents.send("menu:set-type", type, scope);
 }
 
 async function pickDirectoryAndSend(channel: string) {
@@ -302,14 +322,14 @@ function buildMenu() {
             checked: menuState.downcastEnabled,
             enabled: menuState.hasImage &&
               (menuState.canDowncast || menuState.downcastEnabled),
-            click: () => win?.webContents.send("menu:set-type", "uint8"),
+            click: () => void requestImageType("uint8"),
           },
           {
             label: "16-bit",
             type: "radio",
             checked: !menuState.downcastEnabled,
             enabled: menuState.hasImage,
-            click: () => win?.webContents.send("menu:set-type", "uint16"),
+            click: () => void requestImageType("uint16"),
           },
         ],
       },
