@@ -70,6 +70,7 @@ import {
   type SnapshotLegend,
   type SnapshotScale,
 } from '../lib/viewSnapshot'
+import { calculateViewScaleBar } from '../lib/viewScale'
 import type {
   AnnotationHistogramExporter,
   AnnotationHistogramGroup,
@@ -1956,6 +1957,13 @@ export function Pane(props: {
     selectedRoiId,
     visibleChannelIndices,
   ])
+  const snapshotScaleBar = useMemo(
+    () => calculateViewScaleBar(
+      (viewState ?? initialViewState)?.zoom ?? 0,
+      image?.metadata,
+    ),
+    [image, initialViewState, viewState],
+  )
 
   // Push this pane's slice of menu state up whenever any of the relevant
   // values change. The bridge aggregates across panes and ships to main so
@@ -2154,6 +2162,7 @@ export function Pane(props: {
         image.fileName,
         request,
         snapshotLegend,
+        snapshotScaleBar,
       ).catch((error) => {
         console.error('view snapshot export failed:', error)
         window.alert(
@@ -2163,7 +2172,7 @@ export function Pane(props: {
         )
       })
     },
-    [image, snapshotLegend],
+    [image, snapshotLegend, snapshotScaleBar],
   )
 
   const capturePendingSnapshot = useCallback(
@@ -2178,6 +2187,7 @@ export function Pane(props: {
         image.fileName,
         pendingSnapshot,
         snapshotLegend,
+        snapshotScaleBar,
       )
       setPendingSnapshot(null)
       void exportPromise
@@ -2193,7 +2203,7 @@ export function Pane(props: {
           snapshotCapturingRef.current = false
         })
     },
-    [image, pendingSnapshot, snapshotLegend],
+    [image, pendingSnapshot, snapshotLegend, snapshotScaleBar],
   )
 
   // Cache for full-res histograms: keyed by channel index, scoped to the
@@ -2579,6 +2589,7 @@ export function Pane(props: {
           // path (layer diff finalizes individual layers cleanly), avoiding
           // the broken full-teardown path.
           loader={activeLoader}
+          imageMetadata={image?.metadata}
           contrastLimits={activeContrastLimits}
           colors={activeColors}
           channelsVisible={activeVisible}

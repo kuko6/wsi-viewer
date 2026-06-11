@@ -9,6 +9,7 @@ export type SnapshotExportRequest = {
   scale: SnapshotScale
   includeOverlays: boolean
   includeLegend: boolean
+  includeScaleBar: boolean
   legendPosition: SnapshotLegendPosition
 }
 
@@ -22,6 +23,11 @@ export type SnapshotLegend = {
     name: string
     color: [number, number, number]
   }[]
+}
+
+export type SnapshotScaleBar = {
+  label: string
+  width: number
 }
 
 function snapshotFileName(
@@ -255,11 +261,48 @@ async function drawLegend(
   }
 }
 
+function drawScaleBar(
+  context: CanvasRenderingContext2D,
+  scaleBar: SnapshotScaleBar,
+  canvasHeight: number,
+  pixelDensity: number,
+  exportScale: SnapshotScale,
+) {
+  const scaled = (value: number) => value * exportScale * pixelDensity
+  const width = scaleBar.width * exportScale * pixelDensity
+  const margin = scaled(16)
+  const tickHeight = scaled(8)
+  const lineWidth = Math.max(1, scaled(2))
+  const left = margin
+  const baseline = canvasHeight * pixelDensity - margin - scaled(18)
+
+  context.save()
+  context.lineWidth = lineWidth
+  context.lineCap = 'square'
+  context.strokeStyle = '#fff'
+  context.shadowColor = 'rgba(0,0,0,0.9)'
+  context.shadowBlur = scaled(3)
+  context.beginPath()
+  context.moveTo(left, baseline - tickHeight)
+  context.lineTo(left, baseline)
+  context.lineTo(left + width, baseline)
+  context.lineTo(left + width, baseline - tickHeight)
+  context.stroke()
+  context.font =
+    `600 ${scaled(12)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+  context.textAlign = 'center'
+  context.textBaseline = 'top'
+  context.fillStyle = '#fff'
+  context.fillText(scaleBar.label, left + width / 2, baseline + scaled(5))
+  context.restore()
+}
+
 export async function exportViewSnapshot(
   source: HTMLCanvasElement,
   imageName: string | undefined,
   request: SnapshotExportRequest,
   legend: SnapshotLegend,
+  scaleBar: SnapshotScaleBar,
 ): Promise<void> {
   if (source.width <= 0 || source.height <= 0) {
     throw new Error('The image view is not ready to export')
@@ -294,6 +337,15 @@ export async function exportViewSnapshot(
       pixelDensity,
       request.legendPosition,
       request.includeOverlays,
+      request.scale,
+    )
+  }
+  if (request.includeScaleBar) {
+    drawScaleBar(
+      context,
+      scaleBar,
+      imageHeight,
+      pixelDensity,
       request.scale,
     )
   }

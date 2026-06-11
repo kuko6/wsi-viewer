@@ -41,6 +41,8 @@ import {
 } from '../lib/geojson'
 import { InvertColorExtension } from '../lib/invert'
 import { isPointInAnnotationPolygon } from '../lib/roiQuantification'
+import { calculateViewScaleBar } from '../lib/viewScale'
+import { physicalPixelSizeMicrons } from '../lib/physicalUnits'
 
 // Alpha used for the filled polygons in 'filled' mode. Lower than the outline
 // alpha so the underlying image stays readable, but high enough that adjacent
@@ -274,6 +276,7 @@ const BLANK_VIEW_STATE = { target: [0, 0, 0], zoom: 0 }
 // texture VRAM. We drop one level to `VivViewer` so we can force it to false.
 export function LowDprViewer(props: {
   loader: any[] | null
+  imageMetadata: unknown
   contrastLimits: [number, number][]
   colors: [number, number, number][]
   channelsVisible: boolean[]
@@ -376,6 +379,7 @@ export function LowDprViewer(props: {
   }, [viewState, startSettle])
 
   const [draftPoints, setDraftPoints] = useState<AnnotationPoint[]>([])
+  const [cursorPosition, setCursorPosition] = useState<AnnotationPoint | null>(null)
   const [hoveringVertexHandle, setHoveringVertexHandle] = useState(false)
   const [rightButtonPanning, setRightButtonPanning] = useState(false)
   const draftRef = useRef<AnnotationPoint[]>([])
@@ -767,6 +771,17 @@ export function LowDprViewer(props: {
   // panning emits a new viewState object on every mousemove, but `zoom` only
   // actually changes on scroll/pinch.
   const zoom = (viewState ?? initialViewState)?.zoom ?? 0
+  const scaleBar = useMemo(
+    () => calculateViewScaleBar(zoom, props.imageMetadata),
+    [props.imageMetadata, zoom],
+  )
+  const physicalPixelSize = useMemo(
+    () => ({
+      x: physicalPixelSizeMicrons(props.imageMetadata, 'X'),
+      y: physicalPixelSizeMicrons(props.imageMetadata, 'Y'),
+    }),
+    [props.imageMetadata],
+  )
 
   // `useDots` is a boolean, so even continuous zoom gestures only re-trigger
   // the layer-rebuilding useMemo when the zoom actually crosses the threshold.
@@ -1383,6 +1398,7 @@ export function LowDprViewer(props: {
       onPointerMoveCapture={updateManualPan}
       onPointerUpCapture={endManualPan}
       onPointerCancelCapture={endManualPan}
+      onPointerLeave={() => setCursorPosition(null)}
       onContextMenu={(event) => {
         if (annotationMode || panBlockedByVertexHandles) event.preventDefault()
       }}
@@ -1395,6 +1411,9 @@ export function LowDprViewer(props: {
         deckProps={{
           layers: overlayLayers,
           onClick: onDeckClick,
+          onHover: (info: { coordinate?: number[] | null }) => {
+            setCursorPosition(validPoint(info.coordinate))
+          },
           onDragStart:
             annotationTool &&
             annotationTool !== 'polygon' &&
@@ -1425,6 +1444,37 @@ export function LowDprViewer(props: {
         // @ts-expect-error VivViewer accepts useDevicePixels but isn't in its .d.ts
         useDevicePixels={false}
       />
+      {loader && (
+        <>
+          <div className="viewer-scale-bar" aria-label={`Scale: ${scaleBar.label}`}>
+            <div
+              className="viewer-scale-bar-line"
+              style={{ width: scaleBar.width }}
+            />
+            <span>{scaleBar.label}</span>
+          </div>
+          <div className="viewer-cursor-position">
+            {cursorPosition ? (
+              <>
+                <span>
+                  x {cursorPosition[0].toFixed(1)} px
+                  {physicalPixelSize.x
+                    ? ` / ${(cursorPosition[0] * physicalPixelSize.x).toFixed(1)} µm`
+                    : ''}
+                </span>
+                <span>
+                  y {cursorPosition[1].toFixed(1)} px
+                  {physicalPixelSize.y
+                    ? ` / ${(cursorPosition[1] * physicalPixelSize.y).toFixed(1)} µm`
+                    : ''}
+                </span>
+              </>
+            ) : (
+              <span>x -- px  y -- px</span>
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }

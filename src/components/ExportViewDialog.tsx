@@ -23,6 +23,7 @@ export function ExportViewDialog(props: {
   const { scale, onExport, onClose } = props
   const [includeOverlays, setIncludeOverlays] = useState(false)
   const [includeLegend, setIncludeLegend] = useState(false)
+  const [includeScaleBar, setIncludeScaleBar] = useState(true)
   const [legendPosition, setLegendPosition] =
     useState<SnapshotLegendPosition>('top-right')
 
@@ -80,6 +81,15 @@ export function ExportViewDialog(props: {
             Include legend
           </label>
 
+          <label className="export-dialog-check">
+            <input
+              type="checkbox"
+              checked={includeScaleBar}
+              onChange={(event) => setIncludeScaleBar(event.target.checked)}
+            />
+            Include scale bar
+          </label>
+
           <fieldset className="export-dialog-position" disabled={!includeLegend}>
             <legend>Legend position</legend>
             <div>
@@ -111,6 +121,7 @@ export function ExportViewDialog(props: {
                 scale,
                 includeOverlays,
                 includeLegend,
+                includeScaleBar,
                 legendPosition,
               })
             }

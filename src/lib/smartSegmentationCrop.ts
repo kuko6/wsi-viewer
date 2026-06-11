@@ -5,6 +5,7 @@ import type {
 import type {
   SmartSegmentationDtype,
 } from './smartSegmentation'
+import { physicalPixelSizeMicrons } from './physicalUnits'
 
 type PixelTile = {
   data: ArrayLike<number>
@@ -24,14 +25,7 @@ type PixelLevel = {
   }) => Promise<PixelTile>
 }
 
-type ImageMetadata = {
-  Pixels?: {
-    PhysicalSizeX?: unknown
-    PhysicalSizeXUnit?: unknown
-    PhysicalSizeY?: unknown
-    PhysicalSizeYUnit?: unknown
-  }
-}
+type ImageMetadata = Parameters<typeof physicalPixelSizeMicrons>[0]
 
 type TypedPixels =
   | Uint8Array
@@ -74,37 +68,6 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException('Smart segmentation crop extraction aborted', 'AbortError')
   }
-}
-
-function unitToMicrons(value: number, unit: unknown): number | null {
-  if (!Number.isFinite(value) || value <= 0) return null
-  const normalized = typeof unit === 'string'
-    ? unit.trim().toLowerCase().replace('μ', 'µ')
-    : 'µm'
-  if (
-    normalized === 'µm' ||
-    normalized === 'um' ||
-    normalized === 'micrometer' ||
-    normalized === 'micrometre'
-  ) {
-    return value
-  }
-  if (normalized === 'nm' || normalized === 'nanometer' || normalized === 'nanometre') {
-    return value / 1000
-  }
-  if (normalized === 'mm' || normalized === 'millimeter' || normalized === 'millimetre') {
-    return value * 1000
-  }
-  return null
-}
-
-function physicalPixelSizeMicrons(
-  metadata: ImageMetadata | null | undefined,
-  axis: 'X' | 'Y',
-): number | null {
-  const pixels = metadata?.Pixels
-  const raw = Number(pixels?.[`PhysicalSize${axis}`])
-  return unitToMicrons(raw, pixels?.[`PhysicalSize${axis}Unit`])
 }
 
 function levelShape(level: PixelLevel) {
