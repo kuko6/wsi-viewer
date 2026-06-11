@@ -253,7 +253,8 @@ export function Pane(props: {
   ) => void
   onViewStateChange: (vs: any) => void
   onComputedViewState: (vs: any) => void
-  onSplit: () => void
+  onSplitRight: () => void
+  onSplitBelow: () => void
   onSwap: (otherId: string) => void
   onClosePane?: () => void
 }) {
@@ -280,7 +281,8 @@ export function Pane(props: {
     onAnnotationHistogramExporterChange,
     onViewStateChange,
     onComputedViewState,
-    onSplit,
+    onSplitRight,
+    onSplitBelow,
     onSwap,
     onClosePane,
   } = props
@@ -2527,8 +2529,11 @@ export function Pane(props: {
             <div style={{ flex: 1 }} />
           </>
         )}
-        <button className="btn-icon" onClick={onSplit} title="Split right">
+        <button className="btn-icon" onClick={onSplitRight} title="Split right">
           |
+        </button>
+        <button className="btn-icon" onClick={onSplitBelow} title="Split below">
+          -
         </button>
         {onClosePane && (
           <button className="btn-icon" onClick={onClosePane} title="Close pane">

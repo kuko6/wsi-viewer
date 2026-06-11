@@ -13,6 +13,35 @@ html, body, #root {
   color: #eee;
 }
 
+.app-layout {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+
+.pane-layout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-layout.row {
+  flex-direction: row;
+}
+
+.pane-layout.column {
+  flex-direction: column;
+}
+
+.pane-layout-child {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .pane {
   position: relative;
   flex: 1;
@@ -115,15 +144,24 @@ html, body, #root {
 }
 
 .pane-divider {
-  flex: 0 0 6px;
-  height: 100%;
   background: transparent;
   position: relative;
-  cursor: col-resize;
   z-index: 25;
 }
 
-.pane-divider::before {
+.pane-divider.row {
+  flex: 0 0 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.pane-divider.column {
+  flex: 0 0 6px;
+  width: 100%;
+  cursor: row-resize;
+}
+
+.pane-divider.row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -135,11 +173,30 @@ html, body, #root {
   transition: background 0.1s, width 0.1s;
 }
 
-.pane-divider:hover::before,
-.pane-divider:active::before {
+.pane-divider.column::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: #222;
+  transform: translateY(-0.5px);
+  transition: background 0.1s, height 0.1s;
+}
+
+.pane-divider.row:hover::before,
+.pane-divider.row:active::before {
   width: 2px;
   background: #4ade80;
   transform: translateX(-1px);
+}
+
+.pane-divider.column:hover::before,
+.pane-divider.column:active::before {
+  height: 2px;
+  background: #4ade80;
+  transform: translateY(-1px);
 }
 
 .pane-label {
