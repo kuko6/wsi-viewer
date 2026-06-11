@@ -2,8 +2,7 @@ import type { BinaryFeatureCollection } from '@loaders.gl/schema'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 
 // A loaded image. When a pane is mirrored, the `loader` reference is shared
-// across panes so we don't pay the load cost or memory twice — and the
-// shared-loader test is also what marks a pane as "(mirrored)" in the UI.
+// across panes so we don't pay the load cost or memory twice.
 export type LoadedImage = {
   loader: any[]
   metadata: any

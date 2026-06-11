@@ -225,7 +225,7 @@ function isEditableShortcutTarget(target: EventTarget | null): boolean {
 export function Pane(props: {
   paneId: string
   image: LoadedImage | null
-  setImage: (img: LoadedImage | null, opts?: { mirror?: boolean }) => void
+  setImage: (img: LoadedImage | null) => void
   otherPanes: LoadedImage[]
   paneLabel: string | null
   viewState: any | null
@@ -2610,7 +2610,7 @@ export function Pane(props: {
             <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
               <p style={{ color: '#888', fontSize: '0.8rem', margin: 0 }}>Or mirror another pane:</p>
               {otherPanes.map((img, i) => (
-                <button key={i} className="btn" onClick={() => setImage(img, { mirror: true })}>
+                <button key={i} className="btn" onClick={() => setImage(img)}>
                   Mirror {img.fileName}
                 </button>
               ))}

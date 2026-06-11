@@ -40,9 +40,6 @@ import {
 // `pendingRois` is the same one-shot pattern for annotations copied here from another
 // pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
-// `isMirror` is set when an image arrived here via the Mirror button rather
-// than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
-// stays plain.
 type PaneSlot = {
   id: string
   image: LoadedImage | null
@@ -50,7 +47,6 @@ type PaneSlot = {
   pendingFile?: ImageSource
   pendingSegmentationFile?: SegmentationSource
   pendingRois?: FreehandRoiAnnotation[]
-  isMirror: boolean
 }
 
 type LayoutDirection = 'row' | 'column'
@@ -381,7 +377,6 @@ export default function App() {
       id: initialPaneId,
       image: null,
       viewState: null,
-      isMirror: false,
     },
   ])
   const [layout, setLayout] = useState<LayoutNode>(() => ({
@@ -445,11 +440,7 @@ export default function App() {
     previousImagesRef.current = currentImages
   }, [panes])
 
-  const setPaneImage = (
-    id: string,
-    image: LoadedImage | null,
-    opts?: { mirror?: boolean },
-  ) => {
+  const setPaneImage = (id: string, image: LoadedImage | null) => {
     setPanes((prev) =>
       prev.map((p) =>
         p.id === id
@@ -457,8 +448,6 @@ export default function App() {
               ...p,
               image,
               viewState: null,
-              // Mirror tag is only meaningful when there's actually an image.
-              isMirror: image ? !!opts?.mirror : false,
             }
           : p,
       ),
@@ -478,7 +467,6 @@ export default function App() {
         id: newId,
         image: null,
         viewState: null,
-        isMirror: false,
       })
       return next
     })
@@ -489,8 +477,8 @@ export default function App() {
   }
 
   // Mirror the given pane's image into a fresh pane immediately to its right.
-  // The new pane shares the same loader (isMirror tags it for the label) and
-  // starts at the source's current view so they line up before any pan/zoom.
+  // The new pane shares the same loader and starts at the source's current
+  // view so they line up before any pan/zoom.
   const mirrorPane = (id: string) => {
     const newId = makeId()
     const splitId = makeSplitId()
@@ -503,7 +491,6 @@ export default function App() {
         id: newId,
         image: src.image,
         viewState: src.viewState,
-        isMirror: true,
       })
       return next
     })
@@ -697,7 +684,6 @@ export default function App() {
           viewState: null,
           pendingFile: toImageSource(file),
           pendingSegmentationFile: segmentationForImage(file, index),
-          isMirror: false,
         }))
         const before = edgeZone === 'left' || edgeZone === 'top'
         next.splice(before ? idx : idx + 1, 0, ...inserted)
@@ -716,7 +702,6 @@ export default function App() {
           viewState: null,
           pendingFile: toImageSource(imageFiles[i]),
           pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
-          isMirror: false,
         })
       }
       return next
@@ -882,7 +867,7 @@ export default function App() {
       flushSync(() => {
         setPanes((prev) =>
           prev.map((p) =>
-            p.id === target.id ? { ...p, image: null, viewState: null, isMirror: false } : p,
+            p.id === target.id ? { ...p, image: null, viewState: null } : p,
           ),
         )
       })
@@ -953,11 +938,8 @@ export default function App() {
     reportSynchronized(synchronized)
   }, [synchronized])
 
-  // The source pane keeps the plain file name; only panes that received the
-  // image via the Mirror button get the "(mirrored)" tag.
   const labelFor = (slot: PaneSlot): string | null => {
-    if (!slot.image) return null
-    return slot.isMirror ? `${slot.image.fileName} (mirrored)` : slot.image.fileName
+    return slot.image?.fileName ?? null
   }
 
   const geometry = useMemo(() => {
@@ -1008,7 +990,7 @@ export default function App() {
               paneId={slot.id}
               paneLabel={labelFor(slot)}
               image={slot.image}
-              setImage={(img, opts) => setPaneImage(slot.id, img, opts)}
+              setImage={(img) => setPaneImage(slot.id, img)}
               otherPanes={others}
               viewState={slot.viewState}
               flex={1}
