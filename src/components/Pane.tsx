@@ -10,6 +10,7 @@ import type {
   FreehandRoiAnnotation,
   LoadedImage,
   LoadedSegmentation,
+  PaneDropZone,
   PickedSegmentation,
   SegmentationColorMode,
   SegmentationFillMode,
@@ -242,7 +243,7 @@ export function Pane(props: {
   // Whether at least one other pane has an image — gates the "copy to other
   // panes" affordance, which is meaningless with nowhere to copy to.
   canCopyRois: boolean
-  onLoadFiles: (files: File[]) => void
+  onLoadFiles: (files: File[], zone: PaneDropZone) => void
   onPendingFileConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
   onPendingRoisConsumed: () => void
@@ -255,7 +256,7 @@ export function Pane(props: {
   onComputedViewState: (vs: any) => void
   onSplitRight: () => void
   onSplitBelow: () => void
-  onSwap: (otherId: string) => void
+  onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
   onClosePane?: () => void
 }) {
   const {
@@ -283,7 +284,7 @@ export function Pane(props: {
     onComputedViewState,
     onSplitRight,
     onSplitBelow,
-    onSwap,
+    onPaneDrop,
     onClosePane,
   } = props
 
@@ -402,7 +403,7 @@ export function Pane(props: {
   const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
-  const [reorderTarget, setReorderTarget] = useState(false)
+  const [dropZone, setDropZone] = useState<PaneDropZone | null>(null)
   const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
@@ -2440,32 +2441,63 @@ export function Pane(props: {
   const isPaneDrag = (e: React.DragEvent) =>
     Array.from(e.dataTransfer.types).includes(PANE_DRAG_MIME)
 
+  const dropZoneAt = (e: React.DragEvent): PaneDropZone => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = (e.clientX - rect.left) / rect.width
+    const y = (e.clientY - rect.top) / rect.height
+    if (x >= 0.25 && x <= 0.75 && y >= 0.25 && y <= 0.75) return 'center'
+
+    const distances: [PaneDropZone, number][] = [
+      ['left', x],
+      ['right', 1 - x],
+      ['top', y],
+      ['bottom', 1 - y],
+    ]
+    distances.sort((a, b) => a[1] - b[1])
+    return distances[0][0]
+  }
+
+  const clearDropState = useCallback(() => {
+    setDragOver(false)
+    setDropZone(null)
+  }, [])
+
+  useEffect(() => {
+    window.addEventListener('dragend', clearDropState)
+    window.addEventListener('drop', clearDropState)
+    return () => {
+      window.removeEventListener('dragend', clearDropState)
+      window.removeEventListener('drop', clearDropState)
+    }
+  }, [clearDropState])
+
   const onDragOver = (e: React.DragEvent) => {
     e.preventDefault()
-    if (isPaneDrag(e)) {
-      e.dataTransfer.dropEffect = 'move'
-      if (!isDragSource) setReorderTarget(true)
+    const paneDrag = isPaneDrag(e)
+    e.dataTransfer.dropEffect = paneDrag ? 'move' : 'copy'
+    if (paneDrag && isDragSource) {
+      clearDropState()
       return
     }
-    setDragOver(true)
+    setDragOver(!paneDrag)
+    setDropZone(dropZoneAt(e))
   }
   const onDragLeave = (e: React.DragEvent) => {
     // Ignore spurious leave events when transitioning to a child element.
     if (e.currentTarget.contains(e.relatedTarget as Node)) return
-    setDragOver(false)
-    setReorderTarget(false)
+    clearDropState()
   }
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
-    setDragOver(false)
-    setReorderTarget(false)
+    const zone = dropZoneAt(e)
+    clearDropState()
     const srcId = e.dataTransfer.getData(PANE_DRAG_MIME)
     if (srcId) {
-      if (srcId !== paneId) onSwap(srcId)
+      if (srcId !== paneId) onPaneDrop(srcId, zone)
       return
     }
     const files = Array.from(e.dataTransfer?.files ?? [])
-    if (files.length > 0) onLoadFiles(files)
+    if (files.length > 0) onLoadFiles(files, zone)
   }
 
   const onLabelDragStart = (e: React.DragEvent) => {
@@ -2475,6 +2507,7 @@ export function Pane(props: {
   }
   const onLabelDragEnd = () => {
     setIsDragSource(false)
+    clearDropState()
   }
 
   const selectedRoi = selectedRoiId
@@ -2500,9 +2533,9 @@ export function Pane(props: {
   return (
     <div
       ref={containerRef}
-      className={`pane${reorderTarget ? ' reorder-target' : ''}${
-        showActive && isActive ? ' active' : ''
-      }${annotationMode ? ' annotating' : ''}${
+      className={`pane${showActive && isActive ? ' active' : ''}${
+        annotationMode ? ' annotating' : ''
+      }${
         annotationTool === 'smart' && smartSegmentationGlobalBusy
           ? ' smart-segmentation-busy'
           : ''
@@ -2516,6 +2549,11 @@ export function Pane(props: {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      {dropZone && (
+        <div className="pane-drop-overlay" aria-hidden="true">
+          <div className={`pane-drop-preview ${dropZone}`} />
+        </div>
+      )}
       <div
         className={`pane-label${isDragSource ? ' dragging' : ''}`}
         draggable
@@ -2563,7 +2601,7 @@ export function Pane(props: {
             multiple
             onChange={(e) => {
               const files = Array.from(e.target.files ?? [])
-              if (files.length > 0) onLoadFiles(files)
+              if (files.length > 0) onLoadFiles(files, 'center')
               // Reset so picking the same file(s) again still fires change.
               e.target.value = ''
             }}

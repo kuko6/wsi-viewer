@@ -17,29 +17,17 @@ html, body, #root {
   position: relative;
   width: 100vw;
   height: 100vh;
-}
-
-.pane-layout {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.pane-layout.row {
-  flex-direction: row;
-}
-
-.pane-layout.column {
-  flex-direction: column;
-}
-
-.pane-layout-child {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
   overflow: hidden;
+}
+
+.pane-position,
+.pane-divider-position {
+  position: absolute;
+  overflow: hidden;
+}
+
+.pane-divider-position {
+  z-index: 25;
 }
 
 .pane {
@@ -48,11 +36,6 @@ html, body, #root {
   height: 100%;
   min-width: 0;
   overflow: hidden;
-}
-
-.pane.reorder-target {
-  outline: 2px dashed #4ade80;
-  outline-offset: -4px;
 }
 
 .viewer-interaction-shell {
@@ -144,20 +127,18 @@ html, body, #root {
 }
 
 .pane-divider {
+  width: 100%;
+  height: 100%;
   background: transparent;
   position: relative;
   z-index: 25;
 }
 
 .pane-divider.row {
-  flex: 0 0 6px;
-  height: 100%;
   cursor: col-resize;
 }
 
 .pane-divider.column {
-  flex: 0 0 6px;
-  width: 100%;
   cursor: row-resize;
 }
 
@@ -197,6 +178,46 @@ html, body, #root {
   height: 2px;
   background: #4ade80;
   transform: translateY(-1px);
+}
+
+.pane-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.pane-drop-preview {
+  position: absolute;
+  margin: 5px;
+  border: 1px solid rgba(74, 222, 128, 0.9);
+  border-radius: 3px;
+  background: rgba(74, 222, 128, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 0 10px rgba(74, 222, 128, 0.12);
+}
+
+.pane-drop-preview.top {
+  inset: 0 0 50% 0;
+}
+
+.pane-drop-preview.right {
+  inset: 0 0 0 50%;
+}
+
+.pane-drop-preview.bottom {
+  inset: 50% 0 0 0;
+}
+
+.pane-drop-preview.left {
+  inset: 0 50% 0 0;
+}
+
+.pane-drop-preview.center {
+  inset: 0;
 }
 
 .pane-label {

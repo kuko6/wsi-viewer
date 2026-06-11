@@ -11,6 +11,8 @@ export type LoadedImage = {
   loadTime: number
 }
 
+export type PaneDropZone = 'left' | 'right' | 'top' | 'bottom' | 'center'
+
 export type AnnotationPoint = [number, number]
 
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
