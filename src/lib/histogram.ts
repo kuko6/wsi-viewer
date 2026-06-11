@@ -85,17 +85,17 @@ export async function computeHistogramsForChannels(
   return out
 }
 
-// "pixel_value,count" CSV. `pixel_value` is the inclusive lower bound of the bin in
-// raw pixel units (so it matches the contrast inputs directly). Integer
-// domains yield integer bin lows (0,1,2,…,255 for uint8); float domains use
-// fractional widths.
-// `channelName`, when given, labels the count column with the channel it came
-// from (e.g. `pixel_value\tDAPI`) so a pasted/exported histogram is self-
-// describing; without it the column falls back to the generic `count` header.
-export function histogramToCsv(h: ChannelHistogram, channelName?: string): string {
-  // NOTE: add this to some sort of settings as customization of the export/copy
-  const lines: string[] = [`pixel_value\t${channelName ?? 'count'}`]
-  // const lines: string[] = []
+// The first column is the inclusive lower bound of the bin in raw pixel units
+// (so it matches the contrast inputs directly). Integer domains yield integer
+// bin lows (0,1,2,…,255 for uint8); float domains use fractional widths.
+// Callers may label either column with image/channel/annotation context while
+// leaving both generic value/count labels out of the copied table.
+export function histogramToCsv(
+  h: ChannelHistogram,
+  countColumnName?: string,
+  valueColumnName?: string,
+): string {
+  const lines: string[] = [`${valueColumnName ?? ''}\t${countColumnName ?? ''}`]
   const width = h.binWidth
   const integer = Number.isInteger(width)
   for (let i = 0; i < h.binCount; i++) {

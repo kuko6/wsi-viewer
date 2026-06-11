@@ -18,6 +18,14 @@ import {
   reportCanLink,
   reportSynchronized,
 } from './lib/menuBridge'
+import {
+  allAnnotationHistogramsToTsv,
+  type AnnotationHistogramExporter,
+} from './lib/allAnnotationHistograms'
+import {
+  CopyBulkAnnotationHistogramsDialog,
+  type BulkHistogramImageOption,
+} from './components/CopyBulkAnnotationHistogramsDialog'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
@@ -93,12 +101,27 @@ export default function App() {
     },
   ])
   const [synchronized, setSynchronized] = useState(false)
+  const [bulkHistogramImages, setBulkHistogramImages] =
+    useState<BulkHistogramImageOption[] | null>(null)
   // The pane the user last clicked. Pane-scoped menu actions (Open Image,
   // Image ▸ Type, Mirror, Close Pane, …) target this one. Kept valid by the
   // effect below: if the active pane is removed, it falls back to the first.
   const [activePaneId, setActivePaneId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
+  const annotationHistogramExportersRef =
+    useRef(new Map<string, AnnotationHistogramExporter>())
+
+  const setAnnotationHistogramExporter = useCallback(
+    (paneId: string, exporter: AnnotationHistogramExporter | null) => {
+      if (exporter) {
+        annotationHistogramExportersRef.current.set(paneId, exporter)
+      } else {
+        annotationHistogramExportersRef.current.delete(paneId)
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     const currentLoaders = new Set<any[]>()
@@ -443,6 +466,39 @@ export default function App() {
     return active ?? list[0] ?? null
   }, [])
 
+  const openBulkHistogramDialog = useCallback(() => {
+    const images: BulkHistogramImageOption[] = []
+    for (const pane of panesRef.current) {
+      const exporter = annotationHistogramExportersRef.current.get(pane.id)
+      if (!exporter) continue
+      images.push({
+        paneId: pane.id,
+        imageName: exporter.imageName,
+        channelNames: exporter.channelNames,
+        initialChannels: exporter.initialChannels,
+        annotationCount: exporter.annotationCount,
+      })
+    }
+    if (images.length > 0) setBulkHistogramImages(images)
+  }, [])
+
+  const copyAllAnnotationHistograms = useCallback(async (
+    selection: Map<string, number[]>,
+  ) => {
+    const groups = []
+    // Run pane exporters sequentially: each one already walks every ROI tile,
+    // and parallelizing all panes can create a large burst of tile buffers.
+    for (const pane of panesRef.current) {
+      const exporter = annotationHistogramExportersRef.current.get(pane.id)
+      const channelIndices = selection.get(pane.id)
+      if (exporter && channelIndices?.length) {
+        groups.push(...await exporter.exportChannels(channelIndices))
+      }
+    }
+    const tsv = allAnnotationHistogramsToTsv(groups)
+    if (tsv) await navigator.clipboard.writeText(tsv)
+  }, [])
+
   useEffect(() => {
     const offOpen = onMenuEvent('open-image', (filePath) => {
       // Build a URL-shaped source so Viv can lazily fetch tile bytes through
@@ -508,6 +564,12 @@ export default function App() {
     const offSync = onMenuEvent('toggle-sync', () => {
       setSynchronized((p) => !p)
     })
+    const offCopyAllHistograms = onMenuEvent(
+      'copy-all-annotation-histograms',
+      () => {
+        openBulkHistogramDialog()
+      },
+    )
     return () => {
       offOpen()
       offSeg()
@@ -517,9 +579,10 @@ export default function App() {
       offMirror()
       offMatch()
       offSync()
+      offCopyAllHistograms()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOr])
+  }, [activeOr, openBulkHistogramDialog])
 
   const resetPaneSizes = () => {
     setPanes((prev) => prev.map((p) => ({ ...p, flex: 1 })))
@@ -594,6 +657,7 @@ export default function App() {
               onPendingSegmentationFileConsumed={() => clearPendingSegmentationFile(slot.id)}
               onPendingRoisConsumed={() => clearPendingRois(slot.id)}
               onCopyRoisToOtherPanes={(rois) => copyRoisToOtherPanes(slot.id, rois)}
+              onAnnotationHistogramExporterChange={setAnnotationHistogramExporter}
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
               onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
               onSplit={() => splitRightOf(slot.id)}
@@ -626,6 +690,18 @@ export default function App() {
             {synchronized ? 'Synchronized' : 'Synchronize movement'}
           </button>
         </>
+      )}
+      {bulkHistogramImages && (
+        <CopyBulkAnnotationHistogramsDialog
+          images={bulkHistogramImages}
+          onCopy={(selection) => {
+            setBulkHistogramImages(null)
+            void copyAllAnnotationHistograms(selection).catch((error) => {
+              console.warn('Copy all annotation histograms failed:', error)
+            })
+          }}
+          onClose={() => setBulkHistogramImages(null)}
+        />
       )}
     </div>
   )

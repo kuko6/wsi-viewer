@@ -85,6 +85,7 @@ let win: BrowserWindow | null;
 // last clicked), so pane-scoped actions like Image ▸ Type apply to it alone.
 type RendererMenuState = {
   hasImage: boolean;
+  hasMultipleImages: boolean;
   hasSegmentation: boolean;
   downcastEnabled: boolean;
   canDowncast: boolean;
@@ -95,6 +96,8 @@ type RendererMenuState = {
   canCopyRoisToPanes: boolean;
   canUndoRoiAction: boolean;
   canCopySelectedRoiHistogram: boolean;
+  canCopyImageAnnotationHistograms: boolean;
+  canCopyAllAnnotationHistograms: boolean;
   selectedRoiChannels: {
     channelIndex: number;
     channelName: string;
@@ -116,6 +119,7 @@ type AnnotationTool =
   | "smart";
 let menuState: RendererMenuState = {
   hasImage: false,
+  hasMultipleImages: false,
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
@@ -126,6 +130,8 @@ let menuState: RendererMenuState = {
   canCopyRoisToPanes: false,
   canUndoRoiAction: false,
   canCopySelectedRoiHistogram: false,
+  canCopyImageAnnotationHistograms: false,
+  canCopyAllAnnotationHistograms: false,
   selectedRoiChannels: [],
   imageChannels: [],
   canClosePane: false,
@@ -176,6 +182,24 @@ async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   win.webContents.send(channel, result.filePaths[0]);
 }
 
+async function requestImageType(type: "uint8" | "uint16") {
+  if (!win) return;
+  let scope: "active" | "all" = "active";
+  if (menuState.hasMultipleImages) {
+    const label = type === "uint8" ? "8-bit" : "16-bit";
+    const result = await dialog.showMessageBox(win, {
+      type: "question",
+      buttons: ["All Images", "This Image Only"],
+      defaultId: 0,
+      cancelId: 1,
+      message: `Apply ${label} type casting to all open images?`,
+      detail: "Choose whether to update every open image or only the active image.",
+    });
+    scope = result.response === 0 ? "all" : "active";
+  }
+  win.webContents.send("menu:set-type", type, scope);
+}
+
 async function pickDirectoryAndSend(channel: string) {
   if (!win) return;
   const result = await dialog.showOpenDialog(win, {
@@ -191,24 +215,14 @@ function buildMenu() {
   const template: MenuItemConstructorOptions[] = [];
   const selectedRoiChannelItems: MenuItemConstructorOptions[] =
     menuState.selectedRoiChannels.length > 0
-      ? menuState.selectedRoiChannels.flatMap((channel) => [
-        {
-          label: `Copy ${channel.channelName}`,
-          click: () =>
-            win?.webContents.send(
-              "menu:copy-selected-roi-channel-histogram",
-              channel.channelIndex,
-            ),
-        },
-        {
-          label: `Open ${channel.channelName} Histogram`,
+      ? menuState.selectedRoiChannels.map((channel) => ({
+          label: channel.channelName,
           click: () =>
             win?.webContents.send(
               "menu:open-selected-roi-channel-histogram",
               channel.channelIndex,
             ),
-        },
-      ])
+        }))
       : [{ label: "No quantified channels", enabled: false }];
 
   // One item per image channel for Image ▸ Expand Histogram — opens that
@@ -308,14 +322,14 @@ function buildMenu() {
             checked: menuState.downcastEnabled,
             enabled: menuState.hasImage &&
               (menuState.canDowncast || menuState.downcastEnabled),
-            click: () => win?.webContents.send("menu:set-type", "uint8"),
+            click: () => void requestImageType("uint8"),
           },
           {
             label: "16-bit",
             type: "radio",
             checked: !menuState.downcastEnabled,
             enabled: menuState.hasImage,
-            click: () => win?.webContents.send("menu:set-type", "uint16"),
+            click: () => void requestImageType("uint16"),
           },
         ],
       },
@@ -379,7 +393,7 @@ function buildMenu() {
           win?.webContents.send("menu:set-annotation-tool", "ellipse"),
       },
       {
-        label: "Smart Segment Tool",
+        label: "Click Tool",
         type: "radio",
         accelerator: "CmdOrCtrl+Shift+S",
         checked: menuState.annotationTool === "smart",
@@ -421,7 +435,20 @@ function buildMenu() {
         click: () => win?.webContents.send("menu:copy-selected-roi-histogram"),
       },
       {
-        label: "Selected Annotation Channel Histograms",
+        label: "Copy Image Annotation Histograms",
+        accelerator: "CmdOrCtrl+C",
+        enabled: menuState.canCopyImageAnnotationHistograms,
+        click: () =>
+          win?.webContents.send("menu:copy-image-annotation-histograms"),
+      },
+      {
+        label: "Copy All Image Annotation Histograms",
+        enabled: menuState.canCopyAllAnnotationHistograms,
+        click: () =>
+          win?.webContents.send("menu:copy-all-annotation-histograms"),
+      },
+      {
+        label: "Open Selected Annotation Histogram",
         enabled: menuState.selectedRoiChannels.length > 0,
         submenu: selectedRoiChannelItems,
       },
