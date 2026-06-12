@@ -36,11 +36,6 @@ import {
   type ChannelHistogram,
 } from '../lib/histogram'
 import {
-  onMenuEvent,
-  removePaneMenuState,
-  reportPaneMenuState,
-} from '../lib/menuBridge'
-import {
   annotationsFromGeoJson,
   downloadAnnotationsGeoJson,
 } from '../lib/annotationExport'
@@ -53,6 +48,7 @@ import {
 import { calculateViewScaleBar } from '../lib/viewScale'
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
 import { useImageProcessing } from '../hooks/useImageProcessing'
+import { usePaneMenu } from '../hooks/usePaneMenu'
 import {
   useRoiMeasurements,
   type RoiHistogramModalState,
@@ -343,7 +339,6 @@ export function Pane(props: {
   const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
-  const freehandMode = annotationTool === 'freehand'
   const annotationMode = annotationTool !== null
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1365,116 +1360,6 @@ export function Pane(props: {
     undoLastRoiAction,
   ])
 
-  // Native menu actions are broadcast to every pane; only the active one
-  // should act. isActiveRef lets the handlers read the current active flag
-  // without resubscribing each time activation changes.
-  const isActiveRef = useRef(isActive)
-  useEffect(() => {
-    isActiveRef.current = isActive
-  }, [isActive])
-
-  const segmentationLoaded = segmentation !== null
-  useEffect(() => {
-    const offClose = onMenuEvent('close-segmentation', () => {
-      if (isActiveRef.current && segmentationLoaded) clearSegmentation()
-    })
-    return () => offClose()
-  }, [segmentationLoaded, clearSegmentation])
-
-  useEffect(() => {
-    const offCloseImage = onMenuEvent('close-image', () => {
-      if (!isActiveRef.current || !image) return
-      closeImage()
-    })
-    const offClosePane = onMenuEvent('close-pane', () => {
-      if (!isActiveRef.current || !onClosePane) return
-      requestClosePane()
-    })
-    const offType = onMenuEvent('set-type', ({ type, scope }) => {
-      if ((scope === 'active' && !isActiveRef.current) || !image) return
-      const wantsDowncast = type === 'uint8'
-      if (wantsDowncast === downcastEnabled) return
-      if (wantsDowncast && !canDowncast) return
-      toggleDowncast()
-    })
-    return () => {
-      offCloseImage()
-      offClosePane()
-      offType()
-    }
-  }, [
-    image,
-    downcastEnabled,
-    canDowncast,
-    closeImage,
-    onClosePane,
-    requestClosePane,
-    toggleDowncast,
-  ])
-
-  useEffect(() => {
-    const offMorph = onMenuEvent('morphology', () => {
-      if (!isActiveRef.current || !image) return
-      openMorphology()
-    })
-    return () => offMorph()
-  }, [image, openMorphology])
-
-  useEffect(() => {
-    const offThresholding = onMenuEvent('thresholding', () => {
-      if (!isActiveRef.current || !image) return
-      openThresholding()
-    })
-    return () => offThresholding()
-  }, [image, openThresholding])
-  // The channel set offered in the native "Selected Annotation Channel
-  // Histograms" submenu. We only read it from a *complete* quantification, but
-  // we retain the last known set while quantification is recomputing. Dragging
-  // a vertex re-pends quantification every frame, so without this retention the
-  // list would collapse to [] and snap back as edits settle — each flip
-  // rebuilds the native menu and makes the macOS menubar blink. The channel set
-  // itself doesn't change when you move a vertex (only the measured values do),
-  // so holding the previous set is correct as well as flicker-free.
-  const lastSelectedRoiChannelsRef = useRef<
-    { channelIndex: number; channelName: string }[]
-  >([])
-  const selectedRoiMenuChannels = useMemo(() => {
-    const roi = selectedRoiId
-      ? rois.find((candidate) => candidate.id === selectedRoiId)
-      : null
-    if (!roi) {
-      lastSelectedRoiChannelsRef.current = []
-      return lastSelectedRoiChannelsRef.current
-    }
-    if (roi.quantification.status !== 'complete') {
-      return lastSelectedRoiChannelsRef.current
-    }
-    lastSelectedRoiChannelsRef.current = roi.quantification.channels.map(
-      (channel) => ({
-        channelIndex: channel.channelIndex,
-        channelName: channel.channelName,
-      }),
-    )
-    return lastSelectedRoiChannelsRef.current
-  }, [rois, selectedRoiId])
-
-  // Channels offered in the native Image ▸ Expand Histogram submenu — one per
-  // channel, matching the per-channel "Expand" buttons in the controls panel
-  // (which render for every channel via colors.map, hidden ones included).
-  // Names come from OME metadata, falling back to "Channel N". We key off
-  // colors.length rather than `colors` itself so a color/contrast edit doesn't
-  // rebuild this array; even if it did, publish()'s content dedupe would skip
-  // the redundant menu:state send.
-  const channelCount = colors.length
-  const imageMenuChannels = useMemo(() => {
-    if (!image) return []
-    const sourceChannels = image.metadata?.Pixels?.Channels ?? []
-    return Array.from({ length: channelCount }, (_, i) => ({
-      channelIndex: i,
-      channelName: sourceChannels[i]?.Name ?? `Channel ${i}`,
-    }))
-  }, [image, channelCount])
-
   const snapshotLegend = useMemo<SnapshotLegend>(() => {
     const sourceChannels = image?.metadata?.Pixels?.Channels ?? []
     return {
@@ -1511,56 +1396,6 @@ export function Pane(props: {
     [image, initialViewState, viewState],
   )
 
-  // Push this pane's slice of menu state up whenever any of the relevant
-  // values change. The bridge aggregates across panes and ships to main so
-  // the native menu's checkmarks and enabled states stay current.
-  useEffect(() => {
-    reportPaneMenuState(paneId, {
-      hasImage: image !== null,
-      hasSegmentation: segmentation !== null,
-      downcastEnabled,
-      canDowncast,
-      annotationTool,
-      freehandMode,
-      hasRois: rois.length > 0,
-      hasSelectedRoi: selectedRoiId !== null,
-      canCopyRoisToPanes: canCopyRois,
-      canUndoRoiAction,
-      canCopySelectedRoiHistogram:
-        image !== null && selectedRoiId !== null && visibleChannelIndices.length > 0,
-      canCopyImageAnnotationHistograms:
-        image !== null &&
-        rois.length > 0 &&
-        selectedRoiId === null &&
-        pickedSegmentation === null &&
-        colors.length > 0,
-      canCopyAllAnnotationHistograms:
-        image !== null && rois.length > 0 && visibleChannelIndices.length > 0,
-      selectedRoiChannels: selectedRoiMenuChannels,
-      imageChannels: imageMenuChannels,
-    })
-    return () => {
-      removePaneMenuState(paneId)
-    }
-  }, [
-    paneId,
-    image,
-    segmentation,
-    downcastEnabled,
-    canDowncast,
-    annotationTool,
-    freehandMode,
-    rois.length,
-    selectedRoiId,
-    pickedSegmentation,
-    canCopyRois,
-    canUndoRoiAction,
-    selectedRoiMenuChannels,
-    imageMenuChannels,
-    colors.length,
-    visibleChannelIndices.length,
-  ])
-
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
   // estimate at the moment of toggle — so we snap back to the full uint8
@@ -1594,98 +1429,42 @@ export function Pane(props: {
     setRoiHistogramModal({ roiId, channelIndex })
   }, [clearRoiModalHistogram])
 
-  // Image ▸ Expand Histogram ▸ <channel> opens that channel's histogram modal,
-  // the menu equivalent of the per-channel "Expand" button in the controls.
-  useEffect(() => {
-    const offOpenChannelHistogram = onMenuEvent(
-      'open-channel-histogram',
-      (channelIndex) => {
-        if (!isActiveRef.current || !image) return
-        openHistogramModal(channelIndex)
-      },
-    )
-    return () => offOpenChannelHistogram()
-  }, [image, openHistogramModal])
-
-  useEffect(() => {
-    const offAnnotationTool = onMenuEvent('set-annotation-tool', (tool) => {
-      if (!isActiveRef.current || !image) return
-      setAnnotationToolActive(tool)
-    })
-    const offFreehand = onMenuEvent('set-freehand-mode', (active) => {
-      if (!isActiveRef.current || !image) return
-      setAnnotationToolActive(active ? 'freehand' : null)
-    })
-    const offUndo = onMenuEvent('undo-roi-action', () => {
-      if (!isActiveRef.current) return
-      undoLastRoiAction()
-    })
-    const offDelete = onMenuEvent('delete-selected-roi', () => {
-      if (!isActiveRef.current) return
-      const selected = selectedRoiIdRef.current
-      if (selected) deleteRoi(selected)
-    })
-    const offClearSelection = onMenuEvent('clear-roi-selection', () => {
-      if (!isActiveRef.current) return
-      setSelectedRoiId(null)
-    })
-    const offCopyHistogram = onMenuEvent('copy-selected-roi-histogram', () => {
-      if (!isActiveRef.current) return
-      openCopyAnnotationChannelsDialog()
-    })
-    const offCopyImageHistograms = onMenuEvent(
-      'copy-image-annotation-histograms',
-      () => {
-        if (!isActiveRef.current || roisRef.current.length === 0) return
-        openCopyPaneAnnotationChannelsDialog()
-      },
-    )
-    const offOpenChannelHistogram = onMenuEvent(
-      'open-selected-roi-channel-histogram',
-      (channelIndex) => {
-        if (!isActiveRef.current) return
-        const selected = selectedRoiIdRef.current
-        if (selected) openRoiHistogramModal(selected, channelIndex)
-      },
-    )
-    const offCopyToPanes = onMenuEvent('copy-rois-to-panes', () => {
-      if (!isActiveRef.current || roisRef.current.length === 0) return
-      copyRoisToOtherPanes()
-    })
-    const offExport = onMenuEvent('export-annotations', () => {
-      if (!isActiveRef.current || roisRef.current.length === 0) return
-      exportAnnotations()
-    })
-    const offExportView = onMenuEvent('export-view-options', (scale) => {
-      if (!isActiveRef.current || !image) return
-      setExportDialogScale(scale)
-    })
-    return () => {
-      offAnnotationTool()
-      offFreehand()
-      offUndo()
-      offDelete()
-      offClearSelection()
-      offCopyHistogram()
-      offCopyImageHistograms()
-      offOpenChannelHistogram()
-      offCopyToPanes()
-      offExport()
-      offExportView()
-    }
-  }, [
-    copyRoiHistogramCsv,
-    copyRoisToOtherPanes,
-    deleteRoi,
-    exportAnnotations,
+  usePaneMenu({
+    paneId,
+    isActive,
     image,
-    openCopyAnnotationChannelsDialog,
-    openCopyPaneAnnotationChannelsDialog,
-    openRoiHistogramModal,
-    setAnnotationToolActive,
-    snapshotLegend,
-    undoLastRoiAction,
-  ])
+    hasSegmentation: segmentation !== null,
+    downcastEnabled,
+    canDowncast,
+    canClosePane: onClosePane !== undefined,
+    annotationTool,
+    rois,
+    selectedRoiId,
+    pickedSegmentation,
+    canCopyRoisToPanes: canCopyRois,
+    canUndoRoiAction,
+    visibleChannelIndices,
+    channelCount: colors.length,
+    actions: {
+      closeImage,
+      closePane: requestClosePane,
+      closeSegmentation: clearSegmentation,
+      copyRoisToPanes: copyRoisToOtherPanes,
+      deleteRoi,
+      exportAnnotations,
+      openCopyImageHistograms: openCopyPaneAnnotationChannelsDialog,
+      openCopySelectedHistogram: openCopyAnnotationChannelsDialog,
+      openImageHistogram: openHistogramModal,
+      openMorphology,
+      openRoiHistogram: openRoiHistogramModal,
+      openThresholding,
+      openViewExport: setExportDialogScale,
+      setAnnotationTool: setAnnotationToolActive,
+      clearRoiSelection: () => setSelectedRoiId(null),
+      toggleDowncast,
+      undoRoiAction: undoLastRoiAction,
+    },
+  })
 
   const beginSnapshotExport = useCallback(
     (request: SnapshotExportRequest) => {
