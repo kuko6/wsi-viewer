@@ -78,22 +78,18 @@ The bridge keeps them in sync:
 ### `viv-file://` streaming protocol
 
 Local files are **not** read into memory and shipped over IPC. Instead
-`pathToLocalUrl(absPath)` (in `menuBridge.ts`) encodes the path as
-`viv-file://local/<encodeURIComponent(absPath)>`, and the handler in `main.ts`
-streams bytes off disk **honoring HTTP Range requests**. This lets GeoTIFF.js /
-`loadOmeTiff` lazily pull only the IFDs + visible tiles, so menu-opened files
-are as fast as drag-dropped ones. Drag-dropped files with an Electron `.path`
-are re-routed through this same URL path (`App.tsx` `toImageSource`) because the
-Blob/FileReader path serializes tile reads and stalls at high zoom.
+the main process registers each user-selected file under a random UUID and
+returns an opaque `viv-file://<id>/` capability. The handler in `main.ts`
+resolves only registered IDs and streams bytes off disk **honoring HTTP Range
+requests**. This lets GeoTIFF.js / `loadOmeTiff` lazily pull only the IFDs +
+visible tiles, so menu-opened files are as fast as drag-dropped ones.
 
-> Security note (intentional, deferred): the protocol handler streams **any**
-> absolute path with no validation — an arbitrary-file-read reachable from the
-> renderer via `fetch()`. This is currently safe only because every
-> `viv-file://` URL traces to an explicit user file-pick. If you build a feature
-> that makes the renderer request paths the user didn't hand-pick (e.g.
-> "auto-open images from the same treatment"), add a directory-scoped allowlist
-> in the protocol handler **first**. The contextBridge is not the boundary here
-> — `fetch()` bypasses it; the protocol handler is.
+Native dialogs are registered directly in main. Drag-dropped files cross a
+dedicated preload API that calls `webUtils.getPathForFile(file)`; synthetic
+renderer-created `File` objects have no path and cannot register arbitrary
+filesystem locations. Registrations are tied to the originating renderer and
+released with the image loader (or immediately after GeoJSON parsing). Keep
+raw paths out of protocol URLs and generic renderer IPC.
 
 ## Renderer architecture
 

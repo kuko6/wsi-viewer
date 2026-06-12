@@ -40,6 +40,10 @@ export function releaseLoaderArray(loader: any[]) {
     callDisposer(disposable, disposable.dispose)
   }
 
+  const disposableLoader = loader as typeof loader & {
+    dispose?: () => void | Promise<void>
+  }
+  callDisposer(disposableLoader, disposableLoader.dispose)
   loader.length = 0
 }
 

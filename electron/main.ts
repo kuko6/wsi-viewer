@@ -78,6 +78,64 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
 
 let win: BrowserWindow | null;
 
+type LocalResourceRegistration = {
+  kind: "file" | "zarr";
+  id: string;
+  url: string;
+  name: string;
+};
+
+type LocalResourceRecord = {
+  kind: LocalResourceRegistration["kind"];
+  path: string;
+  ownerId: number;
+};
+
+const localResources = new Map<string, LocalResourceRecord>();
+
+async function registerLocalResource(
+  selectedPath: string,
+  ownerId: number,
+): Promise<LocalResourceRegistration> {
+  if (!path.isAbsolute(selectedPath)) {
+    throw new Error("Local resource path must be absolute");
+  }
+  const resolved = await realpath(selectedPath);
+  const info = await stat(resolved);
+  const name = path.basename(selectedPath);
+  const kind = info.isDirectory() ? "zarr" : info.isFile() ? "file" : null;
+  if (!kind) throw new Error("Selected resource must be a file or directory");
+  if (kind === "zarr" && !name.toLowerCase().endsWith(".zarr")) {
+    throw new Error("Selected directory must end in .zarr");
+  }
+  const id = randomUUID();
+  localResources.set(id, { kind, path: resolved, ownerId });
+  return {
+    kind,
+    id,
+    url: kind === "file" ? `viv-file://${id}/` : `viv-zarr://${id}/`,
+    name,
+  };
+}
+
+function localResourceForOwner(
+  id: string,
+  ownerId: number,
+): LocalResourceRecord | null {
+  const resource = localResources.get(id);
+  return resource?.ownerId === ownerId ? resource : null;
+}
+
+function releaseLocalResource(id: string, ownerId: number) {
+  if (localResourceForOwner(id, ownerId)) localResources.delete(id);
+}
+
+function releaseLocalResourcesForOwner(ownerId: number) {
+  for (const [id, resource] of localResources) {
+    if (resource.ownerId === ownerId) localResources.delete(id);
+  }
+}
+
 // Mirror of what the renderer reports via 'menu:state'. The menu is rebuilt
 // from this object every time it changes so checkmarks and enabled/disabled
 // stay in sync with the loaded image / segmentation.
@@ -174,12 +232,21 @@ function snapshotResolutionItems(): MenuItemConstructorOptions[] {
 
 async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   if (!win) return;
+  const target = win.webContents;
   const result = await dialog.showOpenDialog(win, {
     properties: ["openFile"],
     filters,
   });
   if (result.canceled || result.filePaths.length === 0) return;
-  win.webContents.send(channel, result.filePaths[0]);
+  const registration = await registerLocalResource(
+    result.filePaths[0],
+    target.id,
+  );
+  if (target.isDestroyed()) {
+    releaseLocalResource(registration.id, target.id);
+    return;
+  }
+  target.send(channel, registration);
 }
 
 async function requestImageType(type: "uint8" | "uint16") {
@@ -202,12 +269,21 @@ async function requestImageType(type: "uint8" | "uint16") {
 
 async function pickDirectoryAndSend(channel: string) {
   if (!win) return;
+  const target = win.webContents;
   const result = await dialog.showOpenDialog(win, {
     properties: ["openDirectory"],
     title: "Open OME-Zarr Dataset",
   });
   if (result.canceled || result.filePaths.length === 0) return;
-  win.webContents.send(channel, result.filePaths[0]);
+  const registration = await registerLocalResource(
+    result.filePaths[0],
+    target.id,
+  );
+  if (target.isDestroyed()) {
+    releaseLocalResource(registration.id, target.id);
+    return;
+  }
+  target.send(channel, registration);
 }
 
 function parseByteRange(
@@ -564,8 +640,13 @@ function createWindow() {
       `[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`,
     );
   });
+  const rendererId = win.webContents.id;
   win.webContents.on("render-process-gone", (_e, details) => {
+    releaseLocalResourcesForOwner(rendererId);
     console.log("[renderer crashed]", details);
+  });
+  win.on("closed", () => {
+    releaseLocalResourcesForOwner(rendererId);
   });
 
   if (VITE_DEV_SERVER_URL) {
@@ -620,6 +701,7 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   disposeSmartSegmentation();
   disposeOpenSlide();
+  localResources.clear();
 });
 
 app.on("activate", () => {
@@ -630,27 +712,30 @@ app.on("activate", () => {
 
 app.whenReady().then(() => {
   registerSmartSegmentationIpc();
-  registerOpenSlideIpc();
-  const zarrRoots = new Map<string, string>();
-  ipcMain.removeHandler("image:register-zarr");
-  ipcMain.removeHandler("image:release-zarr");
-  ipcMain.handle("image:register-zarr", async (_event, rootPath: unknown) => {
-    if (typeof rootPath !== "string" || !path.isAbsolute(rootPath)) {
-      throw new Error("OME-Zarr path must be absolute");
+  registerOpenSlideIpc((id, ownerId) => {
+    const resource = localResourceForOwner(id, ownerId);
+    if (!resource || resource.kind !== "file") {
+      throw new Error("OpenSlide file registration is invalid or expired");
     }
-    const resolved = await realpath(rootPath);
-    const info = await stat(resolved);
-    if (!info.isDirectory()) throw new Error("OME-Zarr dataset must be a directory");
-    const lower = path.basename(resolved).toLowerCase();
-    if (!lower.endsWith(".zarr")) {
-      throw new Error("Selected directory must end in .zarr");
-    }
-    const id = randomUUID();
-    zarrRoots.set(id, resolved);
-    return { id, url: `viv-zarr://${id}/` };
+    return resource.path;
   });
-  ipcMain.handle("image:release-zarr", (_event, id: unknown) => {
-    if (typeof id === "string") zarrRoots.delete(id);
+  ipcMain.removeHandler("local-resource:register-dropped");
+  ipcMain.removeHandler("local-resource:release");
+  ipcMain.handle(
+    "local-resource:register-dropped",
+    (event, selectedPath: unknown) => {
+      if (
+        typeof selectedPath !== "string" ||
+        !win ||
+        event.sender !== win.webContents
+      ) {
+        throw new Error("Invalid local resource registration");
+      }
+      return registerLocalResource(selectedPath, event.sender.id);
+    },
+  );
+  ipcMain.handle("local-resource:release", (event, id: unknown) => {
+    if (typeof id === "string") releaseLocalResource(id, event.sender.id);
   });
   ipcMain.removeAllListeners("image:pick-zarr");
   ipcMain.on("image:pick-zarr", () => {
@@ -659,8 +744,11 @@ app.whenReady().then(() => {
   protocol.handle("viv-zarr", async (request) => {
     try {
       const url = new URL(request.url);
-      const root = zarrRoots.get(url.host);
-      if (!root) return new Response("OME-Zarr dataset is no longer open", { status: 404 });
+      const resource = localResources.get(url.host);
+      if (!resource || resource.kind !== "zarr") {
+        return new Response("OME-Zarr dataset is no longer open", { status: 404 });
+      }
+      const root = resource.path;
       const relativePath = decodeURIComponent(url.pathname.slice(1));
       const candidate = path.resolve(root, relativePath);
       if (candidate !== root && !candidate.startsWith(root + path.sep)) {
@@ -694,10 +782,16 @@ app.whenReady().then(() => {
     // menu-opened files as fast as drag-dropped ones. We do it with fs
     // directly rather than net.fetch('file://') because the latter returns
     // ERR_FILE_NOT_FOUND for these URLs.
-    // URL shape is viv-file://local/<encodeURIComponent(absPath)>. The path
-    // is a single opaque segment (slashes were %2F-encoded) so we just strip
-    // the leading slash and decode to recover the original absolute path.
-    const filePath = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    // The URL host is an unguessable capability registered only after a
+    // native file pick or a real disk-backed File crosses the preload bridge.
+    // Renderer-controlled path strings are never resolved here.
+    const resource = localResources.get(new URL(request.url).host);
+    if (!resource || resource.kind !== "file") {
+      return new Response("File registration is invalid or expired", {
+        status: 404,
+      });
+    }
+    const filePath = resource.path;
 
     let fileSize: number;
     try {

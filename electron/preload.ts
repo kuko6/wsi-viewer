@@ -1,4 +1,4 @@
-import { ipcRenderer, contextBridge } from 'electron'
+import { ipcRenderer, contextBridge, webUtils } from 'electron'
 
 const RECEIVE_CHANNELS = new Set([
   'menu:clear-roi-selection',
@@ -38,8 +38,6 @@ const SEND_CHANNELS = new Set([
 const INVOKE_CHANNELS = new Set([
   'image:close-slide',
   'image:open-slide',
-  'image:register-zarr',
-  'image:release-zarr',
   'smart-segmentation:import-model',
   'smart-segmentation:list-models',
   'smart-segmentation:remove-model',
@@ -72,5 +70,19 @@ contextBridge.exposeInMainWorld('ipcRenderer', {
   invoke(channel: string, ...args: unknown[]) {
     assertAllowed(INVOKE_CHANNELS, channel)
     return ipcRenderer.invoke(channel, ...args)
+  },
+})
+
+contextBridge.exposeInMainWorld('localFileAccess', {
+  register(file: File) {
+    // webUtils accepts only a real disk-backed File supplied by Chromium.
+    // A renderer-created File has no path, so web content cannot turn an
+    // arbitrary string into filesystem authority through this API.
+    const filePath = webUtils.getPathForFile(file)
+    if (!filePath) return null
+    return ipcRenderer.invoke('local-resource:register-dropped', filePath)
+  },
+  release(id: string) {
+    return ipcRenderer.invoke('local-resource:release', id)
   },
 })

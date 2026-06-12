@@ -35,6 +35,26 @@ interface ExposedIpcRenderer {
   ): Promise<TResult>
 }
 
+type LocalResourceRegistration =
+  | {
+      kind: 'file'
+      id: string
+      url: string
+      name: string
+    }
+  | {
+      kind: 'zarr'
+      id: string
+      url: string
+      name: string
+    }
+
+interface LocalFileAccess {
+  register(file: File): Promise<LocalResourceRegistration | null>
+  release(id: string): Promise<void>
+}
+
 interface Window {
   ipcRenderer: ExposedIpcRenderer
+  localFileAccess?: LocalFileAccess
 }

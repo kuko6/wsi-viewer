@@ -17,6 +17,10 @@
 //     Annotations ▸ …) target the right pane.
 
 import type { ActiveAnnotationTool } from '../types'
+import type {
+  LocalFileRegistration,
+  LocalResourceRegistration,
+} from './localResources'
 import type { SnapshotScale } from './viewSnapshot'
 
 type PaneMenuState = {
@@ -192,11 +196,11 @@ export function reportSynchronized(value: boolean) {
 const target = new EventTarget()
 
 const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
-ipc?.on('menu:open-image', (filePath: string) => {
-  target.dispatchEvent(new CustomEvent('open-image', { detail: filePath }))
+ipc?.on('menu:open-image', (source: LocalResourceRegistration) => {
+  target.dispatchEvent(new CustomEvent('open-image', { detail: source }))
 })
-ipc?.on('menu:open-segmentation', (filePath: string) => {
-  target.dispatchEvent(new CustomEvent('open-segmentation', { detail: filePath }))
+ipc?.on('menu:open-segmentation', (source: LocalFileRegistration) => {
+  target.dispatchEvent(new CustomEvent('open-segmentation', { detail: source }))
 })
 ipc?.on('menu:close-segmentation', () => {
   target.dispatchEvent(new Event('close-segmentation'))
@@ -280,8 +284,8 @@ ipc?.on('menu:export-view-options', (scale: SnapshotScale) => {
 })
 
 export type MenuEventMap = {
-  'open-image': string
-  'open-segmentation': string
+  'open-image': LocalResourceRegistration
+  'open-segmentation': LocalFileRegistration
   'close-segmentation': void
   'close-image': void
   'close-pane': void
@@ -320,23 +324,4 @@ export function onMenuEvent<K extends keyof MenuEventMap>(
   }
   target.addEventListener(name, listener)
   return () => target.removeEventListener(name, listener)
-}
-
-// Turn an absolute filesystem path into a viv-file:// URL that the renderer
-// can hand to Viv's URL-based loaders. The protocol handler in main streams
-// from disk and honors Range requests, so GeoTIFF.js / loadOmeTiff only pull
-// the bytes they need — same lazy behavior as a drag-dropped File and
-// dramatically faster than reading the whole file across IPC.
-export function pathToLocalUrl(filePath: string): string {
-  // Encode the entire absolute path as a single opaque path segment under a
-  // fixed host. We can't put the raw path after 'viv-file://' because
-  // viv-file is a standard scheme — Chromium would treat the first segment
-  // ('/Users/...' → 'Users') as the host and drop it. encodeURIComponent
-  // turns the slashes into %2F so the whole path survives as one segment;
-  // the main-side handler reverses it with decodeURIComponent.
-  return 'viv-file://local/' + encodeURIComponent(filePath)
-}
-
-export function nameFromPath(filePath: string): string {
-  return filePath.split(/[\\/]/).pop() ?? 'unknown'
 }

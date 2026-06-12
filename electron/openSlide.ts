@@ -270,12 +270,16 @@ class OpenSlideManager {
 
 const manager = new OpenSlideManager()
 
-export function registerOpenSlideIpc() {
+export function registerOpenSlideIpc(
+  resolveRegisteredFile: (id: string, ownerId: number) => string,
+) {
   ipcMain.removeHandler('image:open-slide')
   ipcMain.removeHandler('image:close-slide')
-  ipcMain.handle('image:open-slide', (_event, filePath: unknown) => {
-    if (typeof filePath !== 'string') throw new Error('Invalid slide path')
-    return manager.open(filePath)
+  ipcMain.handle('image:open-slide', (event, registrationId: unknown) => {
+    if (typeof registrationId !== 'string') {
+      throw new Error('Invalid slide registration')
+    }
+    return manager.open(resolveRegisteredFile(registrationId, event.sender.id))
   })
   ipcMain.handle('image:close-slide', (_event, handleId: unknown) => {
     if (typeof handleId !== 'string') return

@@ -1,5 +1,12 @@
 import { loadMultiTiff, loadOmeTiff, loadOmeZarr } from '@hms-dbmi/viv'
 import { Pool } from 'geotiff'
+import {
+  registerDroppedResource,
+  releaseLocalResource,
+  type LocalFileRegistration,
+  type LocalResourceRegistration,
+  type LocalZarrRegistration,
+} from './localResources'
 
 // One app-wide worker pool keeps TIFF decompression off the renderer thread.
 // It is intentionally never torn down: recreating workers per image adds
@@ -12,8 +19,6 @@ function getTilePool(): Pool {
   }
   return tilePool
 }
-
-type ElectronFile = File & { path: string }
 
 type OmeChannel = {
   Name?: string
@@ -32,19 +37,9 @@ type OmeLikeMetadata = {
   [key: string]: unknown
 }
 
-export type UrlImageSource = {
-  kind: 'url'
-  url: string
-  name: string
-}
+type LegacyElectronFile = File & { path?: string }
 
-export type LocalImageSource = {
-  kind: 'local'
-  path: string
-  name: string
-}
-
-export type ImageSource = File | UrlImageSource | LocalImageSource
+export type ImageSource = File | LocalResourceRegistration
 
 type PixelTile = {
   data: Uint8Array
@@ -160,11 +155,7 @@ async function loadOmeTiffStripNs(source: File | string) {
 
 async function loadAnyTiff(source: ImageSource) {
   const sourceArg: File | string =
-    source instanceof File
-      ? source
-      : source.kind === 'url'
-        ? source.url
-        : source.path
+    source instanceof File ? source : source.url
   const displayName = basenameFromPathish(sourceName(source))
   try {
     return await loadOmeTiffStripNs(sourceArg)
@@ -180,7 +171,7 @@ async function loadAnyTiff(source: ImageSource) {
           metadata: withPlainTiffChannelName(result.metadata, displayName),
         }
       }
-      const ef = sourceArg as ElectronFile
+      const ef = sourceArg as LegacyElectronFile
       if (!ef.path) {
         throw new Error('Electron did not provide file.path; cannot load non-OME TIFF')
       }
@@ -268,9 +259,7 @@ async function loadBitmap(source: ImageSource) {
   const blob =
     source instanceof File
       ? source
-      : source.kind === 'url'
-        ? await (await fetch(source.url)).blob()
-        : await (await fetch(`viv-file://local/${encodeURIComponent(source.path)}`)).blob()
+      : await (await fetch(source.url)).blob()
   const bitmap = await createImageBitmap(blob)
   try {
     if (bitmap.width > 4096 || bitmap.height > 4096) {
@@ -401,32 +390,14 @@ function normalizeNgffMetadata(
   }
 }
 
-async function loadLocalOmeZarr(source: LocalImageSource) {
+async function loadLocalOmeZarr(source: LocalZarrRegistration) {
   // The renderer receives only an opaque protocol root. Electron resolves
   // every requested Zarr key beneath the selected directory and rejects path
   // traversal and symlink escapes.
-  const registration = await window.ipcRenderer.invoke<{
-    id: string
-    url: string
-  }>('image:register-zarr', source.path)
-  let released = false
-  const release = () => {
-    if (released) return
-    released = true
-    void window.ipcRenderer.invoke('image:release-zarr', registration.id)
-  }
-  try {
-    const result = await loadOmeZarr(registration.url, { type: 'multiscales' })
-    for (const level of result.data) {
-      Object.defineProperty(level, 'dispose', { value: release, configurable: true })
-    }
-    return {
-      data: result.data,
-      metadata: normalizeNgffMetadata(result.metadata, result.data, source.name),
-    }
-  } catch (error) {
-    release()
-    throw error
+  const result = await loadOmeZarr(source.url, { type: 'multiscales' })
+  return {
+    data: result.data,
+    metadata: normalizeNgffMetadata(result.metadata, result.data, source.name),
   }
 }
 
@@ -580,10 +551,10 @@ class OpenSlidePixelSource {
   }
 }
 
-async function loadOpenSlide(source: LocalImageSource) {
+async function loadOpenSlide(source: LocalFileRegistration) {
   const info = await window.ipcRenderer.invoke<OpenSlideInfo>(
     'image:open-slide',
-    source.path,
+    source.id,
   )
   let released = false
   const release = () => {
@@ -635,25 +606,51 @@ async function loadOpenSlide(source: LocalImageSource) {
   }
 }
 
-export async function loadImage(source: ImageSource) {
+function attachRegistrationRelease(loader: unknown[], registrationId: string) {
+  const disposableLoader = loader as typeof loader & {
+    dispose?: () => void | Promise<void>
+  }
+  const previousDispose = disposableLoader.dispose
+  let released = false
+  Object.defineProperty(disposableLoader, 'dispose', {
+    configurable: true,
+    value() {
+      previousDispose?.call(disposableLoader)
+      if (released) return
+      released = true
+      releaseLocalResource(registrationId)
+    },
+  })
+}
+
+async function loadResolvedImage(source: ImageSource) {
   const kind = extensionKind(sourceName(source))
   if (kind === 'bitmap') return loadBitmap(source)
   if (kind === 'zarr') {
-    if (source instanceof File || source.kind !== 'local') {
+    if (source instanceof File || source.kind !== 'zarr') {
       throw new Error('OME-Zarr must be opened as a local dataset directory')
     }
     return loadLocalOmeZarr(source)
   }
   if (kind === 'openslide') {
-    if (source instanceof File) {
-      const path = (source as ElectronFile).path
-      if (!path) throw new Error('Electron did not provide a local path for this slide')
-      return loadOpenSlide({ kind: 'local', path, name: source.name })
-    }
-    if (source.kind !== 'local') {
+    if (source instanceof File || source.kind !== 'file') {
       throw new Error('OpenSlide images must be opened from local disk')
     }
     return loadOpenSlide(source)
   }
   return loadAnyTiff(source)
+}
+
+export async function loadImage(source: ImageSource) {
+  const registered =
+    source instanceof File ? await registerDroppedResource(source) : source
+  const resolvedSource = registered ?? source
+  try {
+    const result = await loadResolvedImage(resolvedSource)
+    if (registered) attachRegistrationRelease(result.data, registered.id)
+    return result
+  } catch (error) {
+    if (registered) releaseLocalResource(registered.id)
+    throw error
+  }
 }

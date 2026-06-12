@@ -10,17 +10,15 @@ import {
   segmentationMatchKey,
   type SegmentationSource,
 } from './lib/geojson'
-import { isOpenSlideImageName, type ImageSource } from './lib/loaders'
 import { releaseLoadedImage } from './lib/imageLifecycle'
 import {
-  nameFromPath,
   onMenuEvent,
-  pathToLocalUrl,
   reportActivePane,
   reportCanClosePane,
   reportCanLink,
   reportSynchronized,
 } from './lib/menuBridge'
+import { releaseLocalResource } from './lib/localResources'
 import {
   allAnnotationHistogramsToTsv,
   type AnnotationHistogramExporter,
@@ -659,29 +657,6 @@ export default function App() {
         (imageFiles.length === segmentationFiles.length ? segmentationFiles[fileIndex] : undefined) ??
         (imageFiles.length === 1 ? segmentationFiles[0] : undefined)
 
-      // Drag-dropped / file-picked images arrive as Blob-backed File objects.
-      // Reading tiles out of those goes through the browser's FileReader, which
-      // Chromium serializes per file — so at high zoom tiles trickle in one at a
-      // time (measured: ~1 effective concurrent read with the decode pool idle).
-      // Electron tags local files with an absolute `.path`, so we re-route them
-      // through the same viv-file:// streaming source the menu uses: that adds
-      // GeoTIFF's BlockedSource (block cache + batched range reads) and lets the
-      // worker pool actually parallelize. Files without a path (non-Electron or
-      // unusual sources) fall back to the Blob path.
-      const toImageSource = (file: File): ImageSource => {
-        const path = (file as { path?: string }).path
-        if (!path) return file
-        const lower = file.name.toLowerCase()
-        if (
-          isOpenSlideImageName(lower) ||
-          lower.endsWith('.ome.zarr') ||
-          lower.endsWith('.zarr')
-        ) {
-          return { kind: 'local', path, name: file.name }
-        }
-        return { kind: 'url', url: pathToLocalUrl(path), name: file.name }
-      }
-
       const next = [...prev]
       if (edgeZone) {
         const inserted = imageFiles.map((file, index) => ({
@@ -689,7 +664,7 @@ export default function App() {
           image: null,
           viewState: null,
           pendingImageLoad: {
-            source: toImageSource(file),
+            source: file,
             segmentation: segmentationForImage(file, index),
           },
         }))
@@ -701,7 +676,7 @@ export default function App() {
       next[idx] = {
         ...next[idx],
         pendingImageLoad: {
-          source: toImageSource(imageFiles[0]),
+          source: imageFiles[0],
           segmentation: segmentationForImage(imageFiles[0], 0),
         },
         pendingSegmentationFile: undefined,
@@ -712,7 +687,7 @@ export default function App() {
           image: null,
           viewState: null,
           pendingImageLoad: {
-            source: toImageSource(imageFiles[i]),
+            source: imageFiles[i],
             segmentation: segmentationForImage(imageFiles[i], i),
           },
         })
@@ -847,20 +822,12 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const offOpen = onMenuEvent('open-image', (filePath) => {
-      // Build a URL-shaped source so Viv can lazily fetch tile bytes through
-      // the viv-file:// protocol handler rather than us reading the whole
-      // file into memory and shipping it over IPC.
-      const name = nameFromPath(filePath)
-      const lower = name.toLowerCase()
-      const source: ImageSource =
-        isOpenSlideImageName(lower) ||
-        lower.endsWith('.ome.zarr') ||
-        lower.endsWith('.zarr')
-          ? { kind: 'local', path: filePath, name }
-          : { kind: 'url', url: pathToLocalUrl(filePath), name }
+    const offOpen = onMenuEvent('open-image', (source) => {
       const target = activeOr()
-      if (!target) return
+      if (!target) {
+        releaseLocalResource(source.id)
+        return
+      }
       setPanes((prev) =>
         prev.map((p) =>
           p.id === target.id
@@ -873,14 +840,13 @@ export default function App() {
         ),
       )
     })
-    const offSeg = onMenuEvent('open-segmentation', (filePath) => {
-      const source: SegmentationSource = {
-        url: pathToLocalUrl(filePath),
-        name: nameFromPath(filePath),
-      }
+    const offSeg = onMenuEvent('open-segmentation', (source) => {
       // Active pane if it has an image, else the first pane that does.
       const target = activeOr((p) => p.image !== null)
-      if (!target) return
+      if (!target) {
+        releaseLocalResource(source.id)
+        return
+      }
       setPanes((prev) =>
         prev.map((p) =>
           p.id === target.id ? { ...p, pendingSegmentationFile: source } : p,

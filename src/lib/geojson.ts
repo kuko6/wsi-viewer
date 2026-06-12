@@ -10,6 +10,10 @@ import type {
   SegmentationFeatureWithNucleus,
   SegmentationProperties,
 } from '../types'
+import {
+  releaseLocalResource,
+  type LocalFileRegistration,
+} from './localResources'
 
 export function isGeoJsonFile(file: File) {
   const name = file.name.toLowerCase()
@@ -33,23 +37,27 @@ function isFeatureCollection(value: unknown): value is LoadedSegmentation['data'
   return candidate.type === 'FeatureCollection' && Array.isArray(candidate.features)
 }
 
-// File (drag-drop) or { url, name } (native menu, via viv-file://). GeoJSON is
-// small enough to read in one pass, unlike the range-loaded image source.
-export type GeoJsonSource = File | { url: string; name: string }
+// GeoJSON is small enough to read in one pass, so a native file capability can
+// be released immediately after parsing rather than living with image loaders.
+export type GeoJsonSource = File | LocalFileRegistration
 export type SegmentationSource = GeoJsonSource
 
 export async function readGeoJsonFeatureCollection(
   source: GeoJsonSource,
 ): Promise<{ data: FeatureCollection<Geometry, SegmentationProperties>; fileName: string }> {
-  const text =
-    source instanceof File
-      ? await source.text()
-      : await (await fetch(source.url)).text()
-  const parsed = JSON.parse(text) as unknown
-  if (!isFeatureCollection(parsed)) {
-    throw new Error('GeoJSON must be a FeatureCollection')
+  try {
+    const text =
+      source instanceof File
+        ? await source.text()
+        : await (await fetch(source.url)).text()
+    const parsed = JSON.parse(text) as unknown
+    if (!isFeatureCollection(parsed)) {
+      throw new Error('GeoJSON must be a FeatureCollection')
+    }
+    return { data: parsed, fileName: source.name }
+  } finally {
+    if (!(source instanceof File)) releaseLocalResource(source.id)
   }
-  return { data: parsed, fileName: source.name }
 }
 
 export function partitionGeoJsonFeatures(
