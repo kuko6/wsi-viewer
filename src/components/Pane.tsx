@@ -48,6 +48,7 @@ import {
 import { calculateViewScaleBar } from '../lib/viewScale'
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
 import { useImageProcessing } from '../hooks/useImageProcessing'
+import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
 import { usePaneMenu } from '../hooks/usePaneMenu'
 import {
   useRoiMeasurements,
@@ -79,8 +80,6 @@ const ROI_COLORS: [number, number, number][] = [
   [248, 113, 113],
   [192, 132, 252],
 ]
-
-const ANNOTATION_TOOLS: AnnotationTool[] = ['freehand', 'rectangle', 'polygon', 'ellipse']
 
 type CopyAnnotationChannelsState = {
   roiId: string
@@ -183,17 +182,6 @@ function simplifyFreehandRoiPoints(points: AnnotationPoint[]): AnnotationPoint[]
 // pile up duplicates). Ignores id/name/color — only the geometry identifies it.
 function roiPointsKey(points: AnnotationPoint[]): string {
   return points.map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).join(';')
-}
-
-function isEditableShortcutTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  const tag = target.tagName.toLowerCase()
-  return (
-    target.isContentEditable ||
-    tag === 'input' ||
-    tag === 'textarea' ||
-    tag === 'select'
-  )
 }
 
 export function Pane(props: {
@@ -1229,136 +1217,28 @@ export function Pane(props: {
     )
   }, [colors, image, visibleChannelIndices])
 
-  useEffect(() => {
-    if (!image || !isActive) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableShortcutTarget(event.target)) return
-      if (copyAnnotationChannels || copyPaneAnnotationChannels) return
-      const key = event.key.toLowerCase()
-      const command = event.metaKey || event.ctrlKey
-      if (command && !event.shiftKey && !event.altKey && key === 'z') {
-        event.preventDefault()
-        undoLastRoiAction()
-        return
-      }
-      if (command && !event.shiftKey && event.altKey && key === 'z') {
-        event.preventDefault()
-        undoLastRoiAction()
-        return
-      }
-      if (command && !event.shiftKey && !event.altKey && key === 'c') {
-        // A selected annotation has first priority. With no annotation or
-        // segmentation selection, copy every annotation in the active pane.
-        // Otherwise leave normal OS copy (e.g. text selection) untouched.
-        if (selectedRoiId && visibleChannelIndices.length > 0) {
-          event.preventDefault()
-          openCopyAnnotationChannelsDialog()
-        } else if (
-          !pickedSegmentation &&
-          rois.length > 0 &&
-          colors.length > 0
-        ) {
-          event.preventDefault()
-          openCopyPaneAnnotationChannelsDialog()
-        }
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'c') {
-        if (selectedRoiId && visibleChannelIndices.length > 0) {
-          event.preventDefault()
-          openCopyAnnotationChannelsDialog()
-        }
-        return
-      }
-      if (command && !event.shiftKey && event.altKey && key === 'c') {
-        if (rois.length > 0 && canCopyRois) {
-          event.preventDefault()
-          copyRoisToOtherPanes()
-        }
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'h') {
-        event.preventDefault()
-        setAnnotationToolActive(null)
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'f') {
-        event.preventDefault()
-        setAnnotationToolActive(annotationTool === 'freehand' ? null : 'freehand')
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'r') {
-        event.preventDefault()
-        setAnnotationToolActive(annotationTool === 'rectangle' ? null : 'rectangle')
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'p') {
-        event.preventDefault()
-        setAnnotationToolActive(annotationTool === 'polygon' ? null : 'polygon')
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 'e') {
-        event.preventDefault()
-        setAnnotationToolActive(annotationTool === 'ellipse' ? null : 'ellipse')
-        return
-      }
-      if (command && event.shiftKey && !event.altKey && key === 's') {
-        event.preventDefault()
-        setAnnotationToolActive(annotationTool === 'smart' ? null : 'smart')
-        return
-      }
-      if (!command && event.shiftKey && !event.altKey && event.key === 'Delete' && selectedRoiId) {
-        event.preventDefault()
-        deleteRoi(selectedRoiId)
-        return
-      }
-      if (command || event.altKey || event.shiftKey) return
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedRoiId) {
-        event.preventDefault()
-        deleteRoi(selectedRoiId)
-        return
-      }
-      if (ANNOTATION_TOOLS.includes(key as AnnotationTool)) {
-        event.preventDefault()
-        const tool = key as AnnotationTool
-        setAnnotationToolActive(annotationTool === tool ? null : tool)
-        return
-      }
-      if (event.key === 'Escape') {
-        if (annotationTool) {
-          event.preventDefault()
-          setAnnotationToolActive(null)
-          return
-        }
-        if (selectedRoiId) {
-          event.preventDefault()
-          setSelectedRoiId(null)
-        }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [
-    copyRoisToOtherPanes,
-    deleteRoi,
-    canCopyRois,
-    annotationTool,
-    colors.length,
-    copyAnnotationChannels,
-    copyPaneAnnotationChannels,
-    image,
+  usePaneKeyboardShortcuts({
     isActive,
-    rois.length,
+    hasImage: image !== null,
+    hasOpenCopyDialog:
+      copyAnnotationChannels !== null || copyPaneAnnotationChannels !== null,
+    annotationTool,
     selectedRoiId,
-    visibleChannelIndices,
-    openCopyAnnotationChannelsDialog,
-    openCopyPaneAnnotationChannelsDialog,
-    pickedSegmentation,
-    setAnnotationToolActive,
-    undoLastRoiAction,
-  ])
+    hasPickedSegmentation: pickedSegmentation !== null,
+    hasRois: rois.length > 0,
+    hasChannels: colors.length > 0,
+    hasVisibleChannels: visibleChannelIndices.length > 0,
+    canCopyRoisToPanes: canCopyRois,
+    actions: {
+      clearRoiSelection: () => setSelectedRoiId(null),
+      copyRoisToPanes: copyRoisToOtherPanes,
+      deleteRoi,
+      openCopyPaneAnnotations: openCopyPaneAnnotationChannelsDialog,
+      openCopySelectedAnnotation: openCopyAnnotationChannelsDialog,
+      setAnnotationTool: setAnnotationToolActive,
+      undoRoiAction: undoLastRoiAction,
+    },
+  })
 
   const snapshotLegend = useMemo<SnapshotLegend>(() => {
     const sourceChannels = image?.metadata?.Pixels?.Channels ?? []
