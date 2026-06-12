@@ -15,7 +15,6 @@ import type {
   SegmentationColorMode,
   SegmentationFillMode,
   SegmentationMode,
-  SmartSegmentationMode,
   SmartSegmentationProvenance,
 } from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
@@ -48,20 +47,6 @@ import {
   downloadAnnotationsGeoJson,
 } from '../lib/annotationExport'
 import {
-  acquireSmartSegmentationLock,
-  DEFAULT_SMART_SEGMENTATION_MODEL_ID,
-  importSmartSegmentationModel,
-  listSmartSegmentationModels,
-  onSmartSegmentationBusyChange,
-  onSmartSegmentationModelsChange,
-  onSmartSegmentationStatus,
-  releaseSmartSegmentationLock,
-  removeSmartSegmentationModel,
-  requestSmartSegmentation,
-  type SmartSegmentationModel,
-} from '../lib/smartSegmentation'
-import { extractSmartSegmentationCrop } from '../lib/smartSegmentationCrop'
-import {
   exportViewSnapshot,
   type SnapshotExportRequest,
   type SnapshotLegend,
@@ -73,6 +58,10 @@ import {
   useRoiMeasurements,
   type RoiHistogramModalState,
 } from '../hooks/useRoiMeasurements'
+import {
+  useSmartSegmentation,
+  type SmartSegmentationCommit,
+} from '../hooks/useSmartSegmentation'
 import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
@@ -101,13 +90,6 @@ const ANNOTATION_TOOLS: AnnotationTool[] = ['freehand', 'rectangle', 'polygon', 
 type CopyAnnotationChannelsState = {
   roiId: string
   initialChannels: number[]
-}
-
-type SmartSegmentationUiState = {
-  busy: boolean
-  message: string | null
-  progress: number | null
-  error: string | null
 }
 
 type QueuedSegmentationLoad = {
@@ -311,26 +293,6 @@ export function Pane(props: {
   const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
   const [annotationTool, setAnnotationTool] =
     useState<ActiveAnnotationTool | null>(null)
-  const [smartSegmentationMode, setSmartSegmentationMode] =
-    useState<SmartSegmentationMode>('nucleus')
-  const [smartSegmentationChannel, setSmartSegmentationChannel] = useState(0)
-  const [smartSegmentationModels, setSmartSegmentationModels] =
-    useState<SmartSegmentationModel[]>([])
-  const [smartSegmentationModelId, setSmartSegmentationModelId] = useState(
-    () => localStorage.getItem('smart-segmentation:model-id') ??
-      DEFAULT_SMART_SEGMENTATION_MODEL_ID,
-  )
-  const [smartSegmentationModelBusy, setSmartSegmentationModelBusy] =
-    useState(false)
-  const [smartSegmentationUi, setSmartSegmentationUi] =
-    useState<SmartSegmentationUiState>({
-      busy: false,
-      message: null,
-      progress: null,
-      error: null,
-    })
-  const [smartSegmentationGlobalBusy, setSmartSegmentationGlobalBusy] =
-    useState(false)
   const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
   const [selectedRoiId, setSelectedRoiId] = useState<string | null>(null)
   // Display-only: whether annotations show as just an outline or a translucent
@@ -413,10 +375,6 @@ export function Pane(props: {
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
   const segmentationGenerationRef = useRef(0)
-  const smartSegmentationGenerationRef = useRef(0)
-  const smartSegmentationRequestIdRef = useRef<string | null>(null)
-  const smartSegmentationAbortRef = useRef<AbortController | null>(null)
-  const lastSmartSegmentationPointRef = useRef<AnnotationPoint | null>(null)
   const roiCounterRef = useRef(1)
   const roiUndoRef = useRef<RoiUndoAction[]>([])
   // Consulted inside the async auto-contrast resolution to discard a stale
@@ -479,13 +437,9 @@ export function Pane(props: {
   useEffect(() => {
     const loadGeneration = loadGenerationRef
     const segmentationGeneration = segmentationGenerationRef
-    const smartGeneration = smartSegmentationGenerationRef
-    const smartAbort = smartSegmentationAbortRef
     return () => {
       loadGeneration.current++
       segmentationGeneration.current++
-      smartGeneration.current++
-      smartAbort.current?.abort()
     }
   }, [])
 
@@ -549,18 +503,7 @@ export function Pane(props: {
 
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
-    smartSegmentationGenerationRef.current++
     segmentationGenerationRef.current++
-    smartSegmentationAbortRef.current?.abort()
-    smartSegmentationAbortRef.current = null
-    smartSegmentationRequestIdRef.current = null
-    lastSmartSegmentationPointRef.current = null
-    setSmartSegmentationUi({
-      busy: false,
-      message: null,
-      progress: null,
-      error: null,
-    })
     setAnnotationTool(null)
     setRois([])
     setSelectedRoiId(null)
@@ -950,7 +893,6 @@ export function Pane(props: {
         .filter((index) => index >= 0),
     [channelsVisible],
   )
-  const visibleChannelSignature = visibleChannelIndices.join(',')
   const {
     clearRoiModalHistogram,
     copyPaneAnnotationHistograms,
@@ -970,19 +912,6 @@ export function Pane(props: {
     roiHistogramModal,
     onAnnotationHistogramExporterChange,
   })
-
-  // A single visible channel is an unambiguous default for click segmentation.
-  // With several (or zero) visible channels we preserve the user's last choice,
-  // only clamping it when a newly loaded image has fewer channels.
-  useEffect(() => {
-    if (visibleChannelIndices.length === 1) {
-      setSmartSegmentationChannel(visibleChannelIndices[0])
-      return
-    }
-    setSmartSegmentationChannel((current) =>
-      Math.max(0, Math.min(current, Math.max(0, colors.length - 1))),
-    )
-  }, [colors.length, visibleChannelSignature, visibleChannelIndices])
 
   // Recompute per-channel histograms from the stable processing input. Walks the lowest
   // pyramid level once per channel — same cost as the auto-contrast pass and
@@ -1107,249 +1036,44 @@ export function Pane(props: {
     setSelectedRoiId(id)
   }, [paneId, pushRoiUndoAction, selectedRoiId, visibleChannelIndices])
 
-  useEffect(() => {
-    return onSmartSegmentationStatus((status) => {
-      if (status.requestId !== smartSegmentationRequestIdRef.current) return
-      setSmartSegmentationUi((current) => ({
-        ...current,
-        message: status.message,
-        progress: status.progress ?? null,
-      }))
-    })
-  }, [])
-
-  useEffect(
-    () => onSmartSegmentationBusyChange(setSmartSegmentationGlobalBusy),
-    [],
-  )
-
-  useEffect(() => {
-    let active = true
-    const updateModels = (models: SmartSegmentationModel[]) => {
-      if (!active) return
-      setSmartSegmentationModels(models)
-      setSmartSegmentationModelId((current) => {
-        const next = models.some((model) => model.id === current)
-          ? current
-          : DEFAULT_SMART_SEGMENTATION_MODEL_ID
-        localStorage.setItem('smart-segmentation:model-id', next)
-        return next
-      })
-    }
-    const unsubscribe = onSmartSegmentationModelsChange(updateModels)
-    void listSmartSegmentationModels()
-      .then(updateModels)
-      .catch((error) => {
-        if (!active) return
-        setSmartSegmentationUi((current) => ({
-          ...current,
-          error: error instanceof Error
-            ? error.message
-            : 'Could not load smart-segmentation models',
-        }))
-      })
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [])
-
-  const selectSmartSegmentationModel = useCallback((modelId: string) => {
-    setSmartSegmentationModelId(modelId)
-    localStorage.setItem('smart-segmentation:model-id', modelId)
-  }, [])
-
-  const addSmartSegmentationModel = useCallback(async () => {
-    setSmartSegmentationModelBusy(true)
-    try {
-      const result = await importSmartSegmentationModel()
-      setSmartSegmentationModels(result.models)
-      if (result.selectedModelId) {
-        selectSmartSegmentationModel(result.selectedModelId)
-      }
-      setSmartSegmentationUi((current) => ({ ...current, error: null }))
-    } catch (error) {
-      setSmartSegmentationUi((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : 'Could not add model',
-      }))
-    } finally {
-      setSmartSegmentationModelBusy(false)
-    }
-  }, [selectSmartSegmentationModel])
-
-  const removeSelectedSmartSegmentationModel = useCallback(async () => {
-    const selected = smartSegmentationModels.find(
-      (model) => model.id === smartSegmentationModelId,
-    )
-    if (!selected || selected.source !== 'custom') return
-    if (!window.confirm(`Remove "${selected.name}" from Smart Segment?`)) return
-    setSmartSegmentationModelBusy(true)
-    try {
-      const models = await removeSmartSegmentationModel(selected.id)
-      setSmartSegmentationModels(models)
-      selectSmartSegmentationModel(DEFAULT_SMART_SEGMENTATION_MODEL_ID)
-      setSmartSegmentationUi((current) => ({ ...current, error: null }))
-    } catch (error) {
-      setSmartSegmentationUi((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : 'Could not remove model',
-      }))
-    } finally {
-      setSmartSegmentationModelBusy(false)
-    }
-  }, [
-    selectSmartSegmentationModel,
-    smartSegmentationModelId,
-    smartSegmentationModels,
-  ])
-
-  const runSmartSegmentation = useCallback(async (point: AnnotationPoint) => {
-    if (
-      !image ||
-      smartSegmentationAbortRef.current ||
-      !acquireSmartSegmentationLock()
-    ) return
-    const generation = ++smartSegmentationGenerationRef.current
-    const controller = new AbortController()
-    smartSegmentationAbortRef.current = controller
-    lastSmartSegmentationPointRef.current = [point[0], point[1]]
-    const requestId = crypto.randomUUID()
-    smartSegmentationRequestIdRef.current = requestId
-    const started = performance.now()
+  const prepareSmartSegmentation = useCallback(() => {
     setPickedSegmentation(null)
     setSelectedRoiId(null)
-    setSmartSegmentationUi({
-      busy: true,
-      message: 'Extracting raw image crop...',
-      progress: null,
-      error: null,
+  }, [])
+
+  const commitSmartSegmentation = useCallback(({
+    points,
+    namePrefix,
+    provenance,
+  }: SmartSegmentationCommit) => {
+    addFreehandRoi(points, 'polygon', {
+      namePrefix,
+      smartSegmentation: provenance,
     })
+  }, [addFreehandRoi])
 
-    try {
-      let previousCropSize = ''
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const cropStarted = performance.now()
-        const crop = await extractSmartSegmentationCrop({
-          loader: image.loader,
-          metadata: image.metadata,
-          point,
-          channelIndex: smartSegmentationChannel,
-          mode: smartSegmentationMode,
-          attempt,
-          signal: controller.signal,
-        })
-        const cropExtractionMs = performance.now() - cropStarted
-        if (generation !== smartSegmentationGenerationRef.current) return
-        const cropSize =
-          `${Math.round(crop.width * crop.sourceScaleX)}x` +
-          `${Math.round(crop.height * crop.sourceScaleY)}`
-        setSmartSegmentationUi((current) => ({
-          ...current,
-          message:
-            attempt === 0
-              ? 'Preparing smart segmentation...'
-              : `Retrying with a larger crop (${attempt + 1}/3)...`,
-          progress: null,
-        }))
-        const response = await requestSmartSegmentation({
-          requestId,
-          modelId: smartSegmentationModelId,
-          mode: smartSegmentationMode,
-          channelIndex: smartSegmentationChannel,
-          width: crop.width,
-          height: crop.height,
-          dtype: crop.dtype,
-          clickX: crop.clickX,
-          clickY: crop.clickY,
-          sourceScaleX: crop.sourceScaleX,
-          sourceScaleY: crop.sourceScaleY,
-          attempt,
-          pixels: crop.pixels,
-        })
-        if (generation !== smartSegmentationGenerationRef.current) return
-        if (response.needsLargerCrop) {
-          if (attempt === 2 || cropSize === previousCropSize) {
-            throw new Error(
-              crop.reachedImageBoundary
-                ? 'The object reaches the image boundary and cannot be segmented completely'
-                : 'The object is larger than the maximum smart-segmentation crop',
-            )
-          }
-          previousCropSize = cropSize
-          continue
-        }
-        if (response.polygon.length < FREEHAND_MIN_VERTEX_COUNT) {
-          throw new Error('The model did not return a usable object outline')
-        }
-        const points = response.polygon.map(
-          ([x, y]) => [x + crop.originX, y + crop.originY] as AnnotationPoint,
-        )
-        const channelName =
-          image.metadata?.Pixels?.Channels?.[smartSegmentationChannel]?.Name ??
-          `Channel ${smartSegmentationChannel}`
-        addFreehandRoi(points, 'polygon', {
-          namePrefix: smartSegmentationMode === 'nucleus' ? 'Nucleus' : 'Cluster',
-          smartSegmentation: {
-            mode: smartSegmentationMode,
-            channelIndex: smartSegmentationChannel,
-            channelName,
-            model: response.model,
-            score: response.score,
-            generationTimeMs: performance.now() - started,
-            cropAttempts: attempt + 1,
-          },
-        })
-        console.info('[smart-segmentation] click timings', {
-          mode: smartSegmentationMode,
-          channelIndex: smartSegmentationChannel,
-          cropExtractionMs,
-          embeddingMs: response.timings.embeddingMs,
-          inferenceMs: response.timings.inferenceMs,
-          modelTotalMs: response.timings.totalMs,
-          clickTotalMs: performance.now() - started,
-          attempt: attempt + 1,
-          device: response.device,
-        })
-        setSmartSegmentationUi({
-          busy: false,
-          message: `Segmented on ${response.device} in ${response.timings.totalMs.toFixed(0)} ms`,
-          progress: null,
-          error: null,
-        })
-        return
-      }
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        generation !== smartSegmentationGenerationRef.current
-      ) return
-      console.error('Smart segmentation failed:', error)
-      setSmartSegmentationUi({
-        busy: false,
-        message: null,
-        progress: null,
-        error: error instanceof Error ? error.message : 'Smart segmentation failed',
-      })
-    } finally {
-      releaseSmartSegmentationLock()
-      if (generation === smartSegmentationGenerationRef.current) {
-        smartSegmentationAbortRef.current = null
-        smartSegmentationRequestIdRef.current = null
-      }
-    }
-  }, [
-    addFreehandRoi,
+  const {
+    addModel: addSmartSegmentationModel,
+    channel: smartSegmentationChannel,
+    globallyBusy: smartSegmentationGlobalBusy,
+    modelBusy: smartSegmentationModelBusy,
+    modelId: smartSegmentationModelId,
+    models: smartSegmentationModels,
+    mode: smartSegmentationMode,
+    removeSelectedModel: removeSelectedSmartSegmentationModel,
+    retry: retrySmartSegmentation,
+    run: runSmartSegmentation,
+    selectModel: selectSmartSegmentationModel,
+    setChannel: setSmartSegmentationChannel,
+    setMode: setSmartSegmentationMode,
+    ui: smartSegmentationUi,
+  } = useSmartSegmentation({
     image,
-    smartSegmentationChannel,
-    smartSegmentationModelId,
-    smartSegmentationMode,
-  ])
-
-  const retrySmartSegmentation = useCallback(() => {
-    const point = lastSmartSegmentationPointRef.current
-    if (point) void runSmartSegmentation(point)
-  }, [runSmartSegmentation])
+    visibleChannelIndices,
+    channelCount: colors.length,
+    onStart: prepareSmartSegmentation,
+    onCommit: commitSmartSegmentation,
+  })
 
   // Selecting an annotation from the sidebar list pops the floating RoiInspector;
   // clear any picked cell so its inspector (same bottom-left slot) doesn't
