@@ -29,8 +29,6 @@ import {
   readGeoJsonFeatureCollection,
   type SegmentationSource,
 } from '../lib/geojson'
-import { buildDowncastLoader, type DowncastWindow } from '../lib/downcast'
-import { buildMorphologyLoader, type MorphologyConfig } from '../lib/morphology'
 import {
   computeFullResHistogramForChannel,
   computeHistogramsForChannels,
@@ -54,6 +52,7 @@ import {
 } from '../lib/viewSnapshot'
 import { calculateViewScaleBar } from '../lib/viewScale'
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
+import { useImageProcessing } from '../hooks/useImageProcessing'
 import {
   useRoiMeasurements,
   type RoiHistogramModalState,
@@ -307,33 +306,10 @@ export function Pane(props: {
     useState<CopyAnnotationChannelsState | null>(null)
   const [copyPaneAnnotationChannels, setCopyPaneAnnotationChannels] =
     useState<number[] | null>(null)
-  // When downcast is on we render an in-memory uint8 loader that bakes the
-  // snapshotted contrast windows into the pixel data. preDowncastLimits is
-  // restored when the user toggles back off so the original uint16 view picks
-  // up exactly where it left off.
-  const [downcastEnabled, setDowncastEnabled] = useState(false)
-  const [downcastWindows, setDowncastWindows] = useState<DowncastWindow[] | null>(null)
-  const [preDowncastLimits, setPreDowncastLimits] = useState<[number, number][] | null>(null)
-  // Display-only filters. Grayscale forces white channel colors; background
-  // inversion runs after channel compositing in the image layer shader.
-  const [grayscaleEnabled, setGrayscaleEnabled] = useState(false)
-  const [invertEnabled, setInvertEnabled] = useState(false)
   // The auto-estimated "optimized" contrast windows per channel. Held so the
   // Reset button in the histogram window can put a channel back to its first
   // good guess after the user has dragged the markers around.
   const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
-  // Image-processing view filters, opened from the native Image menu.
-  // `morphologyStack` is the in-memory list of *saved* ops, baked one on top of
-  // the next so you can stack (e.g. close then threshold). Each dialog keeps
-  // its own unsaved preview so Morphology and Thresholding can remain open and
-  // be tuned independently. Both previews are drawn on top of the saved stack.
-  const [morphologyStack, setMorphologyStack] = useState<MorphologyConfig[]>([])
-  const [morphologyPreview, setMorphologyPreview] = useState<MorphologyConfig | null>(null)
-  const [thresholdPreview, setThresholdPreview] = useState<MorphologyConfig | null>(null)
-  const [morphologyPreviewEnabled, setMorphologyPreviewEnabled] = useState(false)
-  const [thresholdPreviewEnabled, setThresholdPreviewEnabled] = useState(false)
-  const [morphologyOpen, setMorphologyOpen] = useState(false)
-  const [thresholdingOpen, setThresholdingOpen] = useState(false)
   const [pendingSnapshot, setPendingSnapshot] =
     useState<SnapshotExportRequest | null>(null)
   const [exportDialogScale, setExportDialogScale] =
@@ -377,29 +353,57 @@ export function Pane(props: {
   const segmentationGenerationRef = useRef(0)
   const roiCounterRef = useRef(1)
   const roiUndoRef = useRef<RoiUndoAction[]>([])
-  // Consulted inside the async auto-contrast resolution to discard a stale
-  // estimate if the user toggled downcast on while it was in flight — we want
-  // [0, 255] from the toggle, not the original-range estimate.
-  const downcastEnabledRef = useRef(false)
-  useEffect(() => {
-    downcastEnabledRef.current = downcastEnabled
-  }, [downcastEnabled])
 
   // toggleChannel reads the current visibility + loaded-slot sets through refs
   // so its identity stays stable for the memoized controls (no resubscribe per
   // toggle), while still deciding based on up-to-date values.
   const channelsVisibleRef = useRef(channelsVisible)
   const loadedChannelsRef = useRef(loadedChannels)
-  const grayscaleEnabledRef = useRef(grayscaleEnabled)
   useEffect(() => {
     channelsVisibleRef.current = channelsVisible
   }, [channelsVisible])
   useEffect(() => {
     loadedChannelsRef.current = loadedChannels
   }, [loadedChannels])
-  useEffect(() => {
-    grayscaleEnabledRef.current = grayscaleEnabled
-  }, [grayscaleEnabled])
+  const {
+    activeLoader,
+    canDowncast,
+    changeMorphology: handleMorphologyChange,
+    changeThreshold: handleThresholdChange,
+    closeMorphology,
+    closeThresholding,
+    downcastEnabled,
+    effectiveDomainMax,
+    grayscaleEnabled,
+    invertEnabled,
+    isDowncastEnabled,
+    isGrayscaleEnabled,
+    morphologyAppliedCount,
+    morphologyOpen,
+    morphologyPreviewEnabled,
+    openMorphology,
+    openThresholding,
+    preDowncastLimits,
+    processingInputLoader,
+    resetMorphology: handleMorphologyReset,
+    saveMorphology: handleMorphologySave,
+    saveThreshold: handleThresholdSave,
+    setMorphologyPreviewEnabled,
+    setThresholdPreviewEnabled,
+    sourcePixelType,
+    thresholdingOpen,
+    thresholdPreviewEnabled,
+    toggleDowncast,
+    toggleGrayscale,
+    toggleInvert,
+  } = useImageProcessing({
+    image,
+    contrastLimits,
+    setContrastLimits,
+    channelsVisible,
+    setChannelsVisible,
+    loadedChannels,
+  })
 
   // Read by importRois (consumes a one-shot copy from another pane) so it can
   // dedupe against the current annotations and restore the prior selection on undo
@@ -526,19 +530,7 @@ export function Pane(props: {
       setHistograms([])
       setHistogramModalChannel(null)
       setRoiHistogramModal(null)
-      setDowncastEnabled(false)
-      setDowncastWindows(null)
-      setPreDowncastLimits(null)
-      setGrayscaleEnabled(false)
-      setInvertEnabled(false)
       setAutoContrastLimits(null)
-      setMorphologyStack([])
-      setMorphologyPreview(null)
-      setThresholdPreview(null)
-      setMorphologyPreviewEnabled(false)
-      setThresholdPreviewEnabled(false)
-      setMorphologyOpen(false)
-      setThresholdingOpen(false)
       return
     }
     const meta = image.metadata
@@ -592,13 +584,6 @@ export function Pane(props: {
     // showing all slots reproduces the source image on first render.
     setLoadedChannels(isRgb ? [0, 1, 2] : [0])
     setRenderTime(null)
-    setMorphologyStack([])
-    setMorphologyPreview(null)
-    setThresholdPreview(null)
-    setMorphologyPreviewEnabled(false)
-    setThresholdPreviewEnabled(false)
-    setMorphologyOpen(false)
-    setThresholdingOpen(false)
     renderStartRef.current = performance.now()
 
     // Pass only the lowest pyramid level — keeping the whole `loader` array as
@@ -622,7 +607,7 @@ export function Pane(props: {
         // If the user toggled downcast on while this was in flight, the
         // contrast UI is already locked to [0, 255] and applying the original
         // uint16 estimate would clobber it.
-        if (downcastEnabledRef.current) return
+        if (isDowncastEnabled()) return
         setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c])))
       })
       .catch((e) => {
@@ -631,7 +616,7 @@ export function Pane(props: {
     return () => {
       controller.abort()
     }
-  }, [image])
+  }, [image, isDowncastEnabled])
 
   const onViewportLoad = useCallback(() => {
     if (renderTime === null && renderStartRef.current > 0) {
@@ -777,7 +762,7 @@ export function Pane(props: {
         return next
       })
 
-    if (grayscaleEnabledRef.current) {
+    if (isGrayscaleEnabled()) {
       if (visible[index]) return
 
       if (!loaded.includes(index)) {
@@ -821,7 +806,7 @@ export function Pane(props: {
       next[index] = true
       return next
     })
-  }, [])
+  }, [isGrayscaleEnabled])
 
   const setChannelColor = useCallback((index: number, hex: string) => {
     setColors((prev) => {
@@ -838,53 +823,6 @@ export function Pane(props: {
       return next
     })
   }, [])
-
-  // Stable image input for histogram calculations and morphology. Keeping the
-  // histogram upstream of the live preview prevents automatic thresholds from
-  // changing the histogram they were calculated from.
-  const processingInputLoader = useMemo(() => {
-    if (!image) return null
-    if (downcastEnabled && downcastWindows) {
-      return buildDowncastLoader(image.loader, downcastWindows)
-    }
-    return image.loader
-  }, [image, downcastEnabled, downcastWindows])
-
-  // Wrapped loader for the morphology/threshold preview path.
-  const activeLoader = useMemo(() => {
-    if (!processingInputLoader) return null
-    let base = processingInputLoader
-    // Morphology wraps outermost so it filters the displayed (post-downcast)
-    // pixels. Saved ops chain in order (stack[0] applied first), then the
-    // unsaved preview on top. Re-wrapping changes the loader identity, so Viv
-    // refetches tiles via its [loader, selections] cache trigger — the same
-    // refresh path downcast relies on.
-    if (morphologyPreviewEnabled || thresholdPreviewEnabled) {
-      for (const op of morphologyStack) {
-        base = buildMorphologyLoader(base, op)
-      }
-      if (morphologyPreviewEnabled && morphologyPreview) {
-        base = buildMorphologyLoader(base, morphologyPreview)
-      }
-      if (thresholdPreviewEnabled && thresholdPreview) {
-        base = buildMorphologyLoader(base, thresholdPreview)
-      }
-    }
-    return base
-  }, [
-    processingInputLoader,
-    morphologyStack,
-    morphologyPreview,
-    thresholdPreview,
-    morphologyPreviewEnabled,
-    thresholdPreviewEnabled,
-  ])
-
-  // The displayed domain shrinks to [0, 255] when downcast is on so the
-  // contrast UI's number inputs and sliders snap to the new range.
-  const sourcePixelType: string = image?.metadata?.Pixels?.Type ?? 'uint16'
-  const effectiveDomainMax = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
-  const canDowncast = !!image && sourcePixelType !== 'uint8'
 
   const visibleChannelIndices = useMemo(
     () =>
@@ -947,47 +885,6 @@ export function Pane(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, processingInputLoader, selections.length])
-
-  const toggleDowncast = useCallback(() => {
-    if (!image) return
-    setDowncastEnabled((prev) => {
-      if (prev) {
-        // Toggling OFF — restore the pre-downcast contrast limits if we have
-        // them, otherwise leave the current values in place.
-        if (preDowncastLimits) {
-          setContrastLimits(preDowncastLimits)
-        }
-        setDowncastWindows(null)
-        setPreDowncastLimits(null)
-        return false
-      }
-      // Toggling ON — snapshot current limits as the conversion windows and
-      // clamp the displayed contrast to [0, 255] for the uint8 view.
-      setPreDowncastLimits(contrastLimits)
-      setDowncastWindows(
-        contrastLimits.map((cl) => ({ min: cl[0], max: cl[1] })),
-      )
-      setContrastLimits(contrastLimits.map(() => [0, 255] as [number, number]))
-      return true
-    })
-  }, [image, contrastLimits, preDowncastLimits])
-
-  const toggleGrayscale = useCallback(() => {
-    const enabling = !grayscaleEnabledRef.current
-    grayscaleEnabledRef.current = enabling
-    if (enabling) {
-      const visible = channelsVisibleRef.current
-      const loaded = loadedChannelsRef.current
-      const selected = visible.findIndex(Boolean)
-      const keep = selected >= 0 ? selected : (loaded[0] ?? 0)
-      setChannelsVisible((current) => current.map((_, i) => i === keep))
-    }
-    setGrayscaleEnabled(enabling)
-  }, [])
-
-  const toggleInvert = useCallback(() => {
-    setInvertEnabled((prev) => !prev)
-  }, [])
 
   const clearSegmentation = useCallback(() => {
     segmentationGenerationRef.current++
@@ -1518,42 +1415,18 @@ export function Pane(props: {
   useEffect(() => {
     const offMorph = onMenuEvent('morphology', () => {
       if (!isActiveRef.current || !image) return
-      setMorphologyOpen(true)
+      openMorphology()
     })
     return () => offMorph()
-  }, [image])
+  }, [image, openMorphology])
 
   useEffect(() => {
     const offThresholding = onMenuEvent('thresholding', () => {
       if (!isActiveRef.current || !image) return
-      setThresholdingOpen(true)
+      openThresholding()
     })
     return () => offThresholding()
-  }, [image])
-
-  // Stable identities so the modal's debounced live-preview effect doesn't
-  // re-fire on every Pane render (Pane re-renders on every pan via viewState).
-  const handleMorphologyChange = useCallback((cfg: MorphologyConfig | null) => {
-    setMorphologyPreview(cfg)
-  }, [])
-  const handleMorphologySave = useCallback((cfg: MorphologyConfig) => {
-    // Bake the op into the stack; clear the preview so it isn't double-counted
-    // on top of the copy we just committed.
-    setMorphologyStack((prev) => [...prev, cfg])
-    setMorphologyPreview(null)
-  }, [])
-  const handleThresholdChange = useCallback((cfg: MorphologyConfig | null) => {
-    setThresholdPreview(cfg)
-  }, [])
-  const handleThresholdSave = useCallback((cfg: MorphologyConfig) => {
-    setMorphologyStack((prev) => [...prev, cfg])
-    setThresholdPreview(null)
-  }, [])
-  const handleMorphologyReset = useCallback(() => {
-    setMorphologyStack([])
-    setMorphologyPreview(null)
-    setThresholdPreview(null)
-  }, [])
+  }, [image, openThresholding])
   // The channel set offered in the native "Selected Annotation Channel
   // Histograms" submenu. We only read it from a *complete* quantification, but
   // we retain the last known set while quantification is recomputing. Dragging
@@ -2274,17 +2147,13 @@ export function Pane(props: {
           )}
           visibleChannels={channelsVisible}
           domainMax={effectiveDomainMax}
-          appliedCount={morphologyStack.length}
+          appliedCount={morphologyAppliedCount}
           preview={morphologyPreviewEnabled}
           onPreviewChange={setMorphologyPreviewEnabled}
           onChange={handleMorphologyChange}
           onSave={handleMorphologySave}
           onReset={handleMorphologyReset}
-          onClose={() => {
-            // Closing discards the unsaved preview; saved ops stay baked.
-            setMorphologyPreview(null)
-            setMorphologyOpen(false)
-          }}
+          onClose={closeMorphology}
         />
       )}
 
@@ -2301,16 +2170,13 @@ export function Pane(props: {
           integerValues={
             sourcePixelType !== 'float' && sourcePixelType !== 'double'
           }
-          appliedCount={morphologyStack.length}
+          appliedCount={morphologyAppliedCount}
           preview={thresholdPreviewEnabled}
           onPreviewChange={setThresholdPreviewEnabled}
           onChange={handleThresholdChange}
           onSave={handleThresholdSave}
           onReset={handleMorphologyReset}
-          onClose={() => {
-            setThresholdPreview(null)
-            setThresholdingOpen(false)
-          }}
+          onClose={closeThresholding}
         />
       )}
 
