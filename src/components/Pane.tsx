@@ -9,26 +9,14 @@ import type {
   AnnotationTool,
   FreehandRoiAnnotation,
   LoadedImage,
-  LoadedSegmentation,
   PaneDropZone,
-  PickedSegmentation,
-  SegmentationColorMode,
-  SegmentationFillMode,
-  SegmentationMode,
   SmartSegmentationProvenance,
 } from '../types'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
 import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadImage, type ImageSource } from '../lib/loaders'
-import { releaseLoaderArray, releaseSegmentation } from '../lib/imageLifecycle'
-import {
-  buildGeoJsonSegmentation,
-  DEFAULT_SEGMENTATION_COLOR,
-  enumerateSegmentationClasses,
-  partitionGeoJsonFeatures,
-  readGeoJsonFeatureCollection,
-  type SegmentationSource,
-} from '../lib/geojson'
+import { releaseLoaderArray } from '../lib/imageLifecycle'
+import type { SegmentationSource } from '../lib/geojson'
 import {
   computeFullResHistogramForChannel,
   computeHistogramsForChannels,
@@ -36,7 +24,6 @@ import {
   type ChannelHistogram,
 } from '../lib/histogram'
 import {
-  annotationsFromGeoJson,
   downloadAnnotationsGeoJson,
 } from '../lib/annotationExport'
 import {
@@ -50,6 +37,7 @@ import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms
 import { useImageProcessing } from '../hooks/useImageProcessing'
 import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
 import { usePaneMenu } from '../hooks/usePaneMenu'
+import { usePaneSegmentation } from '../hooks/usePaneSegmentation'
 import {
   useRoiMeasurements,
   type RoiHistogramModalState,
@@ -84,11 +72,6 @@ const ROI_COLORS: [number, number, number][] = [
 type CopyAnnotationChannelsState = {
   roiId: string
   initialChannels: number[]
-}
-
-type QueuedSegmentationLoad = {
-  source: SegmentationSource
-  loader: LoadedImage['loader']
 }
 
 type RoiUndoAction =
@@ -263,17 +246,6 @@ export function Pane(props: {
   // toggleChannel and the active* memos below.
   const [loadedChannels, setLoadedChannels] = useState<number[]>([])
   const [renderTime, setRenderTime] = useState<number | null>(null)
-  const [segmentation, setSegmentation] = useState<LoadedSegmentation | null>(null)
-  const [segmentationVisible, setSegmentationVisible] = useState(true)
-  const [segmentationMode, setSegmentationMode] = useState<SegmentationMode>('cell')
-  const [segmentationColorMode, setSegmentationColorMode] = useState<SegmentationColorMode>('class')
-  const [segmentationSingleColor, setSegmentationSingleColor] =
-    useState<[number, number, number]>(DEFAULT_SEGMENTATION_COLOR)
-  const [segmentationClassOverrides, setSegmentationClassOverrides] =
-    useState<Record<string, [number, number, number]>>({})
-  const [segmentationFillMode, setSegmentationFillMode] = useState<SegmentationFillMode>('outline')
-  const [segmentationOpacity, setSegmentationOpacity] = useState(1)
-  const [pickedSegmentation, setPickedSegmentation] = useState<PickedSegmentation | null>(null)
   const [annotationTool, setAnnotationTool] =
     useState<ActiveAnnotationTool | null>(null)
   const [rois, setRois] = useState<FreehandRoiAnnotation[]>([])
@@ -305,17 +277,6 @@ export function Pane(props: {
     setCopyPaneAnnotationChannels(null)
   }, [image])
 
-  // Recomputed only when the segmentation changes; passed to the controls so
-  // the user can override individual classes. The list is sorted by count so
-  // the most common phenotypes show up first.
-  const segmentationClasses = useMemo(
-    () => (segmentation ? enumerateSegmentationClasses(segmentation.data.features) : []),
-    [segmentation],
-  )
-  const [segmentationError, setSegmentationError] = useState<string | null>(null)
-  const [segmentationLoading, setSegmentationLoading] = useState(false)
-  const [queuedSegmentationLoad, setQueuedSegmentationLoad] =
-    useState<QueuedSegmentationLoad | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   // True only during the brief teardown gap of an image *replace* (see
   // loadFile): the image is momentarily null but we don't want the empty-pane
@@ -329,11 +290,56 @@ export function Pane(props: {
   const [controlsOpen, setControlsOpen] = useState(true)
   const annotationMode = annotationTool !== null
 
+  // GeoJSON can also contain ROI annotations. The segmentation hook is
+  // initialized before the ROI import callback is declared below, so a stable
+  // bridge lets its async loader always call the latest committed importer.
+  const importRoisHandlerRef =
+    useRef<(incoming: FreehandRoiAnnotation[]) => void>(() => {})
+  const handleImportedRois = useCallback(
+    (incoming: FreehandRoiAnnotation[]) => {
+      importRoisHandlerRef.current(incoming)
+    },
+    [],
+  )
+  const {
+    segmentation,
+    visible: segmentationVisible,
+    mode: segmentationMode,
+    colorMode: segmentationColorMode,
+    singleColor: segmentationSingleColor,
+    classOverrides: segmentationClassOverrides,
+    classes: segmentationClasses,
+    fillMode: segmentationFillMode,
+    opacity: segmentationOpacity,
+    picked: pickedSegmentation,
+    loading: segmentationLoading,
+    error: segmentationError,
+    clear: clearSegmentation,
+    invalidate: invalidateSegmentation,
+    load: loadGeoJsonFile,
+    prepareForImageLoad: prepareSegmentationForImageLoad,
+    queueForImage: queueSegmentationForImage,
+    setClassOverride: setSegmentationClassOverride,
+    setColorMode: setSegmentationColorMode,
+    setFillMode: setSegmentationFillMode,
+    setMode: setSegmentationMode,
+    setOpacity: setSegmentationOpacity,
+    setPicked: setPickedSegmentation,
+    setSingleColor: setSegmentationSingleColor,
+    toggleVisible: toggleSegmentationVisible,
+  } = usePaneSegmentation({
+    image,
+    pendingSource: pendingSegmentationFile,
+    isImageLoading: isLoading,
+    replacingImage: replacing,
+    onPendingSourceConsumed: onPendingSegmentationFileConsumed,
+    onImportRois: handleImportedRois,
+  })
+
   const containerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
-  const segmentationGenerationRef = useRef(0)
   const roiCounterRef = useRef(1)
   const roiUndoRef = useRef<RoiUndoAction[]>([])
 
@@ -394,8 +400,6 @@ export function Pane(props: {
   // identity on every quantification status flip.
   const roisRef = useRef(rois)
   const selectedRoiIdRef = useRef(selectedRoiId)
-  const imageRef = useRef(image)
-  imageRef.current = image
   const snapshotCapturingRef = useRef(false)
   useEffect(() => {
     roisRef.current = rois
@@ -409,24 +413,10 @@ export function Pane(props: {
     setCanUndoRoiAction(true)
   }, [])
 
-  // When `segmentation` is swapped to a different one (or to null, including on
-  // pane unmount), release the *previous* one's binary buffers. deck.gl's
-  // diff finalizes the GeoJsonLayer's surface state, but its internal
-  // SolidPolygonLayer/PathLayer tesselator output can survive and pin the
-  // Float32Array positions. Zeroing those out makes the survivors point at
-  // empty buffers instead of MB of polygon data.
-  useEffect(() => {
-    return () => {
-      if (segmentation) releaseSegmentation(segmentation)
-    }
-  }, [segmentation])
-
   useEffect(() => {
     const loadGeneration = loadGenerationRef
-    const segmentationGeneration = segmentationGenerationRef
     return () => {
       loadGeneration.current++
-      segmentationGeneration.current++
     }
   }, [])
 
@@ -490,7 +480,6 @@ export function Pane(props: {
 
   // Initialize per-pane channel state whenever the image identity changes.
   useEffect(() => {
-    segmentationGenerationRef.current++
     setAnnotationTool(null)
     setRois([])
     setSelectedRoiId(null)
@@ -505,11 +494,6 @@ export function Pane(props: {
       setChannelsVisible([])
       setLoadedChannels([])
       setRenderTime(null)
-      setSegmentation(null)
-      setSegmentationLoading(false)
-      setQueuedSegmentationLoad(null)
-      setSegmentationError(null)
-      setPickedSegmentation(null)
       setHistograms([])
       setHistogramModalChannel(null)
       setRoiHistogramModal(null)
@@ -610,9 +594,7 @@ export function Pane(props: {
 
   const closeImage = useCallback(() => {
     loadGenerationRef.current++
-    segmentationGenerationRef.current++
-    setQueuedSegmentationLoad(null)
-    setSegmentationLoading(false)
+    invalidateSegmentation()
     setIsLoading(false)
     setReplacing(false)
     // Mirror App.closePane's pattern: force the image=null commit synchronously
@@ -620,7 +602,7 @@ export function Pane(props: {
     // render and processes the diff (MultiscaleImageLayer → BLANK_LOADER,
     // GeoJsonLayer removed) without racing the user's next interaction.
     flushSync(() => setImage(null))
-  }, [setImage])
+  }, [invalidateSegmentation, setImage])
 
   const requestClosePane = useCallback(() => {
     onClosePane?.(closeImage)
@@ -631,13 +613,9 @@ export function Pane(props: {
     matchingSegmentation?: SegmentationSource,
   ) => {
     const loadGeneration = ++loadGenerationRef.current
-    segmentationGenerationRef.current++
-    setQueuedSegmentationLoad(null)
-    setSegmentationLoading(false)
+    prepareSegmentationForImageLoad()
     setIsLoading(true)
     setError(null)
-    setSegmentation(null)
-    setSegmentationError(null)
     const start = performance.now()
     const displayName = source instanceof File ? source.name : source.name
     try {
@@ -687,10 +665,10 @@ export function Pane(props: {
             }
             setImage(loaded)
             if (matchingSegmentation) {
-              setQueuedSegmentationLoad({
-                source: matchingSegmentation,
-                loader: loaded.loader,
-              })
+              queueSegmentationForImage(
+                matchingSegmentation,
+                loaded.loader,
+              )
             }
             setReplacing(false)
           })
@@ -698,10 +676,7 @@ export function Pane(props: {
       } else {
         setImage(loaded)
         if (matchingSegmentation) {
-          setQueuedSegmentationLoad({
-            source: matchingSegmentation,
-            loader: loaded.loader,
-          })
+          queueSegmentationForImage(matchingSegmentation, loaded.loader)
         }
       }
     } catch (err) {
@@ -869,19 +844,10 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, processingInputLoader, selections.length])
 
-  const clearSegmentation = useCallback(() => {
-    segmentationGenerationRef.current++
-    setQueuedSegmentationLoad(null)
-    setSegmentationLoading(false)
-    setSegmentation(null)
-    setSegmentationError(null)
-    setPickedSegmentation(null)
-  }, [])
-
   const setAnnotationToolActive = useCallback((tool: ActiveAnnotationTool | null) => {
     setAnnotationTool(tool)
     if (tool) setPickedSegmentation(null)
-  }, [])
+  }, [setPickedSegmentation])
 
   const addFreehandRoi = useCallback((
     points: AnnotationPoint[],
@@ -919,7 +885,7 @@ export function Pane(props: {
   const prepareSmartSegmentation = useCallback(() => {
     setPickedSegmentation(null)
     setSelectedRoiId(null)
-  }, [])
+  }, [setPickedSegmentation])
 
   const commitSmartSegmentation = useCallback(({
     points,
@@ -961,7 +927,7 @@ export function Pane(props: {
   const selectRoiFromList = useCallback((id: string | null) => {
     setSelectedRoiId(id)
     if (id) setPickedSegmentation(null)
-  }, [])
+  }, [setPickedSegmentation])
 
   const renameRoi = useCallback((id: string, name: string) => {
     setRois((prev) =>
@@ -1071,110 +1037,9 @@ export function Pane(props: {
     [image, paneId, pushRoiUndoAction, visibleChannelIndices],
   )
 
-  // Parse GeoJSON once, then route QuPath annotation objects into the existing
-  // ROI merge path and all remaining features into the segmentation overlay.
-  // Mixed QuPath exports therefore load both kinds of object from one file.
-  const loadGeoJsonFile = useCallback(
-    async (
-      source: SegmentationSource,
-      expectedLoader?: LoadedImage['loader'],
-    ) => {
-      const targetLoader = expectedLoader ?? imageRef.current?.loader
-      if (!targetLoader) return
-      const generation = ++segmentationGenerationRef.current
-      setSegmentationLoading(true)
-      setSegmentationError(null)
-      try {
-        const start = performance.now()
-        const { data, fileName } = await readGeoJsonFeatureCollection(source)
-        if (
-          generation !== segmentationGenerationRef.current ||
-          imageRef.current?.loader !== targetLoader
-        ) {
-          return
-        }
-        const { annotations, segmentations } = partitionGeoJsonFeatures(data)
-        const importedRois = annotationsFromGeoJson(annotations)
-        if (importedRois.length > 0) importRois(importedRois)
-
-        if (segmentations.length > 0) {
-          const loaded = buildGeoJsonSegmentation(
-            { type: 'FeatureCollection', features: segmentations },
-            fileName,
-            start,
-          )
-          if (
-            generation !== segmentationGenerationRef.current ||
-            imageRef.current?.loader !== targetLoader
-          ) {
-            releaseSegmentation(loaded)
-            return
-          }
-          setSegmentation(loaded)
-          setSegmentationVisible(true)
-          setSegmentationMode('cell')
-          setSegmentationColorMode('class')
-          setSegmentationSingleColor(DEFAULT_SEGMENTATION_COLOR)
-          setSegmentationClassOverrides({})
-          setSegmentationFillMode('outline')
-          setSegmentationOpacity(1)
-          setPickedSegmentation(null)
-        }
-
-        if (importedRois.length === 0 && segmentations.length === 0) {
-          throw new Error('GeoJSON contains no supported polygon features')
-        }
-      } catch (err) {
-        if (generation !== segmentationGenerationRef.current) return
-        console.error(err)
-        setSegmentationError(
-          err instanceof Error ? err.message : 'Failed to load GeoJSON',
-        )
-      } finally {
-        if (generation === segmentationGenerationRef.current) {
-          setSegmentationLoading(false)
-        }
-      }
-    },
-    [importRois],
-  )
-
-  useEffect(() => {
-    if (
-      !queuedSegmentationLoad ||
-      !image ||
-      image.loader !== queuedSegmentationLoad.loader
-    ) {
-      return
-    }
-    setQueuedSegmentationLoad(null)
-    void loadGeoJsonFile(
-      queuedSegmentationLoad.source,
-      queuedSegmentationLoad.loader,
-    )
-  }, [image, loadGeoJsonFile, queuedSegmentationLoad])
-
-  useEffect(() => {
-    if (
-      !image ||
-      !pendingSegmentationFile ||
-      isLoading ||
-      replacing ||
-      queuedSegmentationLoad
-    ) {
-      return
-    }
-    void loadGeoJsonFile(pendingSegmentationFile, image.loader)
-    onPendingSegmentationFileConsumed()
-  }, [
-    image,
-    isLoading,
-    loadGeoJsonFile,
-    onPendingSegmentationFileConsumed,
-    pendingSegmentationFile,
-    queuedSegmentationLoad,
-    replacing,
-  ])
+  useLayoutEffect(() => {
+    importRoisHandlerRef.current = importRois
+  }, [importRois])
 
   // Consume the one-shot copy handed down by App when another pane copies its
   // annotations across (see App.copyRoisToOtherPanes), then clear the slot.
@@ -1987,17 +1852,11 @@ export function Pane(props: {
           onRetrySmartSegmentation={retrySmartSegmentation}
           onSelectRoi={selectRoiFromList}
           onDeleteRoi={deleteRoi}
-          onToggleSegmentation={() => setSegmentationVisible((prev) => !prev)}
+          onToggleSegmentation={toggleSegmentationVisible}
           onSetSegmentationMode={setSegmentationMode}
           onSetSegmentationColorMode={setSegmentationColorMode}
           onSetSegmentationSingleColor={setSegmentationSingleColor}
-          onSetSegmentationClassOverride={(key, color) =>
-            setSegmentationClassOverrides((prev) =>
-              color === null
-                ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key))
-                : { ...prev, [key]: color },
-            )
-          }
+          onSetSegmentationClassOverride={setSegmentationClassOverride}
           onSetSegmentationFillMode={setSegmentationFillMode}
           onSetSegmentationOpacity={setSegmentationOpacity}
           onClearSegmentation={clearSegmentation}
