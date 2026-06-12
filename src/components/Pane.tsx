@@ -952,6 +952,17 @@ export function Pane(props: {
   // The displayed domain shrinks to [0, 255] when downcast is on so the
   // contrast UI's number inputs and sliders snap to the new range.
   const sourcePixelType: string = image?.metadata?.Pixels?.Type ?? 'uint16'
+  // Measurements are scientific data, not a view export. Keep every
+  // ROI-derived value on the original loader and source domain so downcast,
+  // morphology, threshold previews, contrast, grayscale, and inversion cannot
+  // make summary statistics disagree with histogram dialogs or clipboard data.
+  const roiMeasurementLoader = image?.loader ?? null
+  const roiMeasurementDomainMax = getDomainMax(sourcePixelType)
+  const normalizedSourcePixelType = sourcePixelType.toLowerCase()
+  const roiMeasurementIntegerValues =
+    !['float', 'double', 'float32', 'float64'].includes(
+      normalizedSourcePixelType,
+    )
   const effectiveDomainMax = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
   const canDowncast = !!image && sourcePixelType !== 'uint8'
 
@@ -1587,29 +1598,25 @@ export function Pane(props: {
 
   // Copy the chosen channels for one annotation as a single tab-separated
   // table. The dialog defaults to visible channels but may request any source
-  // channel; reads still go through the pane's active processing loader.
+  // channel; reads always use the unprocessed source pixels.
   const copySelectedRoiHistogramCsv = useCallback(async (
     roiId: string,
     channelIndices: number[],
   ) => {
-    if (!image || !activeLoader) return
+    if (!image || !roiMeasurementLoader) return
     const roi = roisRef.current.find((r) => r.id === roiId)
     if (!roi || channelIndices.length === 0) return
-    const domain = effectiveDomainMax
-    const integer =
-      downcastEnabled ||
-      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
     const histograms: ChannelHistogram[] = []
     for (const channelIndex of channelIndices) {
       histograms.push(
         await computeRoiHistogramForChannel({
-          loader: activeLoader,
+          loader: roiMeasurementLoader,
           points: roi.points,
           channelIndex,
-          domainMax: domain,
+          domainMax: roiMeasurementDomainMax,
           binCount: 256,
-          integerDomain: integer,
+          integerDomain: roiMeasurementIntegerValues,
         }),
       )
     }
@@ -1632,10 +1639,9 @@ export function Pane(props: {
     await navigator.clipboard.writeText(lines.join('\n'))
   }, [
     image,
-    activeLoader,
-    effectiveDomainMax,
-    downcastEnabled,
-    sourcePixelType,
+    roiMeasurementDomainMax,
+    roiMeasurementIntegerValues,
+    roiMeasurementLoader,
   ])
 
   const openCopyAnnotationChannelsDialog = useCallback(() => {
@@ -1657,20 +1663,16 @@ export function Pane(props: {
       onProgress?: (frac: number) => void,
       signal?: AbortSignal,
     ) => {
-      if (!image || !activeLoader) return
+      if (!image || !roiMeasurementLoader) return
       const roi = rois.find((r) => r.id === roiId)
       if (!roi) return
-      const domain = effectiveDomainMax
-      const integer =
-        downcastEnabled ||
-        (sourcePixelType !== 'float' && sourcePixelType !== 'double')
       const histogram = await computeRoiHistogramForChannel({
-        loader: activeLoader,
+        loader: roiMeasurementLoader,
         points: roi.points,
         channelIndex,
-        domainMax: domain,
+        domainMax: roiMeasurementDomainMax,
         binCount: 256,
-        integerDomain: integer,
+        integerDomain: roiMeasurementIntegerValues,
         signal,
         onProgress: (done, total) => onProgress?.(total > 0 ? done / total : 0),
       })
@@ -1683,20 +1685,22 @@ export function Pane(props: {
         histogramToCsv(histogram, roi.name, imageChannelLabel),
       )
     },
-    [activeLoader, downcastEnabled, effectiveDomainMax, image, rois, sourcePixelType],
+    [
+      image,
+      roiMeasurementDomainMax,
+      roiMeasurementIntegerValues,
+      roiMeasurementLoader,
+      rois,
+    ],
   )
 
   const exportAllAnnotationHistograms = useCallback(async (
     channelIndices: number[],
   ): Promise<AnnotationHistogramGroup[]> => {
-    if (!image || !activeLoader || channelIndices.length === 0) return []
+    if (!image || !roiMeasurementLoader || channelIndices.length === 0) return []
     const annotations = roisRef.current
     if (annotations.length === 0) return []
 
-    const domain = effectiveDomainMax
-    const integer =
-      downcastEnabled ||
-      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
     const groups: AnnotationHistogramGroup[] = []
     for (const channelIndex of channelIndices) {
@@ -1707,12 +1711,12 @@ export function Pane(props: {
         histograms.push({
           name: roi.name,
           histogram: await computeRoiHistogramForChannel({
-            loader: activeLoader,
+            loader: roiMeasurementLoader,
             points: roi.points,
             channelIndex,
-            domainMax: domain,
+            domainMax: roiMeasurementDomainMax,
             binCount: 256,
-            integerDomain: integer,
+            integerDomain: roiMeasurementIntegerValues,
           }),
         })
       }
@@ -1724,12 +1728,11 @@ export function Pane(props: {
     }
     return groups
   }, [
-    activeLoader,
-    downcastEnabled,
-    effectiveDomainMax,
-    image,
-    sourcePixelType,
     colors.length,
+    image,
+    roiMeasurementDomainMax,
+    roiMeasurementIntegerValues,
+    roiMeasurementLoader,
   ])
 
   const annotationHistogramExporter = useMemo<AnnotationHistogramExporter | null>(
@@ -2438,7 +2441,7 @@ export function Pane(props: {
   }, [roiHistogramModal, rois])
 
   useEffect(() => {
-    if (!image || rois.length === 0) return
+    if (!image || !roiMeasurementLoader || rois.length === 0) return
     const controller = new AbortController()
     const visibleChannels = visibleChannelIndices
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
@@ -2462,7 +2465,7 @@ export function Pane(props: {
       for (const roi of rois) {
         try {
           const result = await quantifyFreehandRoi({
-            loader: image.loader,
+            loader: roiMeasurementLoader,
             points: roi.points,
             visibleChannels,
             channelNames,
@@ -2515,10 +2518,15 @@ export function Pane(props: {
     // `roiGeometrySignature` ignores quantification status, so marking annotations as
     // running/complete does not restart this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image, roiGeometrySignature, visibleChannelSignature])
+  }, [
+    image,
+    roiGeometrySignature,
+    roiMeasurementLoader,
+    visibleChannelSignature,
+  ])
 
   useEffect(() => {
-    if (!image || !activeLoader || !roiHistogramModal) {
+    if (!image || !roiMeasurementLoader || !roiHistogramModal) {
       setRoiModalHistogram(null)
       return
     }
@@ -2528,18 +2536,14 @@ export function Pane(props: {
       return
     }
     const controller = new AbortController()
-    const domain = effectiveDomainMax
-    const integer =
-      downcastEnabled ||
-      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
     setRoiModalHistogram(null)
     computeRoiHistogramForChannel({
-      loader: activeLoader,
+      loader: roiMeasurementLoader,
       points: roi.points,
       channelIndex: roiHistogramModal.channelIndex,
-      domainMax: domain,
+      domainMax: roiMeasurementDomainMax,
       binCount: 256,
-      integerDomain: integer,
+      integerDomain: roiMeasurementIntegerValues,
       signal: controller.signal,
     })
       .then((histogram) => {
@@ -2553,7 +2557,15 @@ export function Pane(props: {
     return () => {
       controller.abort()
     }
-  }, [activeLoader, downcastEnabled, effectiveDomainMax, image, roiHistogramModal, roiHistogramSignature, rois, sourcePixelType])
+  }, [
+    image,
+    roiHistogramModal,
+    roiHistogramSignature,
+    roiMeasurementDomainMax,
+    roiMeasurementIntegerValues,
+    roiMeasurementLoader,
+    rois,
+  ])
   const hasImage = image !== null
 
   const isPaneDrag = (e: React.DragEvent) =>
@@ -2637,7 +2649,7 @@ export function Pane(props: {
   const copyAnnotationRoi = copyAnnotationChannels
     ? rois.find((roi) => roi.id === copyAnnotationChannels.roiId) ?? null
     : null
-  const roiHistogramDomainMax = effectiveDomainMax
+  const roiHistogramDomainMax = roiMeasurementDomainMax
   const roiHistogramContrast =
     roiHistogramModal === null
       ? [0, roiHistogramDomainMax] as [number, number]
@@ -2911,10 +2923,7 @@ export function Pane(props: {
           contrastMin={roiHistogramContrast[0]}
           contrastMax={roiHistogramContrast[1]}
           domainMax={roiHistogramDomainMax}
-          integerValues={
-            downcastEnabled ||
-            (sourcePixelType !== 'float' && sourcePixelType !== 'double')
-          }
+          integerValues={roiMeasurementIntegerValues}
           showContrastWindow={false}
           onCopyCsv={(onProgress, signal) =>
             copyRoiHistogramCsv(

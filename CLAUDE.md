@@ -141,8 +141,10 @@ toggling off restores `preDowncastLimits`.
   radio-style selection. Inversion uses
   `InvertColorExtension` to flip the final composited image RGB in the fragment
   shader. Applying inversion after channel compositing avoids turning every
-  dark channel into a bright plane. Histograms (`processingInputLoader`) and ROI
-  quantification (`activeLoader`) keep reading the original data.
+  dark channel into a bright plane. ROI summary statistics, ROI histogram
+  dialogs, and annotation histogram exports always read the original
+  `image.loader`; view processing never changes measurements. Image histograms
+  used by the processing UI continue to read `processingInputLoader`.
 
 - Morphology is a **per-tile** op so it replicate-pads at tile borders → thin
   seams on the ~256px tile grid (documented, accepted). Threshold is pointwise

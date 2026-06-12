@@ -110,6 +110,7 @@ function annotationToFeature(roi: FreehandRoiAnnotation): Feature<Polygon> {
 
   const quant = roi.quantification
   if (quant.status === 'complete') {
+    properties.measurementSource = 'raw-source-pixels'
     const measurements: Record<string, number> = {
       'Area px^2': quant.geometry.area,
       'Perimeter px': quant.geometry.perimeter,

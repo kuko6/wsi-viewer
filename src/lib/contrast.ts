@@ -54,8 +54,16 @@ export async function estimateContrastLimits(
 }
 
 export function getDomainMax(pixelType: string): number {
-  if (pixelType === 'uint8') return 255
-  if (pixelType === 'uint16') return 65535
-  if (pixelType === 'float' || pixelType === 'double') return 1
+  const normalized = pixelType.toLowerCase()
+  if (normalized === 'uint8') return 255
+  if (normalized === 'uint16') return 65535
+  if (
+    normalized === 'float' ||
+    normalized === 'double' ||
+    normalized === 'float32' ||
+    normalized === 'float64'
+  ) {
+    return 1
+  }
   return 65535
 }

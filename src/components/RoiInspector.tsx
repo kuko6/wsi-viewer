@@ -134,6 +134,12 @@ export function RoiInspector(props: {
       )}
       {quantification.status === 'complete' && (
         <>
+          <div
+            className="annotations-empty"
+            title="Display processing and contrast settings do not affect these measurements"
+          >
+            Measured from original source pixels
+          </div>
           <div className="roi-stats-grid">
             <span>Area</span>
             <strong>{formatMetric(quantification.geometry.area)} px²</strong>
