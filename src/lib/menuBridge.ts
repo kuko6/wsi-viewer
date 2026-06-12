@@ -3,7 +3,7 @@
 // Two directions:
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
-//     'menu:set-type' / 'menu:split' / 'menu:morphology' / 'menu:thresholding' /
+//     'menu:set-type' / pane splitting / 'menu:morphology' / 'menu:thresholding' /
 //     'menu:mirror' / 'menu:match-to-first' /
 //     'menu:toggle-sync' plus annotation commands. These are re-emitted on a local EventTarget so
 //     multiple React components can subscribe without each touching
@@ -225,8 +225,11 @@ ipc?.on('menu:morphology', () => {
 ipc?.on('menu:thresholding', () => {
   target.dispatchEvent(new Event('thresholding'))
 })
-ipc?.on('menu:split', () => {
-  target.dispatchEvent(new Event('split'))
+ipc?.on('menu:split-right', () => {
+  target.dispatchEvent(new Event('split-right'))
+})
+ipc?.on('menu:split-below', () => {
+  target.dispatchEvent(new Event('split-below'))
 })
 ipc?.on('menu:mirror', () => {
   target.dispatchEvent(new Event('mirror'))
@@ -289,7 +292,8 @@ export type MenuEventMap = {
   }
   'morphology': void
   'thresholding': void
-  'split': void
+  'split-right': void
+  'split-below': void
   'mirror': void
   'match-to-first': void
   'toggle-sync': void

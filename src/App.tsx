@@ -1,7 +1,11 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
-import type { FreehandRoiAnnotation, LoadedImage } from './types'
+import type {
+  FreehandRoiAnnotation,
+  LoadedImage,
+  PaneDropZone,
+} from './types'
 import {
   isGeoJsonFile,
   segmentationMatchKey,
@@ -30,44 +34,62 @@ import {
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
 // through drag-reorders instead of staying glued to a position.
-// `flex` is the pane's share of the row's width (sum-relative).
 // `pendingFile` is a one-shot "load this file" command; the pane consumes
 // it on mount/change and clears it via `onPendingFileConsumed`.
 // `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
 // `pendingRois` is the same one-shot pattern for annotations copied here from another
 // pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
-// `isMirror` is set when an image arrived here via the Mirror button rather
-// than a fresh load — only mirrors get the "(mirrored)" tag, the source pane
-// stays plain.
 type PaneSlot = {
   id: string
   image: LoadedImage | null
   viewState: any | null
-  flex: number
   pendingFile?: ImageSource
   pendingSegmentationFile?: SegmentationSource
   pendingRois?: FreehandRoiAnnotation[]
-  isMirror: boolean
 }
 
-const MIN_FLEX = 0.05
+type LayoutDirection = 'row' | 'column'
+type LayoutNode =
+  | { type: 'pane'; paneId: string }
+  | {
+      type: 'split'
+      id: string
+      direction: LayoutDirection
+      children: LayoutNode[]
+      sizes: number[]
+    }
+
+const MIN_LAYOUT_SIZE = 0.05
+const DIVIDER_SIZE = 6
+
+type LayoutRect = { x: number; y: number; width: number; height: number }
+type LayoutDivider = LayoutRect & {
+  key: string
+  splitId: string
+  dividerIndex: number
+  direction: LayoutDirection
+  parentExtent: number
+}
 
 function Divider({
+  direction,
   onResize,
   onReset,
 }: {
+  direction: LayoutDirection
   onResize: (deltaPx: number) => void
   onReset: () => void
 }) {
   const onMouseDown = (e: React.MouseEvent) => {
     e.preventDefault()
-    let lastX = e.clientX
+    let lastPosition = direction === 'row' ? e.clientX : e.clientY
     const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - lastX
-      if (dx !== 0) {
-        lastX = ev.clientX
-        onResize(dx)
+      const position = direction === 'row' ? ev.clientX : ev.clientY
+      const delta = position - lastPosition
+      if (delta !== 0) {
+        lastPosition = position
+        onResize(delta)
       }
     }
     const onUp = () => {
@@ -79,27 +101,289 @@ function Divider({
   }
   return (
     <div
-      className="pane-divider"
-      title="Drag to resize · double-click to reset all panes to equal width"
+      className={`pane-divider ${direction}`}
+      title="Drag to resize · double-click to reset all pane sizes"
       onMouseDown={onMouseDown}
       onDoubleClick={onReset}
     />
   )
 }
 
+function replacePaneWithSplit(
+  node: LayoutNode,
+  paneId: string,
+  newPaneIds: string[],
+  direction: LayoutDirection,
+  splitId: string,
+): LayoutNode {
+  if (node.type === 'pane') {
+    if (node.paneId !== paneId) return node
+    const paneIds = [paneId, ...newPaneIds]
+    return {
+      type: 'split',
+      id: splitId,
+      direction,
+      children: paneIds.map((id) => ({ type: 'pane', paneId: id })),
+      sizes: paneIds.map(() => 1),
+    }
+  }
+
+  const directIndex = node.children.findIndex(
+    (child) => child.type === 'pane' && child.paneId === paneId,
+  )
+  if (node.direction === direction && directIndex !== -1) {
+    const nextChildren = [...node.children]
+    const nextSizes = [...node.sizes]
+    const replacementSize = nextSizes[directIndex] / (newPaneIds.length + 1)
+    nextSizes[directIndex] = replacementSize
+    nextChildren.splice(
+      directIndex + 1,
+      0,
+      ...newPaneIds.map((id) => ({ type: 'pane', paneId: id }) as LayoutNode),
+    )
+    nextSizes.splice(
+      directIndex + 1,
+      0,
+      ...newPaneIds.map(() => replacementSize),
+    )
+    return { ...node, children: nextChildren, sizes: nextSizes }
+  }
+
+  return {
+    ...node,
+    children: node.children.map((child) =>
+      replacePaneWithSplit(child, paneId, newPaneIds, direction, splitId),
+    ),
+  }
+}
+
+function removePaneFromLayout(node: LayoutNode, paneId: string): LayoutNode | null {
+  if (node.type === 'pane') return node.paneId === paneId ? null : node
+
+  const children: LayoutNode[] = []
+  const sizes: number[] = []
+  node.children.forEach((child, index) => {
+    const nextChild = removePaneFromLayout(child, paneId)
+    if (nextChild) {
+      children.push(nextChild)
+      sizes.push(node.sizes[index])
+    }
+  })
+  if (children.length === 0) return null
+  if (children.length === 1) return children[0]
+  return { ...node, children, sizes }
+}
+
+function swapLayoutPanes(node: LayoutNode, idA: string, idB: string): LayoutNode {
+  if (node.type === 'pane') {
+    if (node.paneId === idA) return { ...node, paneId: idB }
+    if (node.paneId === idB) return { ...node, paneId: idA }
+    return node
+  }
+  return {
+    ...node,
+    children: node.children.map((child) => swapLayoutPanes(child, idA, idB)),
+  }
+}
+
+function resetLayoutSizes(node: LayoutNode): LayoutNode {
+  if (node.type === 'pane') return node
+  return {
+    ...node,
+    children: node.children.map(resetLayoutSizes),
+    sizes: node.children.map(() => 1),
+  }
+}
+
+function resizeLayoutSplit(
+  node: LayoutNode,
+  splitId: string,
+  dividerIndex: number,
+  deltaRatio: number,
+): LayoutNode {
+  if (node.type === 'pane') return node
+  if (node.id === splitId) {
+    const sizes = [...node.sizes]
+    const total = sizes.reduce((sum, size) => sum + size, 0)
+    const delta = deltaRatio * total
+    const pairTotal = sizes[dividerIndex] + sizes[dividerIndex + 1]
+    // Deeply nested same-direction splits can make a branch's relative share
+    // smaller than the normal clamp. Cap the minimum at half of the available
+    // pair so resizing can never produce a negative sibling.
+    const minimum = Math.min(MIN_LAYOUT_SIZE, pairTotal / 2)
+    const first = Math.max(
+      minimum,
+      Math.min(pairTotal - minimum, sizes[dividerIndex] + delta),
+    )
+    sizes[dividerIndex] = first
+    sizes[dividerIndex + 1] = pairTotal - first
+    return { ...node, sizes }
+  }
+  return {
+    ...node,
+    children: node.children.map((child) =>
+      resizeLayoutSplit(child, splitId, dividerIndex, deltaRatio),
+    ),
+  }
+}
+
+function paneIdsInLayout(node: LayoutNode): string[] {
+  if (node.type === 'pane') return [node.paneId]
+  return node.children.flatMap(paneIdsInLayout)
+}
+
+function reorderPanesForLayout(panes: PaneSlot[], node: LayoutNode): PaneSlot[] {
+  const byId = new Map(panes.map((pane) => [pane.id, pane]))
+  return paneIdsInLayout(node)
+    .map((id) => byId.get(id))
+    .filter((pane): pane is PaneSlot => pane !== undefined)
+}
+
+function insertPanesAtEdge(
+  node: LayoutNode,
+  targetId: string,
+  paneIds: string[],
+  zone: Exclude<PaneDropZone, 'center'>,
+  splitId: string,
+): LayoutNode {
+  const direction: LayoutDirection =
+    zone === 'left' || zone === 'right' ? 'row' : 'column'
+  const before = zone === 'left' || zone === 'top'
+
+  if (node.type === 'pane') {
+    if (node.paneId !== targetId) return node
+    const children = paneIds.map((paneId) => ({
+      type: 'pane' as const,
+      paneId,
+    }))
+    const target = { type: 'pane' as const, paneId: targetId }
+    return {
+      type: 'split',
+      id: splitId,
+      direction,
+      children: before ? [...children, target] : [target, ...children],
+      sizes: Array(paneIds.length + 1).fill(1),
+    }
+  }
+
+  const targetIndex = node.children.findIndex(
+    (child) => child.type === 'pane' && child.paneId === targetId,
+  )
+  if (node.direction === direction && targetIndex !== -1) {
+    const children = [...node.children]
+    const sizes = [...node.sizes]
+    const inserted = paneIds.map((paneId) => ({
+      type: 'pane' as const,
+      paneId,
+    }))
+    const insertionIndex = before ? targetIndex : targetIndex + 1
+    const share = sizes[targetIndex] / (paneIds.length + 1)
+    sizes[targetIndex] = share
+    children.splice(insertionIndex, 0, ...inserted)
+    sizes.splice(insertionIndex, 0, ...paneIds.map(() => share))
+    return { ...node, children, sizes }
+  }
+
+  return {
+    ...node,
+    children: node.children.map((child) =>
+      insertPanesAtEdge(child, targetId, paneIds, zone, splitId),
+    ),
+  }
+}
+
+function movePaneToEdge(
+  node: LayoutNode,
+  sourceId: string,
+  targetId: string,
+  zone: Exclude<PaneDropZone, 'center'>,
+  splitId: string,
+): LayoutNode {
+  const withoutSource = removePaneFromLayout(node, sourceId)
+  if (!withoutSource) return node
+  return insertPanesAtEdge(withoutSource, targetId, [sourceId], zone, splitId)
+}
+
+function buildLayoutGeometry(
+  node: LayoutNode,
+  rect: LayoutRect,
+  paneRects: Map<string, LayoutRect>,
+  dividers: LayoutDivider[],
+) {
+  if (node.type === 'pane') {
+    paneRects.set(node.paneId, rect)
+    return
+  }
+
+  const horizontal = node.direction === 'row'
+  const extent = horizontal ? rect.width : rect.height
+  const usableExtent = Math.max(0, extent - DIVIDER_SIZE * (node.children.length - 1))
+  const totalSize = node.sizes.reduce((sum, size) => sum + size, 0)
+  let cursor = 0
+  let allocated = 0
+
+  node.children.forEach((child, index) => {
+    const childExtent =
+      index === node.children.length - 1
+        ? usableExtent - allocated
+        : usableExtent * (node.sizes[index] / totalSize)
+    const childRect: LayoutRect = horizontal
+      ? { x: rect.x + cursor, y: rect.y, width: childExtent, height: rect.height }
+      : { x: rect.x, y: rect.y + cursor, width: rect.width, height: childExtent }
+    buildLayoutGeometry(child, childRect, paneRects, dividers)
+    cursor += childExtent
+    allocated += childExtent
+
+    if (index < node.children.length - 1) {
+      dividers.push({
+        key: `${node.id}-${index}`,
+        splitId: node.id,
+        dividerIndex: index,
+        direction: node.direction,
+        parentExtent: extent,
+        ...(horizontal
+          ? {
+              x: rect.x + cursor,
+              y: rect.y,
+              width: DIVIDER_SIZE,
+              height: rect.height,
+            }
+          : {
+              x: rect.x,
+              y: rect.y + cursor,
+              width: rect.width,
+              height: DIVIDER_SIZE,
+            }),
+      })
+      cursor += DIVIDER_SIZE
+    }
+  })
+}
+
 export default function App() {
   const idCounterRef = useRef(0)
   const makeId = useCallback(() => `pane-${idCounterRef.current++}`, [])
+  const splitIdCounterRef = useRef(0)
+  const makeSplitId = useCallback(
+    () => `layout-split-${splitIdCounterRef.current++}`,
+    [],
+  )
+  const initialPaneIdRef = useRef<string | null>(null)
+  if (initialPaneIdRef.current === null) initialPaneIdRef.current = makeId()
+  const initialPaneId = initialPaneIdRef.current
 
   const [panes, setPanes] = useState<PaneSlot[]>(() => [
     {
-      id: `pane-${idCounterRef.current++}`,
+      id: initialPaneId,
       image: null,
       viewState: null,
-      flex: 1,
-      isMirror: false,
     },
   ])
+  const [layout, setLayout] = useState<LayoutNode>(() => ({
+    type: 'pane',
+    paneId: initialPaneId,
+  }))
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   const [synchronized, setSynchronized] = useState(false)
   const [bulkHistogramImages, setBulkHistogramImages] =
     useState<BulkHistogramImageOption[] | null>(null)
@@ -111,6 +395,21 @@ export default function App() {
   const previousImagesRef = useRef<LoadedImage[]>([])
   const annotationHistogramExportersRef =
     useRef(new Map<string, AnnotationHistogramExporter>())
+
+  useEffect(() => {
+    const element = containerRef.current
+    if (!element) return
+    const updateSize = () => {
+      setContainerSize({
+        width: element.clientWidth,
+        height: element.clientHeight,
+      })
+    }
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   const setAnnotationHistogramExporter = useCallback(
     (paneId: string, exporter: AnnotationHistogramExporter | null) => {
@@ -141,11 +440,7 @@ export default function App() {
     previousImagesRef.current = currentImages
   }, [panes])
 
-  const setPaneImage = (
-    id: string,
-    image: LoadedImage | null,
-    opts?: { mirror?: boolean },
-  ) => {
+  const setPaneImage = (id: string, image: LoadedImage | null) => {
     setPanes((prev) =>
       prev.map((p) =>
         p.id === id
@@ -153,80 +448,55 @@ export default function App() {
               ...p,
               image,
               viewState: null,
-              // Mirror tag is only meaningful when there's actually an image.
-              isMirror: image ? !!opts?.mirror : false,
             }
           : p,
       ),
     )
   }
 
-  const splitRightOf = (id: string) => {
+  const splitPane = (id: string, direction: LayoutDirection) => {
     // Pre-allocate the id so we can focus the new (empty) pane — the natural
     // next step after splitting is to load something into it.
     const newId = makeId()
+    const splitId = makeSplitId()
     setPanes((prev) => {
       const idx = prev.findIndex((p) => p.id === id)
       if (idx === -1) return prev
       const next = [...prev]
-      const half = next[idx].flex / 2
-      next[idx] = { ...next[idx], flex: half }
       next.splice(idx + 1, 0, {
         id: newId,
         image: null,
         viewState: null,
-        flex: half,
-        isMirror: false,
       })
       return next
     })
+    setLayout((prev) =>
+      replacePaneWithSplit(prev, id, [newId], direction, splitId),
+    )
     setActivePaneId(newId)
   }
 
   // Mirror the given pane's image into a fresh pane immediately to its right.
-  // The new pane shares the same loader (isMirror tags it for the label) and
-  // starts at the source's current view so they line up before any pan/zoom.
+  // The new pane shares the same loader and starts at the source's current
+  // view so they line up before any pan/zoom.
   const mirrorPane = (id: string) => {
     const newId = makeId()
+    const splitId = makeSplitId()
     setPanes((prev) => {
       const idx = prev.findIndex((p) => p.id === id)
       if (idx === -1 || !prev[idx].image) return prev
       const src = prev[idx]
       const next = [...prev]
-      const half = src.flex / 2
-      next[idx] = { ...next[idx], flex: half }
       next.splice(idx + 1, 0, {
         id: newId,
         image: src.image,
         viewState: src.viewState,
-        flex: half,
-        isMirror: true,
       })
       return next
     })
-  }
-
-  // Drag-resize: pull `deltaPx` from pane[i+1] into pane[i]. Other panes hold
-  // their flex (and thus their relative width) since we keep left+right sum
-  // constant. Both clamped to MIN_FLEX so neither can be squashed to 0.
-  const resizeAtDivider = (i: number, deltaPx: number) => {
-    const width = containerRef.current?.clientWidth
-    if (!width) return
-    setPanes((prev) => {
-      if (i < 0 || i >= prev.length - 1) return prev
-      const total = prev.reduce((s, p) => s + p.flex, 0)
-      const deltaFlex = (deltaPx / width) * total
-      const sumLR = prev[i].flex + prev[i + 1].flex
-      const newLeft = Math.max(
-        MIN_FLEX,
-        Math.min(sumLR - MIN_FLEX, prev[i].flex + deltaFlex),
-      )
-      const newRight = sumLR - newLeft
-      const next = [...prev]
-      next[i] = { ...next[i], flex: newLeft }
-      next[i + 1] = { ...next[i + 1], flex: newRight }
-      return next
-    })
+    setLayout((prev) =>
+      replacePaneWithSplit(prev, id, [newId], 'row', splitId),
+    )
   }
 
   const closePane = (id: string) => {
@@ -256,10 +526,11 @@ export default function App() {
         setPanes((prev) => {
           const next = prev.filter((p) => p.id !== id)
           if (next.length <= 1) setSynchronized(false)
-          // Reset remaining panes to equal width — a lone pane fills, two split
-          // 50/50, etc. Without this, the closed pane's flex disappears and the
-          // surviving panes keep whatever uneven proportions they had.
-          return next.map((p) => ({ ...p, flex: 1 }))
+          return next
+        })
+        setLayout((prev) => {
+          const next = removePaneFromLayout(prev, id)
+          return next ? resetLayoutSizes(next) : prev
         })
       })
     })
@@ -275,6 +546,29 @@ export default function App() {
       ;[next[a], next[b]] = [next[b], next[a]]
       return next
     })
+    setLayout((prev) => swapLayoutPanes(prev, idA, idB))
+  }
+
+  const handlePaneDrop = (
+    sourceId: string,
+    targetId: string,
+    zone: PaneDropZone,
+  ) => {
+    if (sourceId === targetId) return
+    if (zone === 'center') {
+      swapPanes(sourceId, targetId)
+    } else {
+      const nextLayout = movePaneToEdge(
+        layout,
+        sourceId,
+        targetId,
+        zone,
+        makeSplitId(),
+      )
+      setLayout(nextLayout)
+      setPanes((current) => reorderPanesForLayout(current, nextLayout))
+    }
+    setActivePaneId(sourceId)
   }
 
   // When `synchronized` is on, broadcast the delta (Δtarget, Δzoom) from this
@@ -325,13 +619,21 @@ export default function App() {
     })
   }
 
-  // Load the first file into the origin pane and create N-1 sibling panes to
-  // its right for the remaining files. The origin's flex is sliced N-ways so
-  // the affected group sits at equal widths; unrelated panes are untouched.
-  const loadFilesIntoPanes = (originId: string, files: File[]) => {
+  // Center drops retain the existing replace behavior. Edge drops leave the
+  // target intact and create a sibling group in the indicated direction.
+  const loadFilesIntoPanes = (
+    originId: string,
+    files: File[],
+    zone: PaneDropZone = 'center',
+  ) => {
     if (files.length === 0) return
     const segmentationFiles = files.filter(isGeoJsonFile)
     const imageFiles = files.filter((file) => !isGeoJsonFile(file))
+    const edgeZone = zone === 'center' ? null : zone
+    const newPaneIds = (edgeZone ? imageFiles : imageFiles.slice(1)).map(() =>
+      makeId(),
+    )
+    const splitId = newPaneIds.length > 0 ? makeSplitId() : null
 
     setPanes((prev) => {
       const idx = prev.findIndex((p) => p.id === originId)
@@ -375,26 +677,51 @@ export default function App() {
       }
 
       const next = [...prev]
-      const slice = next[idx].flex / imageFiles.length
+      if (edgeZone) {
+        const inserted = imageFiles.map((file, index) => ({
+          id: newPaneIds[index],
+          image: null,
+          viewState: null,
+          pendingFile: toImageSource(file),
+          pendingSegmentationFile: segmentationForImage(file, index),
+        }))
+        const before = edgeZone === 'left' || edgeZone === 'top'
+        next.splice(before ? idx : idx + 1, 0, ...inserted)
+        return next
+      }
+
       next[idx] = {
         ...next[idx],
-        flex: slice,
         pendingFile: toImageSource(imageFiles[0]),
         pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
       }
       for (let i = 1; i < imageFiles.length; i++) {
         next.splice(idx + i, 0, {
-          id: makeId(),
+          id: newPaneIds[i - 1],
           image: null,
           viewState: null,
-          flex: slice,
           pendingFile: toImageSource(imageFiles[i]),
           pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
-          isMirror: false,
         })
       }
       return next
     })
+    if (splitId && edgeZone) {
+      const nextLayout = insertPanesAtEdge(
+        layout,
+        originId,
+        newPaneIds,
+        edgeZone,
+        splitId,
+      )
+      setLayout(nextLayout)
+      setPanes((current) => reorderPanesForLayout(current, nextLayout))
+      setActivePaneId(newPaneIds[0])
+    } else if (splitId) {
+      setLayout((current) =>
+        replacePaneWithSplit(current, originId, newPaneIds, 'row', splitId),
+      )
+    }
   }
 
   const clearPendingFile = (id: string) => {
@@ -540,7 +867,7 @@ export default function App() {
       flushSync(() => {
         setPanes((prev) =>
           prev.map((p) =>
-            p.id === target.id ? { ...p, image: null, viewState: null, isMirror: false } : p,
+            p.id === target.id ? { ...p, image: null, viewState: null } : p,
           ),
         )
       })
@@ -550,9 +877,13 @@ export default function App() {
       const target = activeOr()
       if (target) closePane(target.id)
     })
-    const offSplit = onMenuEvent('split', () => {
+    const offSplitRight = onMenuEvent('split-right', () => {
       const target = activeOr()
-      if (target) splitRightOf(target.id)
+      if (target) splitPane(target.id, 'row')
+    })
+    const offSplitBelow = onMenuEvent('split-below', () => {
+      const target = activeOr()
+      if (target) splitPane(target.id, 'column')
     })
     const offMirror = onMenuEvent('mirror', () => {
       const target = activeOr((p) => p.image !== null)
@@ -575,7 +906,8 @@ export default function App() {
       offSeg()
       offCloseImage()
       offClosePane()
-      offSplit()
+      offSplitRight()
+      offSplitBelow()
       offMirror()
       offMatch()
       offSync()
@@ -584,9 +916,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOr, openBulkHistogramDialog])
 
-  const resetPaneSizes = () => {
-    setPanes((prev) => prev.map((p) => ({ ...p, flex: 1 })))
-  }
+  const resetPaneSizes = () => setLayout((prev) => resetLayoutSizes(prev))
 
   const matchToFirst = () => {
     setPanes((prev) => {
@@ -608,43 +938,62 @@ export default function App() {
     reportSynchronized(synchronized)
   }, [synchronized])
 
-  // The source pane keeps the plain file name; only panes that received the
-  // image via the Mirror button get the "(mirrored)" tag.
   const labelFor = (slot: PaneSlot): string | null => {
-    if (!slot.image) return null
-    return slot.isMirror ? `${slot.image.fileName} (mirrored)` : slot.image.fileName
+    return slot.image?.fileName ?? null
   }
+
+  const geometry = useMemo(() => {
+    const paneRects = new Map<string, LayoutRect>()
+    const dividers: LayoutDivider[] = []
+    buildLayoutGeometry(
+      layout,
+      { x: 0, y: 0, ...containerSize },
+      paneRects,
+      dividers,
+    )
+    return { paneRects, dividers }
+  }, [containerSize, layout])
 
   return (
     <div
       ref={containerRef}
-      style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'row' }}
+      className="app-layout"
     >
-      {panes.map((slot, i) => {
+      {panes.map((slot) => {
+        const rect = geometry.paneRects.get(slot.id)
+        if (!rect) return null
         // Deduplicate by loader so mirrored copies don't show up as separate
         // "Mirror" buttons in the dropzone.
         const seen = new Set<unknown>()
         const others: LoadedImage[] = []
-        for (const p of panes) {
-          if (p.id === slot.id || !p.image) continue
-          if (seen.has(p.image.loader)) continue
-          seen.add(p.image.loader)
-          others.push(p.image)
+        for (const pane of panes) {
+          if (pane.id === slot.id || !pane.image) continue
+          if (seen.has(pane.image.loader)) continue
+          seen.add(pane.image.loader)
+          others.push(pane.image)
         }
-        // Copy-annotations targets aren't deduped by loader (unlike `others`, which
-        // feeds the Mirror buttons): a mirrored pane is a distinct view with
-        // its own annotation state, so it's a valid place to land copied annotations.
-        const canCopyRois = panes.some((p) => p.id !== slot.id && p.image)
+        const canCopyRois = panes.some(
+          (pane) => pane.id !== slot.id && pane.image,
+        )
         return (
-          <Fragment key={slot.id}>
+          <div
+            key={slot.id}
+            className="pane-position"
+            style={{
+              left: rect.x,
+              top: rect.y,
+              width: rect.width,
+              height: rect.height,
+            }}
+          >
             <Pane
               paneId={slot.id}
               paneLabel={labelFor(slot)}
               image={slot.image}
-              setImage={(img, opts) => setPaneImage(slot.id, img, opts)}
+              setImage={(img) => setPaneImage(slot.id, img)}
               otherPanes={others}
               viewState={slot.viewState}
-              flex={slot.flex}
+              flex={1}
               isActive={slot.id === activePaneId}
               showActive={panes.length > 1}
               onActivate={() => setActivePaneId(slot.id)}
@@ -652,27 +1001,64 @@ export default function App() {
               pendingSegmentationFile={slot.pendingSegmentationFile}
               pendingRois={slot.pendingRois}
               canCopyRois={canCopyRois}
-              onLoadFiles={(files) => loadFilesIntoPanes(slot.id, files)}
+              onLoadFiles={(files, zone) =>
+                loadFilesIntoPanes(slot.id, files, zone)
+              }
               onPendingFileConsumed={() => clearPendingFile(slot.id)}
-              onPendingSegmentationFileConsumed={() => clearPendingSegmentationFile(slot.id)}
+              onPendingSegmentationFileConsumed={() =>
+                clearPendingSegmentationFile(slot.id)
+              }
               onPendingRoisConsumed={() => clearPendingRois(slot.id)}
-              onCopyRoisToOtherPanes={(rois) => copyRoisToOtherPanes(slot.id, rois)}
-              onAnnotationHistogramExporterChange={setAnnotationHistogramExporter}
+              onCopyRoisToOtherPanes={(rois) =>
+                copyRoisToOtherPanes(slot.id, rois)
+              }
+              onAnnotationHistogramExporterChange={
+                setAnnotationHistogramExporter
+              }
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
-              onComputedViewState={(vs) => handleComputedViewState(slot.id, vs)}
-              onSplit={() => splitRightOf(slot.id)}
-              onSwap={(otherId) => swapPanes(slot.id, otherId)}
-              onClosePane={panes.length > 1 ? () => closePane(slot.id) : undefined}
+              onComputedViewState={(vs) =>
+                handleComputedViewState(slot.id, vs)
+              }
+              onSplitRight={() => splitPane(slot.id, 'row')}
+              onSplitBelow={() => splitPane(slot.id, 'column')}
+              onPaneDrop={(sourceId, zone) =>
+                handlePaneDrop(sourceId, slot.id, zone)
+              }
+              onClosePane={
+                panes.length > 1 ? () => closePane(slot.id) : undefined
+              }
             />
-            {i < panes.length - 1 && (
-              <Divider
-                onResize={(dx) => resizeAtDivider(i, dx)}
-                onReset={resetPaneSizes}
-              />
-            )}
-          </Fragment>
+          </div>
         )
       })}
+      {geometry.dividers.map((divider) => (
+        <div
+          key={divider.key}
+          className="pane-divider-position"
+          style={{
+            left: divider.x,
+            top: divider.y,
+            width: divider.width,
+            height: divider.height,
+          }}
+        >
+          <Divider
+            direction={divider.direction}
+            onResize={(deltaPx) => {
+              if (!divider.parentExtent) return
+              setLayout((prev) =>
+                resizeLayoutSplit(
+                  prev,
+                  divider.splitId,
+                  divider.dividerIndex,
+                  deltaPx / divider.parentExtent,
+                ),
+              )
+            }}
+            onReset={resetPaneSizes}
+          />
+        </div>
+      ))}
       {canLink && (
         <>
           <button

@@ -467,7 +467,12 @@ function buildMenu() {
       {
         label: "Split Right",
         accelerator: "CmdOrCtrl+\\",
-        click: () => win?.webContents.send("menu:split"),
+        click: () => win?.webContents.send("menu:split-right"),
+      },
+      {
+        label: "Split Below",
+        accelerator: "CmdOrCtrl+Shift+\\",
+        click: () => win?.webContents.send("menu:split-below"),
       },
       {
         label: "Mirror to New Pane",

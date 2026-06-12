@@ -13,17 +13,29 @@ html, body, #root {
   color: #eee;
 }
 
+.app-layout {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.pane-position,
+.pane-divider-position {
+  position: absolute;
+  overflow: hidden;
+}
+
+.pane-divider-position {
+  z-index: 25;
+}
+
 .pane {
   position: relative;
   flex: 1;
   height: 100%;
   min-width: 0;
   overflow: hidden;
-}
-
-.pane.reorder-target {
-  outline: 2px dashed #4ade80;
-  outline-offset: -4px;
 }
 
 .viewer-interaction-shell {
@@ -115,15 +127,22 @@ html, body, #root {
 }
 
 .pane-divider {
-  flex: 0 0 6px;
+  width: 100%;
   height: 100%;
   background: transparent;
   position: relative;
-  cursor: col-resize;
   z-index: 25;
 }
 
-.pane-divider::before {
+.pane-divider.row {
+  cursor: col-resize;
+}
+
+.pane-divider.column {
+  cursor: row-resize;
+}
+
+.pane-divider.row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -135,11 +154,70 @@ html, body, #root {
   transition: background 0.1s, width 0.1s;
 }
 
-.pane-divider:hover::before,
-.pane-divider:active::before {
+.pane-divider.column::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: #222;
+  transform: translateY(-0.5px);
+  transition: background 0.1s, height 0.1s;
+}
+
+.pane-divider.row:hover::before,
+.pane-divider.row:active::before {
   width: 2px;
   background: #4ade80;
   transform: translateX(-1px);
+}
+
+.pane-divider.column:hover::before,
+.pane-divider.column:active::before {
+  height: 2px;
+  background: #4ade80;
+  transform: translateY(-1px);
+}
+
+.pane-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.pane-drop-preview {
+  position: absolute;
+  margin: 5px;
+  border: 1px solid rgba(74, 222, 128, 0.9);
+  border-radius: 3px;
+  background: rgba(74, 222, 128, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 0 10px rgba(74, 222, 128, 0.12);
+}
+
+.pane-drop-preview.top {
+  inset: 0 0 50% 0;
+}
+
+.pane-drop-preview.right {
+  inset: 0 0 0 50%;
+}
+
+.pane-drop-preview.bottom {
+  inset: 50% 0 0 0;
+}
+
+.pane-drop-preview.left {
+  inset: 0 50% 0 0;
+}
+
+.pane-drop-preview.center {
+  inset: 0;
 }
 
 .pane-label {
