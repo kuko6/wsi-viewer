@@ -22,6 +22,7 @@ import {
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
 import { useImageProcessing } from '../hooks/useImageProcessing'
 import { usePaneAnnotations } from '../hooks/usePaneAnnotations'
+import { usePaneDragAndDrop } from '../hooks/usePaneDragAndDrop'
 import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
 import { usePaneMenu } from '../hooks/usePaneMenu'
 import { usePaneSegmentation } from '../hooks/usePaneSegmentation'
@@ -41,8 +42,6 @@ import { ThresholdModal } from './ThresholdModal'
 import { ExportViewDialog } from './ExportViewDialog'
 import { CopyAnnotationChannelsDialog } from './CopyAnnotationChannelsDialog'
 import type { PendingImageLoad } from '../lib/paneCommands'
-
-const PANE_DRAG_MIME = 'application/x-pane-id'
 
 export function Pane(props: {
   paneId: string
@@ -135,9 +134,6 @@ export function Pane(props: {
   // dropzone to flash — the gap should read as a normal load transition.
   const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState(false)
-  const [dropZone, setDropZone] = useState<PaneDropZone | null>(null)
-  const [isDragSource, setIsDragSource] = useState(false)
   const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
 
@@ -225,6 +221,20 @@ export function Pane(props: {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
+  const {
+    dragOver,
+    dropZone,
+    isDragSource,
+    onDragLeave,
+    onDragOver,
+    onDrop,
+    onLabelDragEnd,
+    onLabelDragStart,
+  } = usePaneDragAndDrop({
+    paneId,
+    onLoadFiles,
+    onPaneDrop,
+  })
 
   // toggleChannel reads the current visibility + loaded-slot sets through refs
   // so its identity stays stable for the memoized controls (no resubscribe per
@@ -948,78 +958,6 @@ export function Pane(props: {
   // in the controls. Counts visible channels, not loaded slots.
   const activeCount = channelsVisible.reduce((n, v) => (v ? n + 1 : n), 0)
   const hasImage = image !== null
-
-  const isPaneDrag = (e: React.DragEvent) =>
-    Array.from(e.dataTransfer.types).includes(PANE_DRAG_MIME)
-
-  const dropZoneAt = (e: React.DragEvent): PaneDropZone => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = (e.clientX - rect.left) / rect.width
-    const y = (e.clientY - rect.top) / rect.height
-    if (x >= 0.25 && x <= 0.75 && y >= 0.25 && y <= 0.75) return 'center'
-
-    const distances: [PaneDropZone, number][] = [
-      ['left', x],
-      ['right', 1 - x],
-      ['top', y],
-      ['bottom', 1 - y],
-    ]
-    distances.sort((a, b) => a[1] - b[1])
-    return distances[0][0]
-  }
-
-  const clearDropState = useCallback(() => {
-    setDragOver(false)
-    setDropZone(null)
-  }, [])
-
-  useEffect(() => {
-    window.addEventListener('dragend', clearDropState)
-    window.addEventListener('drop', clearDropState)
-    return () => {
-      window.removeEventListener('dragend', clearDropState)
-      window.removeEventListener('drop', clearDropState)
-    }
-  }, [clearDropState])
-
-  const onDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-    const paneDrag = isPaneDrag(e)
-    e.dataTransfer.dropEffect = paneDrag ? 'move' : 'copy'
-    if (paneDrag && isDragSource) {
-      clearDropState()
-      return
-    }
-    setDragOver(!paneDrag)
-    setDropZone(dropZoneAt(e))
-  }
-  const onDragLeave = (e: React.DragEvent) => {
-    // Ignore spurious leave events when transitioning to a child element.
-    if (e.currentTarget.contains(e.relatedTarget as Node)) return
-    clearDropState()
-  }
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const zone = dropZoneAt(e)
-    clearDropState()
-    const srcId = e.dataTransfer.getData(PANE_DRAG_MIME)
-    if (srcId) {
-      if (srcId !== paneId) onPaneDrop(srcId, zone)
-      return
-    }
-    const files = Array.from(e.dataTransfer?.files ?? [])
-    if (files.length > 0) onLoadFiles(files, zone)
-  }
-
-  const onLabelDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData(PANE_DRAG_MIME, paneId)
-    e.dataTransfer.effectAllowed = 'move'
-    setIsDragSource(true)
-  }
-  const onLabelDragEnd = () => {
-    setIsDragSource(false)
-    clearDropState()
-  }
 
   const selectedAnnotation = selectedAnnotationId
     ? annotations.find((annotation) => annotation.id === selectedAnnotationId) ?? null
