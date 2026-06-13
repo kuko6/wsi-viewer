@@ -121,9 +121,9 @@ App (multi-pane manager)
   and viewport controllers.
 - **`LowDprViewer.tsx`** drops below Viv's high-level components to `VivViewer`
   specifically to force `useDevicePixels={false}` (Viv hardcodes `true`, which
-  4×'s texture VRAM on Retina). It builds the image layer config, the
-  segmentation layers, and the annotation layers, and implements all
-  pointer/annotation interaction (drawing, vertex editing, right-button pan).
+  4×'s texture VRAM on Retina). It composes the image layer config with
+  `useViewerOverlayLayers`; pointer, selection, annotation editing, and
+  right-button pan state live in `useViewerInteraction`.
 
 ### The loader-wrapper pattern (downcast / morphology / threshold)
 
