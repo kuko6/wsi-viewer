@@ -19,19 +19,13 @@ import {
   histogramToCsv,
   type ChannelHistogram,
 } from '../lib/histogram'
-import {
-  exportViewSnapshot,
-  type SnapshotExportRequest,
-  type SnapshotLegend,
-  type SnapshotScale,
-} from '../lib/viewSnapshot'
-import { calculateViewScaleBar } from '../lib/viewScale'
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
 import { useImageProcessing } from '../hooks/useImageProcessing'
 import { usePaneAnnotations } from '../hooks/usePaneAnnotations'
 import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
 import { usePaneMenu } from '../hooks/usePaneMenu'
 import { usePaneSegmentation } from '../hooks/usePaneSegmentation'
+import { usePaneSnapshotExport } from '../hooks/usePaneSnapshotExport'
 import { useAnnotationMeasurements } from '../hooks/useAnnotationMeasurements'
 import {
   useSmartSegmentation,
@@ -135,15 +129,6 @@ export function Pane(props: {
   // Reset button in the histogram window can put a channel back to its first
   // good guess after the user has dragged the markers around.
   const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
-  const [pendingSnapshot, setPendingSnapshot] =
-    useState<SnapshotExportRequest | null>(null)
-  const [exportDialogScale, setExportDialogScale] =
-    useState<SnapshotScale | null>(null)
-
-  useEffect(() => {
-    setExportDialogScale(null)
-  }, [image])
-
   const [isLoading, setIsLoading] = useState(false)
   // True only during the brief teardown gap of an image *replace* (see
   // loadFile): the image is momentarily null but we don't want the empty-pane
@@ -292,8 +277,6 @@ export function Pane(props: {
     loadedChannels,
   })
 
-  const snapshotCapturingRef = useRef(false)
-
   useEffect(() => {
     const loadGeneration = loadGenerationRef
     return () => {
@@ -338,6 +321,25 @@ export function Pane(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialViewState])
+
+  const {
+    beginExport: beginSnapshotExport,
+    capturePending: capturePendingSnapshot,
+    closeDialog: closeSnapshotExportDialog,
+    dialogScale: exportDialogScale,
+    exportOverlaysVisible,
+    openDialog: openSnapshotExportDialog,
+  } = usePaneSnapshotExport({
+    image,
+    containerRef,
+    visibleChannelIndices,
+    colors,
+    grayscaleEnabled,
+    annotations,
+    selectedAnnotationId,
+    viewState,
+    initialViewState,
+  })
 
   // Force the image tiles to clear for one frame when the image identity
   // changes. Our viewer is a persistent mount (see LowDprViewer mount comment),
@@ -785,42 +787,6 @@ export function Pane(props: {
     },
   })
 
-  const snapshotLegend = useMemo<SnapshotLegend>(() => {
-    const sourceChannels = image?.metadata?.Pixels?.Channels ?? []
-    return {
-      imageName: image?.fileName ?? 'Image',
-      channels: visibleChannelIndices.map((channelIndex) => ({
-        name: sourceChannels[channelIndex]?.Name ?? `Channel ${channelIndex}`,
-        color: grayscaleEnabled
-          ? [255, 255, 255]
-          : colors[channelIndex] ?? [255, 255, 255],
-      })),
-      annotations: annotations.map((annotation) => ({
-        name: annotation.name,
-        // Selected annotations render with the viewer's yellow highlight
-        // instead of their stored annotation color.
-        color:
-          annotation.id === selectedAnnotationId
-            ? [255, 235, 0]
-            : annotation.color,
-      })),
-    }
-  }, [
-    colors,
-    grayscaleEnabled,
-    image,
-    annotations,
-    selectedAnnotationId,
-    visibleChannelIndices,
-  ])
-  const snapshotScaleBar = useMemo(
-    () => calculateViewScaleBar(
-      (viewState ?? initialViewState)?.zoom ?? 0,
-      image?.metadata,
-    ),
-    [image, initialViewState, viewState],
-  )
-
   // Restore a channel to its first-good-guess contrast window. In downcast
   // mode there's no "optimized" pre-image — the conversion baked the original
   // estimate at the moment of toggle — so we snap back to the full uint8
@@ -883,78 +849,13 @@ export function Pane(props: {
       openMorphology,
       openAnnotationHistogram: openAnnotationHistogramModal,
       openThresholding,
-      openViewExport: setExportDialogScale,
+      openViewExport: openSnapshotExportDialog,
       setAnnotationTool: setAnnotationToolActive,
       clearAnnotationSelection: () => setSelectedAnnotationId(null),
       toggleDowncast,
       undoAnnotationAction: undoLastAnnotationAction,
     },
   })
-
-  const beginSnapshotExport = useCallback(
-    (request: SnapshotExportRequest) => {
-      if (!image) return
-      setExportDialogScale(null)
-      if (!request.includeOverlays) {
-        setPendingSnapshot(request)
-        return
-      }
-      const canvas =
-        containerRef.current?.querySelector<HTMLCanvasElement>(
-          'canvas#deckgl-overlay',
-        )
-      if (!canvas) {
-        window.alert('The image view is not ready to export.')
-        return
-      }
-      void exportViewSnapshot(
-        canvas,
-        image.fileName,
-        request,
-        snapshotLegend,
-        snapshotScaleBar,
-      ).catch((error) => {
-        console.error('view snapshot export failed:', error)
-        window.alert(
-          error instanceof Error
-            ? error.message
-            : 'The image view could not be exported.',
-        )
-      })
-    },
-    [image, snapshotLegend, snapshotScaleBar],
-  )
-
-  const capturePendingSnapshot = useCallback(
-    (canvas: HTMLCanvasElement) => {
-      if (!pendingSnapshot || !image || snapshotCapturingRef.current) return
-      snapshotCapturingRef.current = true
-      // exportViewSnapshot copies the WebGL canvas into a separate 2D canvas
-      // before its first await. Restore overlays immediately after that copy
-      // instead of leaving the live viewer bare while the save dialog is open.
-      const exportPromise = exportViewSnapshot(
-        canvas,
-        image.fileName,
-        pendingSnapshot,
-        snapshotLegend,
-        snapshotScaleBar,
-      )
-      setPendingSnapshot(null)
-      void exportPromise
-        .catch((error) => {
-          console.error('view snapshot export failed:', error)
-          window.alert(
-            error instanceof Error
-              ? error.message
-              : 'The image view could not be exported.',
-          )
-        })
-        .finally(() => {
-          snapshotCapturingRef.current = false
-        })
-    },
-    [image, pendingSnapshot, snapshotLegend, snapshotScaleBar],
-  )
 
   // Cache for full-res histograms: keyed by channel index, scoped to the
   // current activeLoader. Cleared whenever the loader identity changes
@@ -1252,9 +1153,7 @@ export function Pane(props: {
           channelsVisible={activeVisible}
           selections={activeSelections}
           invertBackground={invertEnabled}
-          exportOverlaysVisible={
-            pendingSnapshot === null || pendingSnapshot.includeOverlays
-          }
+          exportOverlaysVisible={exportOverlaysVisible}
           height={dims.height}
           width={dims.width}
           initialViewState={initialViewState}
@@ -1417,7 +1316,7 @@ export function Pane(props: {
         <ExportViewDialog
           scale={exportDialogScale}
           onExport={beginSnapshotExport}
-          onClose={() => setExportDialogScale(null)}
+          onClose={closeSnapshotExportDialog}
         />
       )}
 
