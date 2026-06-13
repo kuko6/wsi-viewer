@@ -102,10 +102,12 @@ App (multi-pane manager)
      └─ Modals: HistogramModal, MorphologyModal, ThresholdModal
 ```
 
-- **`App.tsx`** owns the array of panes (`PaneSlot[]`), split/mirror/close,
-  drag-resize, drag-reorder, and pane "linking" (Match-to-First + delta-based
-  Synchronize Movement). Panes are keyed by a stable `id` so per-pane state
-  follows the pane through reorders. Files are routed to panes via one-shot
+- **`App.tsx`** owns the array of panes (`PaneSlot[]`), layout state,
+  split/mirror/close orchestration, and pane "linking" (Match-to-First +
+  delta-based Synchronize Movement). Pure pane-tree transforms, ordering,
+  resizing, and rectangle geometry live in `lib/paneLayout.ts`. Panes are
+  keyed by a stable `id` so per-pane state follows the pane through reorders.
+  Files are routed to panes via one-shot
   `pendingFile` / `pendingSegmentationFile` / `pendingAnnotations` slots that the pane
   consumes on mount/change and then clears.
 - **`Pane.tsx`** coordinates the per-image domains and delegates their state
