@@ -17,13 +17,13 @@ const SHIFTED_TOOL_SHORTCUTS: Record<string, ActiveAnnotationTool> = {
 }
 
 type PaneKeyboardShortcutActions = {
-  clearRoiSelection: () => void
-  copyRoisToPanes: () => void
-  deleteRoi: (roiId: string) => void
+  clearAnnotationSelection: () => void
+  copyAnnotationsToPanes: () => void
+  deleteAnnotation: (annotationId: string) => void
   openCopyPaneAnnotations: () => void
   openCopySelectedAnnotation: () => void
   setAnnotationTool: (tool: ActiveAnnotationTool | null) => void
-  undoRoiAction: () => void
+  undoAnnotationAction: () => void
 }
 
 type UsePaneKeyboardShortcutsArgs = {
@@ -31,12 +31,12 @@ type UsePaneKeyboardShortcutsArgs = {
   hasImage: boolean
   hasOpenCopyDialog: boolean
   annotationTool: ActiveAnnotationTool | null
-  selectedRoiId: string | null
+  selectedAnnotationId: string | null
   hasPickedSegmentation: boolean
-  hasRois: boolean
+  hasAnnotations: boolean
   hasChannels: boolean
   hasVisibleChannels: boolean
-  canCopyRoisToPanes: boolean
+  canCopyAnnotationsToPanes: boolean
   actions: PaneKeyboardShortcutActions
 }
 
@@ -56,41 +56,41 @@ export function usePaneKeyboardShortcuts({
   hasImage,
   hasOpenCopyDialog,
   annotationTool,
-  selectedRoiId,
+  selectedAnnotationId,
   hasPickedSegmentation,
-  hasRois,
+  hasAnnotations,
   hasChannels,
   hasVisibleChannels,
-  canCopyRoisToPanes,
+  canCopyAnnotationsToPanes,
   actions,
 }: UsePaneKeyboardShortcutsArgs) {
   const currentRef = useRef({
     actions,
     annotationTool,
-    canCopyRoisToPanes,
+    canCopyAnnotationsToPanes,
     hasChannels,
     hasImage,
     hasOpenCopyDialog,
     hasPickedSegmentation,
-    hasRois,
+    hasAnnotations,
     hasVisibleChannels,
     isActive,
-    selectedRoiId,
+    selectedAnnotationId,
   })
 
   useLayoutEffect(() => {
     currentRef.current = {
       actions,
       annotationTool,
-      canCopyRoisToPanes,
+      canCopyAnnotationsToPanes,
       hasChannels,
       hasImage,
       hasOpenCopyDialog,
       hasPickedSegmentation,
-      hasRois,
+      hasAnnotations,
       hasVisibleChannels,
       isActive,
-      selectedRoiId,
+      selectedAnnotationId,
     }
   })
 
@@ -106,7 +106,7 @@ export function usePaneKeyboardShortcuts({
 
       if (command && !event.shiftKey && key === 'z') {
         event.preventDefault()
-        current.actions.undoRoiAction()
+        current.actions.undoAnnotationAction()
         return
       }
 
@@ -114,12 +114,12 @@ export function usePaneKeyboardShortcuts({
         // A selected annotation has first priority. With no annotation or
         // segmentation selection, copy every annotation in the active pane.
         // Otherwise leave normal OS copy (for example text selection) alone.
-        if (current.selectedRoiId && current.hasVisibleChannels) {
+        if (current.selectedAnnotationId && current.hasVisibleChannels) {
           event.preventDefault()
           current.actions.openCopySelectedAnnotation()
         } else if (
           !current.hasPickedSegmentation &&
-          current.hasRois &&
+          current.hasAnnotations &&
           current.hasChannels
         ) {
           event.preventDefault()
@@ -129,7 +129,7 @@ export function usePaneKeyboardShortcuts({
       }
 
       if (command && event.shiftKey && !event.altKey && key === 'c') {
-        if (current.selectedRoiId && current.hasVisibleChannels) {
+        if (current.selectedAnnotationId && current.hasVisibleChannels) {
           event.preventDefault()
           current.actions.openCopySelectedAnnotation()
         }
@@ -137,9 +137,9 @@ export function usePaneKeyboardShortcuts({
       }
 
       if (command && !event.shiftKey && event.altKey && key === 'c') {
-        if (current.hasRois && current.canCopyRoisToPanes) {
+        if (current.hasAnnotations && current.canCopyAnnotationsToPanes) {
           event.preventDefault()
-          current.actions.copyRoisToPanes()
+          current.actions.copyAnnotationsToPanes()
         }
         return
       }
@@ -166,10 +166,10 @@ export function usePaneKeyboardShortcuts({
         event.shiftKey &&
         !event.altKey &&
         event.key === 'Delete' &&
-        current.selectedRoiId
+        current.selectedAnnotationId
       ) {
         event.preventDefault()
-        current.actions.deleteRoi(current.selectedRoiId)
+        current.actions.deleteAnnotation(current.selectedAnnotationId)
         return
       }
 
@@ -177,10 +177,10 @@ export function usePaneKeyboardShortcuts({
 
       if (
         (event.key === 'Delete' || event.key === 'Backspace') &&
-        current.selectedRoiId
+        current.selectedAnnotationId
       ) {
         event.preventDefault()
-        current.actions.deleteRoi(current.selectedRoiId)
+        current.actions.deleteAnnotation(current.selectedAnnotationId)
         return
       }
 
@@ -199,9 +199,9 @@ export function usePaneKeyboardShortcuts({
         current.actions.setAnnotationTool(null)
         return
       }
-      if (current.selectedRoiId) {
+      if (current.selectedAnnotationId) {
         event.preventDefault()
-        current.actions.clearRoiSelection()
+        current.actions.clearAnnotationSelection()
       }
     }
 

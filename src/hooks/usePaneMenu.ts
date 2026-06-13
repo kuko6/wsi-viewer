@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type {
   ActiveAnnotationTool,
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedImage,
   PickedSegmentation,
 } from '../types'
@@ -16,20 +16,20 @@ type PaneMenuActions = {
   closeImage: () => void
   closePane: () => void
   closeSegmentation: () => void
-  copyRoisToPanes: () => void
-  deleteRoi: (roiId: string) => void
+  copyAnnotationsToPanes: () => void
+  deleteAnnotation: (annotationId: string) => void
   exportAnnotations: () => void
   openCopyImageHistograms: () => void
   openCopySelectedHistogram: () => void
   openImageHistogram: (channelIndex: number) => void
   openMorphology: () => void
-  openRoiHistogram: (roiId: string, channelIndex: number) => void
+  openAnnotationHistogram: (annotationId: string, channelIndex: number) => void
   openThresholding: () => void
   openViewExport: (scale: SnapshotScale) => void
   setAnnotationTool: (tool: ActiveAnnotationTool | null) => void
-  clearRoiSelection: () => void
+  clearAnnotationSelection: () => void
   toggleDowncast: () => void
-  undoRoiAction: () => void
+  undoAnnotationAction: () => void
 }
 
 type UsePaneMenuArgs = {
@@ -41,11 +41,11 @@ type UsePaneMenuArgs = {
   canDowncast: boolean
   canClosePane: boolean
   annotationTool: ActiveAnnotationTool | null
-  rois: FreehandRoiAnnotation[]
-  selectedRoiId: string | null
+  annotations: ImageAnnotation[]
+  selectedAnnotationId: string | null
   pickedSegmentation: PickedSegmentation | null
-  canCopyRoisToPanes: boolean
-  canUndoRoiAction: boolean
+  canCopyAnnotationsToPanes: boolean
+  canUndoAnnotationAction: boolean
   visibleChannelIndices: number[]
   channelCount: number
   actions: PaneMenuActions
@@ -60,41 +60,41 @@ export function usePaneMenu({
   canDowncast,
   canClosePane,
   annotationTool,
-  rois,
-  selectedRoiId,
+  annotations,
+  selectedAnnotationId,
   pickedSegmentation,
-  canCopyRoisToPanes,
-  canUndoRoiAction,
+  canCopyAnnotationsToPanes,
+  canUndoAnnotationAction,
   visibleChannelIndices,
   channelCount,
   actions,
 }: UsePaneMenuArgs) {
-  const lastSelectedRoiChannelsRef = useRef<
+  const lastSelectedAnnotationChannelsRef = useRef<
     { channelIndex: number; channelName: string }[]
   >([])
 
-  const selectedRoiChannels = useMemo(() => {
-    const roi = selectedRoiId
-      ? rois.find((candidate) => candidate.id === selectedRoiId)
+  const selectedAnnotationChannels = useMemo(() => {
+    const annotation = selectedAnnotationId
+      ? annotations.find((candidate) => candidate.id === selectedAnnotationId)
       : null
-    if (!roi) {
-      lastSelectedRoiChannelsRef.current = []
-      return lastSelectedRoiChannelsRef.current
+    if (!annotation) {
+      lastSelectedAnnotationChannelsRef.current = []
+      return lastSelectedAnnotationChannelsRef.current
     }
     // Retain the prior channel set while geometry edits recompute
     // quantification. Avoiding [] -> channels flicker prevents native-menu
     // rebuilds on every vertex-drag frame.
-    if (roi.quantification.status !== 'complete') {
-      return lastSelectedRoiChannelsRef.current
+    if (annotation.quantification.status !== 'complete') {
+      return lastSelectedAnnotationChannelsRef.current
     }
-    lastSelectedRoiChannelsRef.current = roi.quantification.channels.map(
+    lastSelectedAnnotationChannelsRef.current = annotation.quantification.channels.map(
       (channel) => ({
         channelIndex: channel.channelIndex,
         channelName: channel.channelName,
       }),
     )
-    return lastSelectedRoiChannelsRef.current
-  }, [rois, selectedRoiId])
+    return lastSelectedAnnotationChannelsRef.current
+  }, [annotations, selectedAnnotationId])
 
   const imageChannels = useMemo(() => {
     if (!image) return []
@@ -114,25 +114,25 @@ export function usePaneMenu({
       canDowncast,
       annotationTool,
       freehandMode: annotationTool === 'freehand',
-      hasRois: rois.length > 0,
-      hasSelectedRoi: selectedRoiId !== null,
-      canCopyRoisToPanes,
-      canUndoRoiAction,
-      canCopySelectedRoiHistogram:
+      hasAnnotations: annotations.length > 0,
+      hasSelectedAnnotation: selectedAnnotationId !== null,
+      canCopyAnnotationsToPanes,
+      canUndoAnnotationAction,
+      canCopySelectedAnnotationHistogram:
         image !== null &&
-        selectedRoiId !== null &&
+        selectedAnnotationId !== null &&
         visibleChannelIndices.length > 0,
       canCopyImageAnnotationHistograms:
         image !== null &&
-        rois.length > 0 &&
-        selectedRoiId === null &&
+        annotations.length > 0 &&
+        selectedAnnotationId === null &&
         pickedSegmentation === null &&
         channelCount > 0,
       canCopyAllAnnotationHistograms:
         image !== null &&
-        rois.length > 0 &&
+        annotations.length > 0 &&
         visibleChannelIndices.length > 0,
-      selectedRoiChannels,
+      selectedAnnotationChannels,
       imageChannels,
     })
     return () => {
@@ -140,9 +140,9 @@ export function usePaneMenu({
     }
   }, [
     annotationTool,
-    canCopyRoisToPanes,
+    canCopyAnnotationsToPanes,
     canDowncast,
-    canUndoRoiAction,
+    canUndoAnnotationAction,
     channelCount,
     downcastEnabled,
     hasSegmentation,
@@ -150,9 +150,9 @@ export function usePaneMenu({
     imageChannels,
     paneId,
     pickedSegmentation,
-    rois.length,
-    selectedRoiChannels,
-    selectedRoiId,
+    annotations.length,
+    selectedAnnotationChannels,
+    selectedAnnotationId,
     visibleChannelIndices.length,
   ])
 
@@ -162,10 +162,10 @@ export function usePaneMenu({
     canDowncast,
     downcastEnabled,
     hasImage: image !== null,
-    hasRois: rois.length > 0,
+    hasAnnotations: annotations.length > 0,
     hasSegmentation,
     isActive,
-    selectedRoiId,
+    selectedAnnotationId,
   })
   useLayoutEffect(() => {
     currentRef.current = {
@@ -174,10 +174,10 @@ export function usePaneMenu({
       canDowncast,
       downcastEnabled,
       hasImage: image !== null,
-      hasRois: rois.length > 0,
+      hasAnnotations: annotations.length > 0,
       hasSegmentation,
       isActive,
-      selectedRoiId,
+      selectedAnnotationId,
     }
   })
 
@@ -237,20 +237,20 @@ export function usePaneMenu({
         current.actions.setAnnotationTool(enabled ? 'freehand' : null)
       }
     })
-    const offUndo = onMenuEvent('undo-roi-action', () => {
-      if (active()) currentRef.current.actions.undoRoiAction()
+    const offUndo = onMenuEvent('undo-annotation-action', () => {
+      if (active()) currentRef.current.actions.undoAnnotationAction()
     })
-    const offDelete = onMenuEvent('delete-selected-roi', () => {
+    const offDelete = onMenuEvent('delete-selected-annotation', () => {
       const current = currentRef.current
-      if (active() && current.selectedRoiId) {
-        current.actions.deleteRoi(current.selectedRoiId)
+      if (active() && current.selectedAnnotationId) {
+        current.actions.deleteAnnotation(current.selectedAnnotationId)
       }
     })
-    const offClearSelection = onMenuEvent('clear-roi-selection', () => {
-      if (active()) currentRef.current.actions.clearRoiSelection()
+    const offClearSelection = onMenuEvent('clear-annotation-selection', () => {
+      if (active()) currentRef.current.actions.clearAnnotationSelection()
     })
     const offCopyHistogram = onMenuEvent(
-      'copy-selected-roi-histogram',
+      'copy-selected-annotation-histogram',
       () => {
         if (active()) {
           currentRef.current.actions.openCopySelectedHistogram()
@@ -261,32 +261,32 @@ export function usePaneMenu({
       'copy-image-annotation-histograms',
       () => {
         const current = currentRef.current
-        if (active() && current.hasRois) {
+        if (active() && current.hasAnnotations) {
           current.actions.openCopyImageHistograms()
         }
       },
     )
-    const offRoiHistogram = onMenuEvent(
-      'open-selected-roi-channel-histogram',
+    const offAnnotationHistogram = onMenuEvent(
+      'open-selected-annotation-channel-histogram',
       (channelIndex) => {
         const current = currentRef.current
-        if (active() && current.selectedRoiId) {
-          current.actions.openRoiHistogram(
-            current.selectedRoiId,
+        if (active() && current.selectedAnnotationId) {
+          current.actions.openAnnotationHistogram(
+            current.selectedAnnotationId,
             channelIndex,
           )
         }
       },
     )
-    const offCopyToPanes = onMenuEvent('copy-rois-to-panes', () => {
+    const offCopyToPanes = onMenuEvent('copy-annotations-to-panes', () => {
       const current = currentRef.current
-      if (active() && current.hasRois) {
-        current.actions.copyRoisToPanes()
+      if (active() && current.hasAnnotations) {
+        current.actions.copyAnnotationsToPanes()
       }
     })
     const offExport = onMenuEvent('export-annotations', () => {
       const current = currentRef.current
-      if (active() && current.hasRois) {
+      if (active() && current.hasAnnotations) {
         current.actions.exportAnnotations()
       }
     })
@@ -312,7 +312,7 @@ export function usePaneMenu({
       offClearSelection()
       offCopyHistogram()
       offCopyImageHistograms()
-      offRoiHistogram()
+      offAnnotationHistogram()
       offCopyToPanes()
       offExport()
       offExportView()

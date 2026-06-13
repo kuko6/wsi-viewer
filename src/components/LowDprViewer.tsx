@@ -25,7 +25,7 @@ import type {
   AnnotationFillMode,
   AnnotationPoint,
   AnnotationTool,
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedSegmentation,
   PickedSegmentation,
   SegmentationColorMode,
@@ -40,7 +40,7 @@ import {
   makeSegmentationColorAccessor,
 } from '../lib/geojson'
 import { InvertColorExtension } from '../lib/invert'
-import { isPointInAnnotationPolygon } from '../lib/roiQuantification'
+import { isPointInAnnotationPolygon } from '../lib/annotationQuantification'
 import { calculateViewScaleBar } from '../lib/viewScale'
 import { physicalPixelSizeMicrons } from '../lib/physicalUnits'
 
@@ -69,10 +69,10 @@ const HIGHLIGHT_RGB: [number, number, number] = [255, 235, 0]
 const HIGHLIGHT_LINE_ALPHA = 255
 const HIGHLIGHT_FILL_ALPHA = 90
 const HIGHLIGHT_LINE_WIDTH = 2.5
-const ROI_LINE_ALPHA = 230
-const ROI_FILL_ALPHA = 45
-const ROI_SELECTED_FILL_ALPHA = 70
-const ROI_DRAFT_COLOR: [number, number, number, number] = [255, 255, 255, 230]
+const ANNOTATION_LINE_ALPHA = 230
+const ANNOTATION_FILL_ALPHA = 45
+const ANNOTATION_SELECTED_FILL_ALPHA = 70
+const ANNOTATION_DRAFT_COLOR: [number, number, number, number] = [255, 255, 255, 230]
 
 type ManualPanState = {
   pointerId: number
@@ -81,7 +81,7 @@ type ManualPanState = {
   viewState: any
 }
 
-type RoiFeature = {
+type AnnotationFeature = {
   type: 'Feature'
   geometry: {
     type: 'Polygon'
@@ -94,8 +94,8 @@ type RoiFeature = {
   }
 }
 
-type RoiVertexHandle = {
-  roiId: string
+type AnnotationVertexHandle = {
+  annotationId: string
   index: number
   position: AnnotationPoint
   color: [number, number, number]
@@ -199,9 +199,9 @@ function makeRectanglePointsFromDraggedCorner(
   return next
 }
 
-function editableRoiTool(roi: FreehandRoiAnnotation | null | undefined): AnnotationTool | null {
-  if (!roi) return null
-  const tool = roi.tool ?? 'freehand'
+function editableAnnotationTool(annotation: ImageAnnotation | null | undefined): AnnotationTool | null {
+  if (!annotation) return null
+  const tool = annotation.tool ?? 'freehand'
   return tool === 'freehand' || tool === 'polygon' || tool === 'rectangle' ? tool : null
 }
 
@@ -296,19 +296,19 @@ export function LowDprViewer(props: {
   segmentationFillMode: SegmentationFillMode
   segmentationOpacity: number
   pickedSegmentation: PickedSegmentation | null
-  rois: FreehandRoiAnnotation[]
-  selectedRoiId: string | null
+  annotations: ImageAnnotation[]
+  selectedAnnotationId: string | null
   annotationFillMode: AnnotationFillMode
   annotationTool: ActiveAnnotationTool | null
   smartSegmentationBusy: boolean
   onViewportLoad?: () => void
   onViewStateChange?: (args: { viewState: object }) => void
   onPickFeature?: (picked: PickedSegmentation | null) => void
-  onCreateRoi?: (points: AnnotationPoint[], tool: AnnotationTool) => void
+  onCreateAnnotation?: (points: AnnotationPoint[], tool: AnnotationTool) => void
   onSmartSegment?: (point: AnnotationPoint) => void
-  onUpdateRoiPoints?: (id: string, points: AnnotationPoint[]) => void
-  onCommitRoiEdit?: (previous: FreehandRoiAnnotation) => void
-  onSelectRoi?: (id: string | null) => void
+  onUpdateAnnotationPoints?: (id: string, points: AnnotationPoint[]) => void
+  onCommitAnnotationEdit?: (previous: ImageAnnotation) => void
+  onSelectAnnotation?: (id: string | null) => void
   onAfterRender?: (canvas: HTMLCanvasElement) => void
 }) {
   const {
@@ -319,11 +319,11 @@ export function LowDprViewer(props: {
     onViewStateChange,
     annotationTool,
     loader,
-    onCreateRoi,
+    onCreateAnnotation,
     onSmartSegment,
     smartSegmentationBusy,
-    onUpdateRoiPoints,
-    onCommitRoiEdit,
+    onUpdateAnnotationPoints,
+    onCommitAnnotationEdit,
   } = props
   const annotationMode = annotationTool !== null
   const extensions = useMemo(
@@ -387,10 +387,10 @@ export function LowDprViewer(props: {
   const drawingRef = useRef(false)
   const manualPanRef = useRef<ManualPanState | null>(null)
   const editingHandleRef = useRef<{
-    roiId: string
+    annotationId: string
     index: number
     tool: AnnotationTool
-    previous: FreehandRoiAnnotation
+    previous: ImageAnnotation
   } | null>(null)
 
   useEffect(() => {
@@ -507,10 +507,10 @@ export function LowDprViewer(props: {
         annotationTool &&
         annotationTool !== 'smart'
       ) {
-        onCreateRoi?.(completed, annotationTool)
+        onCreateAnnotation?.(completed, annotationTool)
       }
     },
-    [annotationTool, appendDraftPoint, onCreateRoi],
+    [annotationTool, appendDraftPoint, onCreateAnnotation],
   )
 
   const finishPolygonDraft = useCallback(() => {
@@ -518,8 +518,8 @@ export function LowDprViewer(props: {
     const completed = draftRef.current
     draftRef.current = []
     setDraftPoints([])
-    onCreateRoi?.(completed, 'polygon')
-  }, [onCreateRoi])
+    onCreateAnnotation?.(completed, 'polygon')
+  }, [onCreateAnnotation])
 
   useEffect(() => {
     if (annotationTool !== 'polygon') return
@@ -539,39 +539,39 @@ export function LowDprViewer(props: {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [annotationTool, finishPolygonDraft])
 
-  const selectedEditableRoi = useMemo(() => {
-    if (!props.selectedRoiId) return null
-    const roi = props.rois.find((candidate) => candidate.id === props.selectedRoiId)
-    return editableRoiTool(roi) ? roi : null
-  }, [props.rois, props.selectedRoiId])
+  const selectedEditableAnnotation = useMemo(() => {
+    if (!props.selectedAnnotationId) return null
+    const annotation = props.annotations.find((candidate) => candidate.id === props.selectedAnnotationId)
+    return editableAnnotationTool(annotation) ? annotation : null
+  }, [props.annotations, props.selectedAnnotationId])
 
-  const vertexHandles = useMemo<RoiVertexHandle[]>(() => {
-    const tool = editableRoiTool(selectedEditableRoi)
-    if (!selectedEditableRoi || !tool) return []
-    const handles: RoiVertexHandle[] = selectedEditableRoi.points.map((position, index) => ({
-      roiId: selectedEditableRoi.id,
+  const vertexHandles = useMemo<AnnotationVertexHandle[]>(() => {
+    const tool = editableAnnotationTool(selectedEditableAnnotation)
+    if (!selectedEditableAnnotation || !tool) return []
+    const handles: AnnotationVertexHandle[] = selectedEditableAnnotation.points.map((position, index) => ({
+      annotationId: selectedEditableAnnotation.id,
       index,
       position,
-      color: selectedEditableRoi.color,
+      color: selectedEditableAnnotation.color,
       tool,
       kind: 'vertex',
     }))
     if (tool === 'freehand' || tool === 'polygon') {
-      for (let i = 0; i < selectedEditableRoi.points.length; i++) {
-        const current = selectedEditableRoi.points[i]
-        const next = selectedEditableRoi.points[(i + 1) % selectedEditableRoi.points.length]
+      for (let i = 0; i < selectedEditableAnnotation.points.length; i++) {
+        const current = selectedEditableAnnotation.points[i]
+        const next = selectedEditableAnnotation.points[(i + 1) % selectedEditableAnnotation.points.length]
         handles.push({
-          roiId: selectedEditableRoi.id,
+          annotationId: selectedEditableAnnotation.id,
           index: i + 1,
           position: [(current[0] + next[0]) / 2, (current[1] + next[1]) / 2],
-          color: selectedEditableRoi.color,
+          color: selectedEditableAnnotation.color,
           tool,
           kind: 'insert',
         })
       }
     }
     return handles
-  }, [selectedEditableRoi])
+  }, [selectedEditableAnnotation])
 
   const panBlockedByVertexHandles = vertexHandles.length > 0 || hoveringVertexHandle
   useEffect(() => {
@@ -593,43 +593,43 @@ export function LowDprViewer(props: {
 
   const updateDraggedHandle = useCallback(
     (
-      handle: RoiVertexHandle,
+      handle: AnnotationVertexHandle,
       coordinate?: number[] | null,
       srcEvent?: Event,
     ) => {
       const point = validPoint(coordinate)
       if (!point) return
-      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
-      if (!roi) return
+      const annotation = props.annotations.find((candidate) => candidate.id === handle.annotationId)
+      if (!annotation) return
       if (handle.kind === 'insert') {
-        const insertAt = Math.min(Math.max(handle.index, 0), roi.points.length)
+        const insertAt = Math.min(Math.max(handle.index, 0), annotation.points.length)
         const next = [
-          ...roi.points.slice(0, insertAt),
+          ...annotation.points.slice(0, insertAt),
           point,
-          ...roi.points.slice(insertAt),
+          ...annotation.points.slice(insertAt),
         ]
-        onUpdateRoiPoints?.(handle.roiId, next)
+        onUpdateAnnotationPoints?.(handle.annotationId, next)
         return
       }
       const next =
         handle.tool === 'rectangle'
           ? makeRectanglePointsFromDraggedCorner(
-              roi.points,
+              annotation.points,
               handle.index,
               point,
               !!(srcEvent && 'shiftKey' in srcEvent && srcEvent.shiftKey),
             )
-          : roi.points.map((p, i) =>
+          : annotation.points.map((p, i) =>
               i === handle.index ? point : ([p[0], p[1]] as AnnotationPoint),
             )
-      if (next.length >= 3) onUpdateRoiPoints?.(handle.roiId, next)
+      if (next.length >= 3) onUpdateAnnotationPoints?.(handle.annotationId, next)
     },
-    [onUpdateRoiPoints, props.rois],
+    [onUpdateAnnotationPoints, props.annotations],
   )
 
   const handleVertexDragStart = useCallback(
     (
-      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      info: { object?: AnnotationVertexHandle; coordinate?: number[] | null },
       event: { srcEvent?: Event },
     ) => {
       const handle = info.object
@@ -644,29 +644,29 @@ export function LowDprViewer(props: {
       ) {
         return false
       }
-      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
-      if (!roi) return false
+      const annotation = props.annotations.find((candidate) => candidate.id === handle.annotationId)
+      if (!annotation) return false
       event.srcEvent?.preventDefault()
       event.srcEvent?.stopPropagation()
       setHoveringVertexHandle(true)
       editingHandleRef.current = {
-        roiId: handle.roiId,
+        annotationId: handle.annotationId,
         index: handle.index,
         tool: handle.tool,
         previous: {
-          ...roi,
-          points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+          ...annotation,
+          points: annotation.points.map((p) => [p[0], p[1]] as AnnotationPoint),
         },
       }
       updateDraggedHandle(handle, info.coordinate ?? handle.position, event.srcEvent)
       return true
     },
-    [props.rois, updateDraggedHandle],
+    [props.annotations, updateDraggedHandle],
   )
 
   const handleVertexDrag = useCallback(
     (
-      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      info: { object?: AnnotationVertexHandle; coordinate?: number[] | null },
       event: { srcEvent?: Event },
     ) => {
       const handle = info.object
@@ -688,68 +688,68 @@ export function LowDprViewer(props: {
   )
 
   const handleVertexDragEnd = useCallback(
-    (_info: { object?: RoiVertexHandle }, event: { srcEvent?: Event }) => {
+    (_info: { object?: AnnotationVertexHandle }, event: { srcEvent?: Event }) => {
       const edit = editingHandleRef.current
       if (!edit) return false
       event.srcEvent?.preventDefault()
       event.srcEvent?.stopPropagation()
       editingHandleRef.current = null
       setHoveringVertexHandle(false)
-      onCommitRoiEdit?.(edit.previous)
+      onCommitAnnotationEdit?.(edit.previous)
       return true
     },
-    [onCommitRoiEdit],
+    [onCommitAnnotationEdit],
   )
 
   const handleVertexClick = useCallback(
     (
-      info: { object?: RoiVertexHandle; coordinate?: number[] | null },
+      info: { object?: AnnotationVertexHandle; coordinate?: number[] | null },
       event: { srcEvent?: Event },
     ) => {
       const handle = info.object
       if (!handle) return false
       if (isRightButtonEvent(event.srcEvent)) return false
-      const roi = props.rois.find((candidate) => candidate.id === handle.roiId)
-      if (!roi) return false
+      const annotation = props.annotations.find((candidate) => candidate.id === handle.annotationId)
+      if (!annotation) return false
       const srcEvent = event.srcEvent
       const altKey = !!(srcEvent && 'altKey' in srcEvent && srcEvent.altKey)
       if (handle.kind === 'vertex') {
         if (
           !altKey ||
           (handle.tool !== 'freehand' && handle.tool !== 'polygon') ||
-          roi.points.length <= 3
+          annotation.points.length <= 3
         ) {
           return false
         }
         event.srcEvent?.preventDefault()
         event.srcEvent?.stopPropagation()
-        onUpdateRoiPoints?.(
-          handle.roiId,
-          roi.points.filter((_point, index) => index !== handle.index),
+        onUpdateAnnotationPoints?.(
+          handle.annotationId,
+          annotation.points.filter((_point, index) => index !== handle.index),
         )
-        onCommitRoiEdit?.({
-          ...roi,
-          points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+        onCommitAnnotationEdit?.({
+          ...annotation,
+          points: annotation.points.map((p) => [p[0], p[1]] as AnnotationPoint),
         })
         return true
       }
       if (handle.kind !== 'insert') return false
       const point = validPoint(info.coordinate) ?? handle.position
-      const insertAt = Math.min(Math.max(handle.index, 0), roi.points.length)
+      const insertAt = Math.min(Math.max(handle.index, 0), annotation.points.length)
       event.srcEvent?.preventDefault()
       event.srcEvent?.stopPropagation()
-      onUpdateRoiPoints?.(handle.roiId, [
-        ...roi.points.slice(0, insertAt),
+      onUpdateAnnotationPoints?.(handle.annotationId, [
+        ...annotation.points.slice(0, insertAt),
         point,
-        ...roi.points.slice(insertAt),
+        ...annotation.points.slice(insertAt),
       ])
-      onCommitRoiEdit?.({
-        ...roi,
-        points: roi.points.map((p) => [p[0], p[1]] as AnnotationPoint),
+      onCommitAnnotationEdit?.({
+        ...annotation,
+        points: annotation.points.map((p) => [p[0], p[1]] as AnnotationPoint),
       })
       return true
     },
-    [onCommitRoiEdit, onUpdateRoiPoints, props.rois],
+    [onCommitAnnotationEdit, onUpdateAnnotationPoints, props.annotations],
   )
   const layerConfig = {
     loader: props.loader ?? BLANK_LOADER,
@@ -1071,16 +1071,16 @@ export function LowDprViewer(props: {
   const annotationLayers = useMemo(() => {
     if (!props.loader) return []
     const layers: Layer[] = []
-    if (props.rois.length > 0) {
-      const features: RoiFeature[] = props.rois.map((roi) => {
-        const ring = [...roi.points, roi.points[0]]
+    if (props.annotations.length > 0) {
+      const features: AnnotationFeature[] = props.annotations.map((annotation) => {
+        const ring = [...annotation.points, annotation.points[0]]
         return {
           type: 'Feature',
           geometry: { type: 'Polygon', coordinates: [ring] },
           properties: {
-            id: roi.id,
-            color: roi.color,
-            selected: roi.id === props.selectedRoiId,
+            id: annotation.id,
+            color: annotation.color,
+            selected: annotation.id === props.selectedAnnotationId,
           },
         }
       })
@@ -1091,7 +1091,7 @@ export function LowDprViewer(props: {
       const annotationsFilled = props.annotationFillMode === 'filled'
       layers.push(
         new GeoJsonLayer({
-          id: `geojson-freehand-rois-#${DETAIL_VIEW_ID}#`,
+          id: `geojson-freehand-annotations-#${DETAIL_VIEW_ID}#`,
           data: features as never,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
@@ -1099,25 +1099,25 @@ export function LowDprViewer(props: {
           filled: annotationsFilled,
           lineWidthUnits: 'pixels',
           lineWidthMinPixels: 1,
-          getLineWidth: ((feature: RoiFeature) =>
+          getLineWidth: ((feature: AnnotationFeature) =>
             feature.properties.selected ? 2.5 : 1.5) as never,
-          getLineColor: ((feature: RoiFeature) => {
+          getLineColor: ((feature: AnnotationFeature) => {
             const color = feature.properties.color as [number, number, number]
             return feature.properties.selected
               ? [...HIGHLIGHT_RGB, HIGHLIGHT_LINE_ALPHA]
-              : [...color, ROI_LINE_ALPHA]
+              : [...color, ANNOTATION_LINE_ALPHA]
           }) as never,
-          getFillColor: ((feature: RoiFeature) => {
+          getFillColor: ((feature: AnnotationFeature) => {
             const color = feature.properties.color as [number, number, number]
             return [
               ...color,
-              feature.properties.selected ? ROI_SELECTED_FILL_ALPHA : ROI_FILL_ALPHA,
+              feature.properties.selected ? ANNOTATION_SELECTED_FILL_ALPHA : ANNOTATION_FILL_ALPHA,
             ]
           }) as never,
           updateTriggers: {
-            getLineWidth: props.selectedRoiId,
-            getLineColor: props.selectedRoiId,
-            getFillColor: props.selectedRoiId,
+            getLineWidth: props.selectedAnnotationId,
+            getLineColor: props.selectedAnnotationId,
+            getFillColor: props.selectedAnnotationId,
           },
           parameters: {
             depthCompare: 'always',
@@ -1128,8 +1128,8 @@ export function LowDprViewer(props: {
     }
     if (vertexHandles.length > 0) {
       layers.push(
-        new ScatterplotLayer<RoiVertexHandle>({
-          id: `scatterplot-roi-vertex-handles-#${DETAIL_VIEW_ID}#`,
+        new ScatterplotLayer<AnnotationVertexHandle>({
+          id: `scatterplot-annotation-vertex-handles-#${DETAIL_VIEW_ID}#`,
           data: vertexHandles,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: true,
@@ -1171,7 +1171,7 @@ export function LowDprViewer(props: {
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           getPath: (d) => d.path,
-          getColor: ROI_DRAFT_COLOR,
+          getColor: ANNOTATION_DRAFT_COLOR,
           getWidth: 2,
           widthUnits: 'pixels',
           parameters: {
@@ -1195,7 +1195,7 @@ export function LowDprViewer(props: {
           filled: true,
           lineWidthUnits: 'pixels',
           lineWidthMinPixels: 1.5,
-          getLineColor: ROI_DRAFT_COLOR,
+          getLineColor: ANNOTATION_DRAFT_COLOR,
           getFillColor: [20, 20, 20, 230],
           parameters: {
             depthCompare: 'always',
@@ -1207,8 +1207,8 @@ export function LowDprViewer(props: {
     return layers
   }, [
     props.loader,
-    props.rois,
-    props.selectedRoiId,
+    props.annotations,
+    props.selectedAnnotationId,
     props.annotationFillMode,
     draftPoints,
     annotationTool,
@@ -1273,11 +1273,11 @@ export function LowDprViewer(props: {
     if (annotationTool) return undefined
     const seg = props.segmentation
     const onPickFeature = props.onPickFeature
-    const onSelectRoi = props.onSelectRoi
-    const hasSelectableRois = props.rois.length > 0 && !!onSelectRoi
+    const onSelectAnnotation = props.onSelectAnnotation
+    const hasSelectableAnnotations = props.annotations.length > 0 && !!onSelectAnnotation
     const hasSelectableSegmentation =
       !!seg && !!onPickFeature && props.segmentationVisible
-    if (!hasSelectableRois && !hasSelectableSegmentation) return undefined
+    if (!hasSelectableAnnotations && !hasSelectableSegmentation) return undefined
     const mode = props.segmentationMode
     return (
       info: { coordinate?: number[] | null },
@@ -1288,16 +1288,16 @@ export function LowDprViewer(props: {
       if (!c) return
       const x = c[0]
       const y = c[1]
-      if (hasSelectableRois && onSelectRoi) {
-        for (let i = props.rois.length - 1; i >= 0; i--) {
-          const roi = props.rois[i]
-          if (isPointInAnnotationPolygon(x, y, roi.points)) {
-            onSelectRoi(roi.id)
+      if (hasSelectableAnnotations && onSelectAnnotation) {
+        for (let i = props.annotations.length - 1; i >= 0; i--) {
+          const annotation = props.annotations[i]
+          if (isPointInAnnotationPolygon(x, y, annotation.points)) {
+            onSelectAnnotation(annotation.id)
             onPickFeature?.(null)
             return
           }
         }
-        if (props.selectedRoiId) onSelectRoi(null)
+        if (props.selectedAnnotationId) onSelectAnnotation(null)
       }
       if (!seg || !onPickFeature || !props.segmentationVisible) return
       // Prefer nucleus when it's visible — it sits inside the cell, so a click
@@ -1341,9 +1341,9 @@ export function LowDprViewer(props: {
     props.segmentationMode,
     props.segmentationVisible,
     props.onPickFeature,
-    props.rois,
-    props.selectedRoiId,
-    props.onSelectRoi,
+    props.annotations,
+    props.selectedAnnotationId,
+    props.onSelectAnnotation,
     onSmartSegment,
     smartSegmentationBusy,
     annotationTool,

@@ -18,7 +18,7 @@ export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
 export type ActiveAnnotationTool = AnnotationTool | 'smart'
 export type SmartSegmentationMode = 'nucleus' | 'cluster'
 
-// Whether manual ROI annotations render as just an outline or as a translucent
+// Whether manual annotations render as just an outline or as a translucent
 // filled polygon (still with an outline). Mirrors SegmentationFillMode but kept
 // separate so the two overlays can be toggled independently.
 export type AnnotationFillMode = 'outline' | 'filled'
@@ -33,7 +33,7 @@ export type SmartSegmentationProvenance = {
   cropAttempts: number
 }
 
-export type RoiBoundingBox = {
+export type AnnotationBoundingBox = {
   minX: number
   minY: number
   maxX: number
@@ -42,15 +42,15 @@ export type RoiBoundingBox = {
   height: number
 }
 
-export type RoiGeometryStats = {
+export type AnnotationGeometryStats = {
   area: number
   perimeter: number
-  bbox: RoiBoundingBox
+  bbox: AnnotationBoundingBox
   vertexCount: number
   pixelCount: number
 }
 
-export type RoiChannelStats = {
+export type AnnotationChannelStats = {
   channelIndex: number
   channelName: string
   count: number
@@ -60,7 +60,7 @@ export type RoiChannelStats = {
   median: number
 }
 
-export type RoiQuantification =
+export type AnnotationQuantification =
   | {
       status: 'pending' | 'running'
       visibleChannels: number[]
@@ -68,8 +68,8 @@ export type RoiQuantification =
   | {
       status: 'complete'
       visibleChannels: number[]
-      geometry: RoiGeometryStats
-      channels: RoiChannelStats[]
+      geometry: AnnotationGeometryStats
+      channels: AnnotationChannelStats[]
       elapsedMs: number
     }
   | {
@@ -78,14 +78,14 @@ export type RoiQuantification =
       error: string
     }
 
-export type FreehandRoiAnnotation = {
+export type ImageAnnotation = {
   id: string
   name: string
   tool?: AnnotationTool
   points: AnnotationPoint[]
   color: [number, number, number]
   createdAt: number
-  quantification: RoiQuantification
+  quantification: AnnotationQuantification
   smartSegmentation?: SmartSegmentationProvenance
 }
 

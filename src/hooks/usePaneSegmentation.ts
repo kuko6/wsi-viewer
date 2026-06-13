@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedImage,
   LoadedSegmentation,
   PickedSegmentation,
@@ -30,7 +30,7 @@ type UsePaneSegmentationArgs = {
   isImageLoading: boolean
   replacingImage: boolean
   onPendingSourceConsumed: () => void
-  onImportRois: (rois: FreehandRoiAnnotation[]) => void
+  onImportAnnotations: (annotations: ImageAnnotation[]) => void
 }
 
 export function usePaneSegmentation({
@@ -39,7 +39,7 @@ export function usePaneSegmentation({
   isImageLoading,
   replacingImage,
   onPendingSourceConsumed,
-  onImportRois,
+  onImportAnnotations,
 }: UsePaneSegmentationArgs) {
   const [segmentation, setSegmentation] = useState<LoadedSegmentation | null>(null)
   const [visible, setVisible] = useState(true)
@@ -150,8 +150,8 @@ export function usePaneSegmentation({
         }
 
         const { annotations, segmentations } = partitionGeoJsonFeatures(data)
-        const importedRois = annotationsFromGeoJson(annotations)
-        if (importedRois.length > 0) onImportRois(importedRois)
+        const importedAnnotations = annotationsFromGeoJson(annotations)
+        if (importedAnnotations.length > 0) onImportAnnotations(importedAnnotations)
 
         if (segmentations.length > 0) {
           const loaded = buildGeoJsonSegmentation(
@@ -177,7 +177,7 @@ export function usePaneSegmentation({
           setPicked(null)
         }
 
-        if (importedRois.length === 0 && segmentations.length === 0) {
+        if (importedAnnotations.length === 0 && segmentations.length === 0) {
           throw new Error('GeoJSON contains no supported polygon features')
         }
       } catch (loadError) {
@@ -192,7 +192,7 @@ export function usePaneSegmentation({
         if (generation === generationRef.current) setLoading(false)
       }
     },
-    [onImportRois],
+    [onImportAnnotations],
   )
 
   // A GeoJSON paired with an image replacement is held until that exact

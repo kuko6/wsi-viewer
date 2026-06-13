@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FreehandRoiAnnotation } from '../types'
+import type { ImageAnnotation } from '../types'
 
 function formatMetric(value: number, maximumFractionDigits = 1): string {
   if (!Number.isFinite(value)) return 'n/a'
@@ -18,31 +18,31 @@ function formatPixelValue(value: number): string {
 // per-channel stats and Copy/Expand actions. Mirrors SegmentationInspector
 // (the cell/nucleus inspector) so a selected annotation reads the same way a picked
 // cell does, rather than being buried in the sidebar.
-export function RoiInspector(props: {
-  roi: FreehandRoiAnnotation
+export function AnnotationInspector(props: {
+  annotation: ImageAnnotation
   onClose: () => void
   onRename: (id: string, name: string) => void
-  onCopyRoiHistogram: (
+  onCopyAnnotationHistogram: (
     id: string,
     channelIndex: number,
     onProgress?: (frac: number) => void,
     signal?: AbortSignal,
   ) => Promise<void>
-  onExpandRoiHistogram: (id: string, channelIndex: number) => void
+  onExpandAnnotationHistogram: (id: string, channelIndex: number) => void
 }) {
-  const { roi, onClose, onRename, onCopyRoiHistogram, onExpandRoiHistogram } =
+  const { annotation, onClose, onRename, onCopyAnnotationHistogram, onExpandAnnotationHistogram } =
     props
-  const quantification = roi.quantification
+  const quantification = annotation.quantification
 
   // Commit an inline name edit: trim, ignore no-ops, and revert empty/whitespace
-  // back to the current name. The input is uncontrolled and keyed by roi.id (see
+  // back to the current name. The input is uncontrolled and keyed by annotation.id (see
   // below), so it re-seeds from defaultValue whenever the selected annotation changes.
   const commitName = (input: HTMLInputElement) => {
     const trimmed = input.value.trim()
-    if (trimmed && trimmed !== roi.name) {
-      onRename(roi.id, trimmed)
+    if (trimmed && trimmed !== annotation.name) {
+      onRename(annotation.id, trimmed)
     } else {
-      input.value = roi.name
+      input.value = annotation.name
     }
   }
   const [copyingKey, setCopyingKey] = useState<string | null>(null)
@@ -50,17 +50,17 @@ export function RoiInspector(props: {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const copyAbortRef = useRef<AbortController | null>(null)
 
-  const copyRoiChannel = async (channelIndex: number) => {
+  const copyAnnotationChannel = async (channelIndex: number) => {
     if (copyingKey) return
     const controller = new AbortController()
     copyAbortRef.current = controller
-    const key = `${roi.id}:${channelIndex}`
+    const key = `${annotation.id}:${channelIndex}`
     setCopyingKey(key)
     setCopyProgress(0)
     setCopiedKey(null)
     try {
-      await onCopyRoiHistogram(
-        roi.id,
+      await onCopyAnnotationHistogram(
+        annotation.id,
         channelIndex,
         (frac) => setCopyProgress(frac),
         controller.signal,
@@ -85,27 +85,27 @@ export function RoiInspector(props: {
       copyAbortRef.current?.abort()
       copyAbortRef.current = null
     }
-  }, [roi.id])
+  }, [annotation.id])
 
   return (
-    <div className="seg-inspector roi-inspector">
+    <div className="seg-inspector annotation-inspector">
       <div className="seg-inspector-header">
         <span
-          className="roi-swatch"
+          className="annotation-swatch"
           style={{
-            background: `rgb(${roi.color[0]}, ${roi.color[1]}, ${roi.color[2]})`,
+            background: `rgb(${annotation.color[0]}, ${annotation.color[1]}, ${annotation.color[2]})`,
           }}
         />
         <input
-          key={roi.id}
-          className="roi-inspector-name"
-          defaultValue={roi.name}
+          key={annotation.id}
+          className="annotation-inspector-name"
+          defaultValue={annotation.name}
           onBlur={(e) => commitName(e.currentTarget)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.currentTarget.blur()
             } else if (e.key === 'Escape') {
-              e.currentTarget.value = roi.name
+              e.currentTarget.value = annotation.name
               e.currentTarget.blur()
             }
           }}
@@ -140,7 +140,7 @@ export function RoiInspector(props: {
           >
             Measured from original source pixels
           </div>
-          <div className="roi-stats-grid">
+          <div className="annotation-stats-grid">
             <span>Area</span>
             <strong>{formatMetric(quantification.geometry.area)} px²</strong>
             <span>Perimeter</span>
@@ -162,13 +162,13 @@ export function RoiInspector(props: {
             <div className="annotations-empty">No visible channels</div>
           ) : (
             <>
-              <div className="roi-channel-actions">
+              <div className="annotation-channel-actions">
                 {quantification.channels.map((channel) => {
-                  const actionKey = `${roi.id}:${channel.channelIndex}`
+                  const actionKey = `${annotation.id}:${channel.channelIndex}`
                   return (
                     <div
                       key={channel.channelIndex}
-                      className="roi-channel-action-row"
+                      className="annotation-channel-action-row"
                     >
                       <span title={channel.channelName}>
                         {channel.channelName}
@@ -177,7 +177,7 @@ export function RoiInspector(props: {
                         type="button"
                         className="btn btn-compact"
                         disabled={copyingKey !== null}
-                        onClick={() => copyRoiChannel(channel.channelIndex)}
+                        onClick={() => copyAnnotationChannel(channel.channelIndex)}
                       >
                         {copyingKey === actionKey && copyProgress !== null
                           ? `${Math.round(copyProgress * 100)}%`
@@ -189,7 +189,7 @@ export function RoiInspector(props: {
                         type="button"
                         className="btn btn-compact"
                         onClick={() =>
-                          onExpandRoiHistogram(roi.id, channel.channelIndex)
+                          onExpandAnnotationHistogram(annotation.id, channel.channelIndex)
                         }
                       >
                         Expand
@@ -198,8 +198,8 @@ export function RoiInspector(props: {
                   )
                 })}
               </div>
-              <div className="roi-channel-stats">
-                <div className="roi-channel-header">
+              <div className="annotation-channel-stats">
+                <div className="annotation-channel-header">
                   <span>Channel</span>
                   <span>Min</span>
                   <span>Max</span>
@@ -207,7 +207,7 @@ export function RoiInspector(props: {
                   <span>Median</span>
                 </div>
                 {quantification.channels.map((channel) => (
-                  <div key={channel.channelIndex} className="roi-channel-row">
+                  <div key={channel.channelIndex} className="annotation-channel-row">
                     <span title={channel.channelName}>{channel.channelName}</span>
                     <span>{formatPixelValue(channel.min)}</span>
                     <span>{formatPixelValue(channel.max)}</span>

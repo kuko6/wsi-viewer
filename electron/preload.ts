@@ -1,15 +1,15 @@
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 
 const RECEIVE_CHANNELS = new Set([
-  'menu:clear-roi-selection',
+  'menu:clear-annotation-selection',
   'menu:close-image',
   'menu:close-pane',
   'menu:close-segmentation',
   'menu:copy-all-annotation-histograms',
   'menu:copy-image-annotation-histograms',
-  'menu:copy-rois-to-panes',
-  'menu:copy-selected-roi-histogram',
-  'menu:delete-selected-roi',
+  'menu:copy-annotations-to-panes',
+  'menu:copy-selected-annotation-histogram',
+  'menu:delete-selected-annotation',
   'menu:export-annotations',
   'menu:export-view-options',
   'menu:match-to-first',
@@ -18,7 +18,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:open-channel-histogram',
   'menu:open-image',
   'menu:open-segmentation',
-  'menu:open-selected-roi-channel-histogram',
+  'menu:open-selected-annotation-channel-histogram',
   'menu:set-annotation-tool',
   'menu:set-freehand-mode',
   'menu:set-type',
@@ -26,7 +26,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:split-right',
   'menu:thresholding',
   'menu:toggle-sync',
-  'menu:undo-roi-action',
+  'menu:undo-annotation-action',
   'smart-segmentation:status',
 ])
 

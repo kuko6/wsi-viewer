@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pane } from './components/Pane'
 import type {
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedImage,
   PaneDropZone,
 } from './types'
@@ -36,8 +36,8 @@ import type { PendingImageLoad } from './lib/paneCommands'
 // carried inside the same command so it cannot load against the outgoing image
 // during an asynchronous replacement. `pendingSegmentationFile` is reserved
 // for standalone GeoJSON loads onto the current image.
-// `pendingRois` is the same one-shot pattern for annotations copied here from another
-// pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
+// `pendingAnnotations` is the same one-shot pattern for annotations copied here from another
+// pane (see copyAnnotationsToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
 type PaneSlot = {
   id: string
@@ -45,7 +45,7 @@ type PaneSlot = {
   viewState: any | null
   pendingImageLoad?: PendingImageLoad
   pendingSegmentationFile?: SegmentationSource
-  pendingRois?: FreehandRoiAnnotation[]
+  pendingAnnotations?: ImageAnnotation[]
 }
 
 type LayoutDirection = 'row' | 'column'
@@ -731,23 +731,23 @@ export default function App() {
   // Copy the source pane's annotations onto every other pane that has an image. The
   // annotations are carried in image-pixel coordinates, so this assumes the panes show
   // the same tissue (e.g. different treatments registered to the same frame) —
-  // the whole point of the feature. Each target consumes `pendingRois`, clones
+  // the whole point of the feature. Each target consumes `pendingAnnotations`, clones
   // the shapes with fresh ids, and re-quantifies them against its own channels.
-  const copyRoisToOtherPanes = (
+  const copyAnnotationsToOtherPanes = (
     sourceId: string,
-    rois: FreehandRoiAnnotation[],
+    annotations: ImageAnnotation[],
   ) => {
-    if (rois.length === 0) return
+    if (annotations.length === 0) return
     setPanes((prev) =>
       prev.map((p) =>
-        p.id !== sourceId && p.image ? { ...p, pendingRois: rois } : p,
+        p.id !== sourceId && p.image ? { ...p, pendingAnnotations: annotations } : p,
       ),
     )
   }
 
-  const clearPendingRois = (id: string) => {
+  const clearPendingAnnotations = (id: string) => {
     setPanes((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, pendingRois: undefined } : p)),
+      prev.map((p) => (p.id === id ? { ...p, pendingAnnotations: undefined } : p)),
     )
   }
 
@@ -808,7 +808,7 @@ export default function App() {
     selection: Map<string, number[]>,
   ) => {
     const groups = []
-    // Run pane exporters sequentially: each one already walks every ROI tile,
+    // Run pane exporters sequentially: each one already walks every annotation tile,
     // and parallelizing all panes can create a large burst of tile buffers.
     for (const pane of panesRef.current) {
       const exporter = annotationHistogramExportersRef.current.get(pane.id)
@@ -946,7 +946,7 @@ export default function App() {
           seen.add(pane.image.loader)
           others.push(pane.image)
         }
-        const canCopyRois = panes.some(
+        const canCopyAnnotations = panes.some(
           (pane) => pane.id !== slot.id && pane.image,
         )
         return (
@@ -973,8 +973,8 @@ export default function App() {
               onActivate={() => setActivePaneId(slot.id)}
               pendingImageLoad={slot.pendingImageLoad}
               pendingSegmentationFile={slot.pendingSegmentationFile}
-              pendingRois={slot.pendingRois}
-              canCopyRois={canCopyRois}
+              pendingAnnotations={slot.pendingAnnotations}
+              canCopyAnnotations={canCopyAnnotations}
               onLoadFiles={(files, zone) =>
                 loadFilesIntoPanes(slot.id, files, zone)
               }
@@ -984,9 +984,9 @@ export default function App() {
               onPendingSegmentationFileConsumed={() =>
                 clearPendingSegmentationFile(slot.id)
               }
-              onPendingRoisConsumed={() => clearPendingRois(slot.id)}
-              onCopyRoisToOtherPanes={(rois) =>
-                copyRoisToOtherPanes(slot.id, rois)
+              onPendingAnnotationsConsumed={() => clearPendingAnnotations(slot.id)}
+              onCopyAnnotationsToOtherPanes={(annotations) =>
+                copyAnnotationsToOtherPanes(slot.id, annotations)
               }
               onAnnotationHistogramExporterChange={
                 setAnnotationHistogramExporter

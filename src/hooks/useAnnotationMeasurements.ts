@@ -7,61 +7,61 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react'
-import type { FreehandRoiAnnotation, LoadedImage } from '../types'
+import type { ImageAnnotation, LoadedImage } from '../types'
 import { getDomainMax } from '../lib/contrast'
 import {
   histogramToCsv,
   type ChannelHistogram,
 } from '../lib/histogram'
 import {
-  computeRoiHistogramForChannel,
-  quantifyFreehandRoi,
-} from '../lib/roiQuantification'
+  computeAnnotationHistogramForChannel,
+  quantifyAnnotation,
+} from '../lib/annotationQuantification'
 import {
   allAnnotationHistogramsToTsv,
   type AnnotationHistogramExporter,
   type AnnotationHistogramGroup,
 } from '../lib/allAnnotationHistograms'
 
-export type RoiHistogramModalState = {
-  roiId: string
+export type AnnotationHistogramModalState = {
+  annotationId: string
   channelIndex: number
 }
 
-type UseRoiMeasurementsArgs = {
+type UseAnnotationMeasurementsArgs = {
   paneId: string
   image: LoadedImage | null
-  rois: FreehandRoiAnnotation[]
-  setRois: Dispatch<SetStateAction<FreehandRoiAnnotation[]>>
+  annotations: ImageAnnotation[]
+  setAnnotations: Dispatch<SetStateAction<ImageAnnotation[]>>
   visibleChannelIndices: number[]
   channelCount: number
   selectionCount: number
-  roiHistogramModal: RoiHistogramModalState | null
+  annotationHistogramModal: AnnotationHistogramModalState | null
   onAnnotationHistogramExporterChange: (
     paneId: string,
     exporter: AnnotationHistogramExporter | null,
   ) => void
 }
 
-export function useRoiMeasurements({
+export function useAnnotationMeasurements({
   paneId,
   image,
-  rois,
-  setRois,
+  annotations,
+  setAnnotations,
   visibleChannelIndices,
   channelCount,
   selectionCount,
-  roiHistogramModal,
+  annotationHistogramModal,
   onAnnotationHistogramExporterChange,
-}: UseRoiMeasurementsArgs) {
-  const roisRef = useRef(rois)
+}: UseAnnotationMeasurementsArgs) {
+  const annotationsRef = useRef(annotations)
   const visibleChannelIndicesRef = useRef(visibleChannelIndices)
   const selectionCountRef = useRef(selectionCount)
-  roisRef.current = rois
+  annotationsRef.current = annotations
   visibleChannelIndicesRef.current = visibleChannelIndices
   selectionCountRef.current = selectionCount
 
-  const [roiModalHistogram, setRoiModalHistogram] =
+  const [annotationModalHistogram, setAnnotationModalHistogram] =
     useState<ChannelHistogram | null>(null)
 
   // Measurements are scientific data, not view exports. Always read the
@@ -77,29 +77,29 @@ export function useRoiMeasurements({
     )
   const visibleChannelSignature = visibleChannelIndices.join(',')
 
-  const roiGeometrySignature = useMemo(
+  const annotationGeometrySignature = useMemo(
     () =>
-      rois
-        .map((roi) =>
-          `${roi.id}:${roi.points
+      annotations
+        .map((annotation) =>
+          `${annotation.id}:${annotation.points
             .map((point) => `${point[0].toFixed(3)},${point[1].toFixed(3)}`)
             .join(';')}`,
         )
         .join('|'),
-    [rois],
+    [annotations],
   )
 
-  const roiHistogramSignature = useMemo(() => {
-    if (!roiHistogramModal) return ''
-    const roi = rois.find(({ id }) => id === roiHistogramModal.roiId)
-    if (!roi) return ''
-    return `${roi.id}:${roiHistogramModal.channelIndex}:${roi.points
+  const annotationHistogramSignature = useMemo(() => {
+    if (!annotationHistogramModal) return ''
+    const annotation = annotations.find(({ id }) => id === annotationHistogramModal.annotationId)
+    if (!annotation) return ''
+    return `${annotation.id}:${annotationHistogramModal.channelIndex}:${annotation.points
       .map((point) => `${point[0].toFixed(3)},${point[1].toFixed(3)}`)
       .join(';')}`
-  }, [roiHistogramModal, rois])
+  }, [annotationHistogramModal, annotations])
 
   useEffect(() => {
-    const annotations = roisRef.current
+    const annotations = annotationsRef.current
     if (!image || !measurementLoader || annotations.length === 0) return
 
     const controller = new AbortController()
@@ -114,28 +114,28 @@ export function useRoiMeasurements({
       image.metadata?.Pixels?.Type ??
       ((image.loader[0] as { dtype?: string } | undefined)?.dtype ?? undefined)
 
-    setRois((current) =>
-      current.map((roi) => ({
-        ...roi,
+    setAnnotations((current) =>
+      current.map((annotation) => ({
+        ...annotation,
         quantification: { status: 'running', visibleChannels },
       })),
     )
 
     ;(async () => {
-      for (const roi of annotations) {
+      for (const sourceAnnotation of annotations) {
         try {
-          const result = await quantifyFreehandRoi({
+          const result = await quantifyAnnotation({
             loader: measurementLoader,
-            points: roi.points,
+            points: sourceAnnotation.points,
             visibleChannels,
             channelNames,
             pixelType,
             signal: controller.signal,
           })
           if (controller.signal.aborted) return
-          setRois((current) =>
+          setAnnotations((current) =>
             current.map((annotation) =>
-              annotation.id === roi.id
+              annotation.id === sourceAnnotation.id
                 ? {
                     ...annotation,
                     quantification: {
@@ -151,9 +151,9 @@ export function useRoiMeasurements({
           )
         } catch (error) {
           if (controller.signal.aborted) return
-          setRois((current) =>
+          setAnnotations((current) =>
             current.map((annotation) =>
-              annotation.id === roi.id
+              annotation.id === sourceAnnotation.id
                 ? {
                     ...annotation,
                     quantification: {
@@ -180,37 +180,37 @@ export function useRoiMeasurements({
   }, [
     image,
     measurementLoader,
-    roiGeometrySignature,
-    setRois,
+    annotationGeometrySignature,
+    setAnnotations,
     visibleChannelSignature,
   ])
 
   useEffect(() => {
-    if (!image || !measurementLoader || !roiHistogramModal) {
-      setRoiModalHistogram(null)
+    if (!image || !measurementLoader || !annotationHistogramModal) {
+      setAnnotationModalHistogram(null)
       return
     }
-    const roi = roisRef.current.find(
-      ({ id }) => id === roiHistogramModal.roiId,
+    const annotation = annotationsRef.current.find(
+      ({ id }) => id === annotationHistogramModal.annotationId,
     )
-    if (!roi) {
-      setRoiModalHistogram(null)
+    if (!annotation) {
+      setAnnotationModalHistogram(null)
       return
     }
 
     const controller = new AbortController()
-    setRoiModalHistogram(null)
-    computeRoiHistogramForChannel({
+    setAnnotationModalHistogram(null)
+    computeAnnotationHistogramForChannel({
       loader: measurementLoader,
-      points: roi.points,
-      channelIndex: roiHistogramModal.channelIndex,
+      points: annotation.points,
+      channelIndex: annotationHistogramModal.channelIndex,
       domainMax: measurementDomainMax,
       binCount: 256,
       integerDomain: measurementIntegerValues,
       signal: controller.signal,
     })
       .then((histogram) => {
-        if (!controller.signal.aborted) setRoiModalHistogram(histogram)
+        if (!controller.signal.aborted) setAnnotationModalHistogram(histogram)
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
@@ -226,29 +226,29 @@ export function useRoiMeasurements({
     measurementDomainMax,
     measurementIntegerValues,
     measurementLoader,
-    roiHistogramModal,
-    roiHistogramSignature,
+    annotationHistogramModal,
+    annotationHistogramSignature,
   ])
 
-  const clearRoiModalHistogram = useCallback(() => {
-    setRoiModalHistogram(null)
+  const clearAnnotationModalHistogram = useCallback(() => {
+    setAnnotationModalHistogram(null)
   }, [])
 
-  const copySelectedRoiHistogramCsv = useCallback(async (
-    roiId: string,
+  const copySelectedAnnotationHistogramCsv = useCallback(async (
+    annotationId: string,
     channelIndices: number[],
   ) => {
     if (!image || !measurementLoader) return
-    const roi = roisRef.current.find(({ id }) => id === roiId)
-    if (!roi || channelIndices.length === 0) return
+    const annotation = annotationsRef.current.find(({ id }) => id === annotationId)
+    if (!annotation || channelIndices.length === 0) return
 
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
     const histograms: ChannelHistogram[] = []
     for (const channelIndex of channelIndices) {
       histograms.push(
-        await computeRoiHistogramForChannel({
+        await computeAnnotationHistogramForChannel({
           loader: measurementLoader,
-          points: roi.points,
+          points: annotation.points,
           channelIndex,
           domainMax: measurementDomainMax,
           binCount: 256,
@@ -267,7 +267,7 @@ export function useRoiMeasurements({
     const integerWidth = Number.isInteger(width)
     const lines = [[
       image.fileName,
-      ...names.map((name) => `${roi.name} (${name})`),
+      ...names.map((name) => `${annotation.name} (${name})`),
     ].join('\t')]
     for (let index = 0; index < first.binCount; index++) {
       const low = index * width
@@ -285,19 +285,19 @@ export function useRoiMeasurements({
     measurementLoader,
   ])
 
-  const copyRoiHistogramCsv = useCallback(async (
-    roiId: string,
+  const copyAnnotationHistogramCsv = useCallback(async (
+    annotationId: string,
     channelIndex: number,
     onProgress?: (fraction: number) => void,
     signal?: AbortSignal,
   ) => {
     if (!image || !measurementLoader) return
-    const roi = roisRef.current.find(({ id }) => id === roiId)
-    if (!roi) return
+    const annotation = annotationsRef.current.find(({ id }) => id === annotationId)
+    if (!annotation) return
 
-    const histogram = await computeRoiHistogramForChannel({
+    const histogram = await computeAnnotationHistogramForChannel({
       loader: measurementLoader,
-      points: roi.points,
+      points: annotation.points,
       channelIndex,
       domainMax: measurementDomainMax,
       binCount: 256,
@@ -313,7 +313,7 @@ export function useRoiMeasurements({
     await navigator.clipboard.writeText(
       histogramToCsv(
         histogram,
-        roi.name,
+        annotation.name,
         `${image.fileName} (${channelName})`,
       ),
     )
@@ -328,7 +328,7 @@ export function useRoiMeasurements({
     channelIndices: number[],
   ): Promise<AnnotationHistogramGroup[]> => {
     if (!image || !measurementLoader || channelIndices.length === 0) return []
-    const annotations = roisRef.current
+    const annotations = annotationsRef.current
     if (annotations.length === 0) return []
 
     const sourceChannels = image.metadata?.Pixels?.Channels ?? []
@@ -337,12 +337,12 @@ export function useRoiMeasurements({
       const channelName =
         sourceChannels[channelIndex]?.Name ?? `Channel ${channelIndex}`
       const histograms: AnnotationHistogramGroup['annotations'] = []
-      for (const roi of annotations) {
+      for (const annotation of annotations) {
         histograms.push({
-          name: roi.name,
-          histogram: await computeRoiHistogramForChannel({
+          name: annotation.name,
+          histogram: await computeAnnotationHistogramForChannel({
             loader: measurementLoader,
-            points: roi.points,
+            points: annotation.points,
             channelIndex,
             domainMax: measurementDomainMax,
             binCount: 256,
@@ -367,7 +367,7 @@ export function useRoiMeasurements({
 
   const annotationHistogramExporter =
     useMemo<AnnotationHistogramExporter | null>(() => {
-      if (!image || rois.length === 0 || channelCount === 0) return null
+      if (!image || annotations.length === 0 || channelCount === 0) return null
       const sourceChannels = image.metadata?.Pixels?.Channels ?? []
       return {
         imageName: image.fileName,
@@ -380,14 +380,14 @@ export function useRoiMeasurements({
           visibleChannelIndices.length > 0
             ? visibleChannelIndices
             : Array.from({ length: channelCount }, (_, index) => index),
-        annotationCount: rois.length,
+        annotationCount: annotations.length,
         exportChannels: exportAllAnnotationHistograms,
       }
     }, [
       channelCount,
       exportAllAnnotationHistograms,
       image,
-      rois.length,
+      annotations.length,
       visibleChannelIndices,
     ])
 
@@ -409,12 +409,12 @@ export function useRoiMeasurements({
   ])
 
   return {
-    clearRoiModalHistogram,
+    clearAnnotationModalHistogram,
     copyPaneAnnotationHistograms,
-    copyRoiHistogramCsv,
-    copySelectedRoiHistogramCsv,
+    copyAnnotationHistogramCsv,
+    copySelectedAnnotationHistogramCsv,
     measurementDomainMax,
     measurementIntegerValues,
-    roiModalHistogram,
+    annotationModalHistogram,
   }
 }

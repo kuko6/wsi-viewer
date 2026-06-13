@@ -8,7 +8,7 @@ An Electron + React + Vite desktop app that renders whole-slide microscopy
 images (OME-TIFF / plain TIFF) from **local disk** using [Viv](https://github.com/hms-dbmi/viv)
 (deck.gl + luma.gl under the hood). On top of viewing it adds: a multi-pane
 workspace, channel/contrast controls, QuPath-style GeoJSON segmentation
-overlays, manual ROI annotation + per-channel quantification, and view-only
+overlays, manual annotations + per-channel quantification, and view-only
 image processing (downcast to 8-bit, morphology, thresholding).
 
 ## Commands
@@ -58,7 +58,7 @@ usually touches all three:
 ### Menu ↔ renderer bridge (`src/lib/menuBridge.ts`)
 
 The menu is native (main process) but its enabled/checked state depends on
-renderer state (is an image loaded? which pane is active? is a ROI selected?).
+renderer state (is an image loaded? which pane is active? is an annotation selected?).
 The bridge keeps them in sync:
 
 - **main → renderer**: menu clicks are sent as `menu:*` IPC, re-dispatched on a
@@ -70,7 +70,7 @@ The bridge keeps them in sync:
 - A menu action is broadcast to *every* pane — each pane handler guards on
   `isActiveRef.current` so only the active pane acts.
 - `publish()` **deduplicates** redundant `menu:state` sends. This matters: a
-  ROI vertex drag re-runs the menu-state effect every frame, and without the
+  annotation vertex drag re-runs the menu-state effect every frame, and without the
   dedupe main would rebuild the native menu each frame, making the macOS
   menubar visibly blink. Preserve this when adding menu state fields (extend
   `publishedStateEqual`).
@@ -95,10 +95,10 @@ raw paths out of protocol URLs and generic renderer IPC.
 
 ```
 App (multi-pane manager)
- └─ Pane (per-image state: channels, segmentation, ROIs, processing)
+ └─ Pane (per-image state: channels, segmentation, annotations, processing)
      ├─ LowDprViewer (the actual deck.gl/Viv canvas + overlays + interaction)
      ├─ ControlsPanel / HistogramStrip (channel UI)
-     ├─ SegmentationInspector / RoiInspector (floating panels)
+     ├─ SegmentationInspector / AnnotationInspector (floating panels)
      └─ Modals: HistogramModal, MorphologyModal, ThresholdModal
 ```
 
@@ -106,10 +106,10 @@ App (multi-pane manager)
   drag-resize, drag-reorder, and pane "linking" (Match-to-First + delta-based
   Synchronize Movement). Panes are keyed by a stable `id` so per-pane state
   follows the pane through reorders. Files are routed to panes via one-shot
-  `pendingFile` / `pendingSegmentationFile` / `pendingRois` slots that the pane
+  `pendingFile` / `pendingSegmentationFile` / `pendingAnnotations` slots that the pane
   consumes on mount/change and then clears.
-- **`Pane.tsx`** is the largest file (~2000 lines) and holds essentially all
-  per-image state. It reinitializes channel/contrast/segmentation/ROI state
+- **`Pane.tsx`** is the largest file (~1550 lines) and holds essentially all
+  per-image state. It reinitializes channel/contrast/segmentation/annotation state
   whenever the `image` identity changes. Many handlers read state through
   `*Ref` mirrors so their identity stays stable for the memoized children (the
   Pane re-renders on every pan via `viewState`).
@@ -141,7 +141,7 @@ toggling off restores `preDowncastLimits`.
   radio-style selection. Inversion uses
   `InvertColorExtension` to flip the final composited image RGB in the fragment
   shader. Applying inversion after channel compositing avoids turning every
-  dark channel into a bright plane. ROI summary statistics, ROI histogram
+  dark channel into a bright plane. Annotation summary statistics, annotation histogram
   dialogs, and annotation histogram exports always read the original
   `image.loader`; view processing never changes measurements. Image histograms
   used by the processing UI continue to read `processingInputLoader`.
@@ -190,7 +190,7 @@ The request path crosses all three process boundaries:
    back to source crop coordinates. MPS is preferred with CPU fallback.
 
 The returned geometry is committed immediately as a normal `tool: "polygon"`
-ROI named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
+annotation named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
 quantification, cross-pane copy, and GeoJSON export use the existing annotation
 pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
 must remain a polygon. Optional provenance (`mode`, source channel, model,
@@ -260,7 +260,7 @@ are intentionally omitted because the editor supports one exterior ring.
 ### Segmentation pipeline (`lib/geojson.ts` + `types.ts`)
 
 GeoJSON (QuPath-style) → `partitionGeoJsonFeatures` splits `objectType:
-"annotation"` features into the ROI path and the rest into segmentation →
+"annotation"` features into the annotation path and the rest into segmentation →
 `geojsonToBinary` pre-triangulates into `BinaryFeatureCollection` (Float32
 positions, polygon indices, earcut triangles) so `GeoJsonLayer` skips JSON
 normalization/earcut on every rebuild. A QuPath feature's `nucleusGeometry`
@@ -312,7 +312,7 @@ this code fights them deliberately:
 - A single app-wide `geotiff` worker `Pool` (`lib/loaders.ts`) decompresses
   tiles off the main thread; never torn down, sized to `hardwareConcurrency-1`
   capped at 8.
-- ROI annotations carry **image-pixel coordinates**, so "copy to other panes"
+- Annotations carry **image-pixel coordinates**, so "copy to other panes"
   assumes the panes show the same tissue (different treatments registered to the
   same frame).
 - The annotate-vs-pan cursor is driven from **CSS** (`.pane.annotating` in

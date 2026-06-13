@@ -3,7 +3,7 @@ import { MAX_VIV_CHANNELS } from "../constants";
 import type {
   ActiveAnnotationTool,
   AnnotationFillMode,
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedImage,
   LoadedSegmentation,
   SegmentationClass,
@@ -255,7 +255,7 @@ const ANNOTATION_TOOLS: { tool: ActiveAnnotationTool; label: string }[] = [
   { tool: 'smart', label: 'Click' },
 ]
 
-// The selected annotation's full quantification now lives in the floating RoiInspector
+// The selected annotation's full quantification now lives in the floating AnnotationInspector
 // (parallel to the cell inspector); this sidebar panel keeps the annotation
 // tool selector, the annotation list, and the cross-pane copy action.
 function AnnotationsPanel(props: {
@@ -270,10 +270,10 @@ function AnnotationsPanel(props: {
   smartSegmentationMessage: string | null;
   smartSegmentationProgress: number | null;
   smartSegmentationError: string | null;
-  rois: FreehandRoiAnnotation[];
-  selectedRoiId: string | null;
+  annotations: ImageAnnotation[];
+  selectedAnnotationId: string | null;
   annotationFillMode: AnnotationFillMode;
-  canCopyRoisToPanes: boolean;
+  canCopyAnnotationsToPanes: boolean;
   onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void;
   onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void;
   onSetSmartSegmentationChannel: (channel: number) => void;
@@ -281,10 +281,10 @@ function AnnotationsPanel(props: {
   onAddSmartSegmentationModel: () => void;
   onRemoveSmartSegmentationModel: () => void;
   onRetrySmartSegmentation: () => void;
-  onSelectRoi: (id: string | null) => void;
-  onDeleteRoi: (id: string) => void;
+  onSelectAnnotation: (id: string | null) => void;
+  onDeleteAnnotation: (id: string) => void;
   onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
-  onCopyRoisToPanes: () => void;
+  onCopyAnnotationsToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
 }) {
@@ -300,10 +300,10 @@ function AnnotationsPanel(props: {
     smartSegmentationMessage,
     smartSegmentationProgress,
     smartSegmentationError,
-    rois,
-    selectedRoiId,
+    annotations,
+    selectedAnnotationId,
     annotationFillMode,
-    canCopyRoisToPanes,
+    canCopyAnnotationsToPanes,
     onSetAnnotationTool,
     onSetSmartSegmentationMode,
     onSetSmartSegmentationChannel,
@@ -311,10 +311,10 @@ function AnnotationsPanel(props: {
     onAddSmartSegmentationModel,
     onRemoveSmartSegmentationModel,
     onRetrySmartSegmentation,
-    onSelectRoi,
-    onDeleteRoi,
+    onSelectAnnotation,
+    onDeleteAnnotation,
     onSetAnnotationFillMode,
-    onCopyRoisToPanes,
+    onCopyAnnotationsToPanes,
     onImportAnnotations,
     onExportAnnotations,
   } = props;
@@ -322,7 +322,7 @@ function AnnotationsPanel(props: {
   // Brief "Copied" confirmation after pushing annotations to the other panes.
   const [copiedToPanes, setCopiedToPanes] = useState(false);
   const copyToPanes = () => {
-    onCopyRoisToPanes();
+    onCopyAnnotationsToPanes();
     setCopiedToPanes(true);
     window.setTimeout(() => setCopiedToPanes(false), 1500);
   };
@@ -461,42 +461,42 @@ function AnnotationsPanel(props: {
         </div>
       )}
 
-      {rois.length === 0
+      {annotations.length === 0
         ? <div className="annotations-empty">No annotations</div>
         : (
-          <div className="roi-list">
-            {rois.map((roi) => {
-              const selectedRow = roi.id === selectedRoiId;
+          <div className="annotation-list">
+            {annotations.map((annotation) => {
+              const selectedRow = annotation.id === selectedAnnotationId;
               return (
                 <div
-                  key={roi.id}
-                  className={`roi-row${selectedRow ? " active" : ""}`}
+                  key={annotation.id}
+                  className={`annotation-row${selectedRow ? " active" : ""}`}
                 >
                   <button
                     type="button"
-                    className="roi-select"
-                    onClick={() => onSelectRoi(roi.id)}
-                    title={roi.name}
+                    className="annotation-select"
+                    onClick={() => onSelectAnnotation(annotation.id)}
+                    title={annotation.name}
                   >
                     <span
-                      className="roi-swatch"
+                      className="annotation-swatch"
                       style={{
-                        background: `rgb(${roi.color[0]}, ${roi.color[1]}, ${roi.color[2]})`,
+                        background: `rgb(${annotation.color[0]}, ${annotation.color[1]}, ${annotation.color[2]})`,
                       }}
                     />
-                    <span className="roi-name">{roi.name}</span>
+                    <span className="annotation-name">{annotation.name}</span>
                     {/* Quantification is effectively instant, so the
                         pending/running/done churn is just noise — only a failed
                         measurement is worth flagging in the list. */}
-                    {roi.quantification.status === "error" && (
-                      <span className="roi-status error">Error</span>
+                    {annotation.quantification.status === "error" && (
+                      <span className="annotation-status error">Error</span>
                     )}
                   </button>
                   <button
                     type="button"
-                    className="btn-icon roi-delete"
-                    onClick={() => onDeleteRoi(roi.id)}
-                    title={`Delete ${roi.name}`}
+                    className="btn-icon annotation-delete"
+                    onClick={() => onDeleteAnnotation(annotation.id)}
+                    title={`Delete ${annotation.name}`}
                   >
                     ×
                   </button>
@@ -506,7 +506,7 @@ function AnnotationsPanel(props: {
           </div>
         )}
 
-      {rois.length > 0 && (
+      {annotations.length > 0 && (
         <div
           className="segmentation-mode"
           role="radiogroup"
@@ -529,7 +529,7 @@ function AnnotationsPanel(props: {
         </div>
       )}
 
-      {rois.length > 0 && canCopyRoisToPanes && (
+      {annotations.length > 0 && canCopyAnnotationsToPanes && (
         <button
           type="button"
           className="btn btn-compact annotations-copy-panes"
@@ -560,7 +560,7 @@ function AnnotationsPanel(props: {
         }}
       />
 
-      {rois.length > 0 && (
+      {annotations.length > 0 && (
         <button
           type="button"
           className="btn btn-compact annotations-export"
@@ -595,12 +595,12 @@ export function ControlsPanel(props: {
   onExpandHistogram: (i: number) => void;
   onResetHistogram: (i: number) => void;
   annotationTool: ActiveAnnotationTool | null;
-  rois: FreehandRoiAnnotation[];
-  selectedRoiId: string | null;
+  annotations: ImageAnnotation[];
+  selectedAnnotationId: string | null;
   annotationFillMode: AnnotationFillMode;
-  canCopyRoisToPanes: boolean;
+  canCopyAnnotationsToPanes: boolean;
   onSetAnnotationFillMode: (mode: AnnotationFillMode) => void;
-  onCopyRoisToPanes: () => void;
+  onCopyAnnotationsToPanes: () => void;
   onImportAnnotations: (file: File) => void;
   onExportAnnotations: () => void;
   segmentation: LoadedSegmentation | null;
@@ -633,8 +633,8 @@ export function ControlsPanel(props: {
   onAddSmartSegmentationModel: () => void;
   onRemoveSmartSegmentationModel: () => void;
   onRetrySmartSegmentation: () => void;
-  onSelectRoi: (id: string | null) => void;
-  onDeleteRoi: (id: string) => void;
+  onSelectAnnotation: (id: string | null) => void;
+  onDeleteAnnotation: (id: string) => void;
   onToggleSegmentation: () => void;
   onSetSegmentationMode: (mode: SegmentationMode) => void;
   onSetSegmentationColorMode: (mode: SegmentationColorMode) => void;
@@ -677,12 +677,12 @@ export function ControlsPanel(props: {
     smartSegmentationMessage,
     smartSegmentationProgress,
     smartSegmentationError,
-    rois,
-    selectedRoiId,
+    annotations,
+    selectedAnnotationId,
     annotationFillMode,
-    canCopyRoisToPanes,
+    canCopyAnnotationsToPanes,
     onSetAnnotationFillMode,
-    onCopyRoisToPanes,
+    onCopyAnnotationsToPanes,
     onImportAnnotations,
     onExportAnnotations,
     segmentation,
@@ -706,8 +706,8 @@ export function ControlsPanel(props: {
     onAddSmartSegmentationModel,
     onRemoveSmartSegmentationModel,
     onRetrySmartSegmentation,
-    onSelectRoi,
-    onDeleteRoi,
+    onSelectAnnotation,
+    onDeleteAnnotation,
     onToggleSegmentation,
     onSetSegmentationMode,
     onSetSegmentationColorMode,
@@ -866,10 +866,10 @@ export function ControlsPanel(props: {
         smartSegmentationMessage={smartSegmentationMessage}
         smartSegmentationProgress={smartSegmentationProgress}
         smartSegmentationError={smartSegmentationError}
-        rois={rois}
-        selectedRoiId={selectedRoiId}
+        annotations={annotations}
+        selectedAnnotationId={selectedAnnotationId}
         annotationFillMode={annotationFillMode}
-        canCopyRoisToPanes={canCopyRoisToPanes}
+        canCopyAnnotationsToPanes={canCopyAnnotationsToPanes}
         onSetAnnotationTool={onSetAnnotationTool}
         onSetSmartSegmentationMode={onSetSmartSegmentationMode}
         onSetSmartSegmentationChannel={onSetSmartSegmentationChannel}
@@ -877,10 +877,10 @@ export function ControlsPanel(props: {
         onAddSmartSegmentationModel={onAddSmartSegmentationModel}
         onRemoveSmartSegmentationModel={onRemoveSmartSegmentationModel}
         onRetrySmartSegmentation={onRetrySmartSegmentation}
-        onSelectRoi={onSelectRoi}
-        onDeleteRoi={onDeleteRoi}
+        onSelectAnnotation={onSelectAnnotation}
+        onDeleteAnnotation={onDeleteAnnotation}
         onSetAnnotationFillMode={onSetAnnotationFillMode}
-        onCopyRoisToPanes={onCopyRoisToPanes}
+        onCopyAnnotationsToPanes={onCopyAnnotationsToPanes}
         onImportAnnotations={onImportAnnotations}
         onExportAnnotations={onExportAnnotations}
       />

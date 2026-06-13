@@ -155,14 +155,14 @@ type RendererMenuState = {
   canDowncast: boolean;
   annotationTool: AnnotationTool | null;
   freehandMode: boolean;
-  hasRois: boolean;
-  hasSelectedRoi: boolean;
-  canCopyRoisToPanes: boolean;
-  canUndoRoiAction: boolean;
-  canCopySelectedRoiHistogram: boolean;
+  hasAnnotations: boolean;
+  hasSelectedAnnotation: boolean;
+  canCopyAnnotationsToPanes: boolean;
+  canUndoAnnotationAction: boolean;
+  canCopySelectedAnnotationHistogram: boolean;
   canCopyImageAnnotationHistograms: boolean;
   canCopyAllAnnotationHistograms: boolean;
-  selectedRoiChannels: {
+  selectedAnnotationChannels: {
     channelIndex: number;
     channelName: string;
   }[];
@@ -189,14 +189,14 @@ let menuState: RendererMenuState = {
   canDowncast: false,
   annotationTool: null,
   freehandMode: false,
-  hasRois: false,
-  hasSelectedRoi: false,
-  canCopyRoisToPanes: false,
-  canUndoRoiAction: false,
-  canCopySelectedRoiHistogram: false,
+  hasAnnotations: false,
+  hasSelectedAnnotation: false,
+  canCopyAnnotationsToPanes: false,
+  canUndoAnnotationAction: false,
+  canCopySelectedAnnotationHistogram: false,
   canCopyImageAnnotationHistograms: false,
   canCopyAllAnnotationHistograms: false,
-  selectedRoiChannels: [],
+  selectedAnnotationChannels: [],
   imageChannels: [],
   canClosePane: false,
   canMirror: false,
@@ -318,13 +318,13 @@ function parseByteRange(
 function buildMenu() {
   const isMac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [];
-  const selectedRoiChannelItems: MenuItemConstructorOptions[] =
-    menuState.selectedRoiChannels.length > 0
-      ? menuState.selectedRoiChannels.map((channel) => ({
+  const selectedAnnotationChannelItems: MenuItemConstructorOptions[] =
+    menuState.selectedAnnotationChannels.length > 0
+      ? menuState.selectedAnnotationChannels.map((channel) => ({
           label: channel.channelName,
           click: () =>
             win?.webContents.send(
-              "menu:open-selected-roi-channel-histogram",
+              "menu:open-selected-annotation-channel-histogram",
               channel.channelIndex,
             ),
         }))
@@ -390,7 +390,7 @@ function buildMenu() {
       {
         label: "Export Annotations as GeoJSON…",
         accelerator: "CmdOrCtrl+E",
-        enabled: menuState.hasRois,
+        enabled: menuState.hasAnnotations,
         click: () => win?.webContents.send("menu:export-annotations"),
       },
       {
@@ -518,26 +518,26 @@ function buildMenu() {
       {
         label: "Undo Annotation Change",
         accelerator: "CmdOrCtrl+Alt+Z",
-        enabled: menuState.canUndoRoiAction,
-        click: () => win?.webContents.send("menu:undo-roi-action"),
+        enabled: menuState.canUndoAnnotationAction,
+        click: () => win?.webContents.send("menu:undo-annotation-action"),
       },
       {
         label: "Delete Selected Annotation",
         accelerator: "Shift+Delete",
-        enabled: menuState.hasSelectedRoi,
-        click: () => win?.webContents.send("menu:delete-selected-roi"),
+        enabled: menuState.hasSelectedAnnotation,
+        click: () => win?.webContents.send("menu:delete-selected-annotation"),
       },
       {
         label: "Clear Annotation Selection",
-        enabled: menuState.hasSelectedRoi,
-        click: () => win?.webContents.send("menu:clear-roi-selection"),
+        enabled: menuState.hasSelectedAnnotation,
+        click: () => win?.webContents.send("menu:clear-annotation-selection"),
       },
       { type: "separator" },
       {
         label: "Copy Selected Annotation Histogram",
         accelerator: "CmdOrCtrl+C",
-        enabled: menuState.canCopySelectedRoiHistogram,
-        click: () => win?.webContents.send("menu:copy-selected-roi-histogram"),
+        enabled: menuState.canCopySelectedAnnotationHistogram,
+        click: () => win?.webContents.send("menu:copy-selected-annotation-histogram"),
       },
       {
         label: "Copy Image Annotation Histograms",
@@ -554,14 +554,14 @@ function buildMenu() {
       },
       {
         label: "Open Selected Annotation Histogram",
-        enabled: menuState.selectedRoiChannels.length > 0,
-        submenu: selectedRoiChannelItems,
+        enabled: menuState.selectedAnnotationChannels.length > 0,
+        submenu: selectedAnnotationChannelItems,
       },
       {
         label: "Copy Annotations to Other Panes",
         accelerator: "CmdOrCtrl+Alt+C",
-        enabled: menuState.hasRois && menuState.canCopyRoisToPanes,
-        click: () => win?.webContents.send("menu:copy-rois-to-panes"),
+        enabled: menuState.hasAnnotations && menuState.canCopyAnnotationsToPanes,
+        click: () => win?.webContents.send("menu:copy-annotations-to-panes"),
       },
     ],
   });
