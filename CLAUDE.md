@@ -79,7 +79,7 @@ The bridge keeps them in sync:
 
 Local files are **not** read into memory and shipped over IPC. Instead
 the main process registers each user-selected file under a random UUID and
-returns an opaque `viv-file://<id>/` capability. The handler in `main.ts`
+returns an opaque `viv-file://<id>/<display-name>` capability. The handler in `main.ts`
 resolves only registered IDs and streams bytes off disk **honoring HTTP Range
 requests**. This lets GeoTIFF.js / `loadOmeTiff` lazily pull only the IFDs +
 visible tiles, so menu-opened files are as fast as drag-dropped ones.

@@ -113,7 +113,13 @@ async function registerLocalResource(
   return {
     kind,
     id,
-    url: kind === "file" ? `viv-file://${id}/` : `viv-zarr://${id}/`,
+    // Viv's plain-TIFF fallback detects the format from the URL suffix before
+    // asking GeoTIFF.js to read it. The basename is non-authoritative; the
+    // unguessable host remains the capability resolved by the protocol.
+    url:
+      kind === "file"
+        ? `viv-file://${id}/${encodeURIComponent(name)}`
+        : `viv-zarr://${id}/`,
     name,
   };
 }
