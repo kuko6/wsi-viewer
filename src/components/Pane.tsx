@@ -1,25 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { MAX_VIV_CHANNELS } from '../constants'
 import type {
   ActiveAnnotationTool,
   ImageAnnotation,
   LoadedImage,
   PaneDropZone,
 } from '../types'
-import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
-import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
 import { loadImage, type ImageSource } from '../lib/loaders'
 import { releaseLoaderArray } from '../lib/imageLifecycle'
 import type { SegmentationSource } from '../lib/geojson'
-import {
-  computeFullResHistogramForChannel,
-  computeHistogramsForChannels,
-  histogramToCsv,
-  type ChannelHistogram,
-} from '../lib/histogram'
 import type { AnnotationHistogramExporter } from '../lib/allAnnotationHistograms'
-import { useImageProcessing } from '../hooks/useImageProcessing'
+import { usePaneDisplay } from '../hooks/usePaneDisplay'
 import { usePaneAnnotations } from '../hooks/usePaneAnnotations'
 import { usePaneDragAndDrop } from '../hooks/usePaneDragAndDrop'
 import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
@@ -109,25 +100,6 @@ export function Pane(props: {
     onClosePane,
   } = props
 
-  const [selections, setSelections] = useState<any[]>([])
-  const [colors, setColors] = useState<[number, number, number][]>([])
-  const [contrastLimits, setContrastLimits] = useState<[number, number][]>([])
-  const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
-  // The channels actually handed to Viv (its "loaded slots"). Held stable
-  // across visibility toggles: hiding a channel leaves its slot in place and
-  // only flips `channelsVisible`, which is a shader uniform — so Viv does an
-  // in-place update instead of a tile reload. A slot is added the first time a
-  // channel is shown and only evicted when a brand-new channel needs room past
-  // MAX_VIV_CHANNELS. This is what stops the blank-tile refill on toggle: see
-  // toggleChannel and the active* memos below.
-  const [loadedChannels, setLoadedChannels] = useState<number[]>([])
-  const [renderTime, setRenderTime] = useState<number | null>(null)
-  const [histograms, setHistograms] = useState<(ChannelHistogram | null)[]>([])
-  const [histogramModalChannel, setHistogramModalChannel] = useState<number | null>(null)
-  // The auto-estimated "optimized" contrast windows per channel. Held so the
-  // Reset button in the histogram window can put a channel back to its first
-  // good guess after the user has dragged the markers around.
-  const [autoContrastLimits, setAutoContrastLimits] = useState<[number, number][] | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   // True only during the brief teardown gap of an image *replace* (see
   // loadFile): the image is momentarily null but we don't want the empty-pane
@@ -136,13 +108,56 @@ export function Pane(props: {
   const [error, setError] = useState<string | null>(null)
   const [controlsOpen, setControlsOpen] = useState(true)
 
-  const visibleChannelIndices = useMemo(
-    () =>
-      channelsVisible
-        .map((visible, index) => (visible ? index : -1))
-        .filter((index) => index >= 0),
-    [channelsVisible],
-  )
+  const {
+    activeCount,
+    activeColors,
+    activeContrastLimits,
+    activeLoader,
+    activeSelections,
+    activeVisible,
+    autoContrastLimits,
+    canDowncast,
+    changeMorphology: handleMorphologyChange,
+    changeThreshold: handleThresholdChange,
+    channelsVisible,
+    closeMorphology,
+    closeThresholding,
+    colors,
+    contrastLimits,
+    copyFullResHistogramCsv,
+    downcastEnabled,
+    effectiveDomainMax,
+    grayscaleEnabled,
+    histogramModalChannel,
+    histograms,
+    invertEnabled,
+    morphologyAppliedCount,
+    morphologyOpen,
+    morphologyPreviewEnabled,
+    onViewportLoad,
+    openMorphology,
+    openThresholding,
+    preDowncastLimits,
+    renderTime,
+    resetChannelContrast,
+    resetMorphology: handleMorphologyReset,
+    saveMorphology: handleMorphologySave,
+    saveThreshold: handleThresholdSave,
+    selectionCount,
+    setChannelColor,
+    setChannelContrast,
+    setHistogramModalChannel,
+    setMorphologyPreviewEnabled,
+    setThresholdPreviewEnabled,
+    sourcePixelType,
+    thresholdingOpen,
+    thresholdPreviewEnabled,
+    toggleChannel,
+    toggleDowncast,
+    toggleGrayscale,
+    toggleInvert,
+    visibleChannelIndices,
+  } = usePaneDisplay(image)
   const {
     tool: annotationTool,
     setTool: setAnnotationTool,
@@ -218,7 +233,6 @@ export function Pane(props: {
 
   const containerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const renderStartRef = useRef(0)
   const loadGenerationRef = useRef(0)
   const {
     dragOver,
@@ -242,57 +256,6 @@ export function Pane(props: {
     containerRef,
     viewState,
     onComputedViewState,
-  })
-
-  // toggleChannel reads the current visibility + loaded-slot sets through refs
-  // so its identity stays stable for the memoized controls (no resubscribe per
-  // toggle), while still deciding based on up-to-date values.
-  const channelsVisibleRef = useRef(channelsVisible)
-  const loadedChannelsRef = useRef(loadedChannels)
-  useEffect(() => {
-    channelsVisibleRef.current = channelsVisible
-  }, [channelsVisible])
-  useEffect(() => {
-    loadedChannelsRef.current = loadedChannels
-  }, [loadedChannels])
-  const {
-    activeLoader,
-    canDowncast,
-    changeMorphology: handleMorphologyChange,
-    changeThreshold: handleThresholdChange,
-    closeMorphology,
-    closeThresholding,
-    downcastEnabled,
-    effectiveDomainMax,
-    grayscaleEnabled,
-    invertEnabled,
-    isDowncastEnabled,
-    isGrayscaleEnabled,
-    morphologyAppliedCount,
-    morphologyOpen,
-    morphologyPreviewEnabled,
-    openMorphology,
-    openThresholding,
-    preDowncastLimits,
-    processingInputLoader,
-    resetMorphology: handleMorphologyReset,
-    saveMorphology: handleMorphologySave,
-    saveThreshold: handleThresholdSave,
-    setMorphologyPreviewEnabled,
-    setThresholdPreviewEnabled,
-    sourcePixelType,
-    thresholdingOpen,
-    thresholdPreviewEnabled,
-    toggleDowncast,
-    toggleGrayscale,
-    toggleInvert,
-  } = useImageProcessing({
-    image,
-    contrastLimits,
-    setContrastLimits,
-    channelsVisible,
-    setChannelsVisible,
-    loadedChannels,
   })
 
   useEffect(() => {
@@ -320,132 +283,6 @@ export function Pane(props: {
     viewState,
     initialViewState,
   })
-
-  // Force the image tiles to clear for one frame when the image identity
-  // changes. Our viewer is a persistent mount (see LowDprViewer mount comment),
-  // so replacing the image is a deck.gl layer *diff*, not a remount. Viv's image
-  // layer uses refinementStrategy 'best-available' (opacity 1), which keeps
-  // painting the previous loader's cached tiles until the new ones arrive — and
-  // when the replacement image is the same size, the viewport never changes, so
-  // deck.gl can skip the repaint and leave the old image on screen until a zoom
-  // nudge. Emptying `selections` makes MultiscaleImageLayer.getTileData
-  // short-circuit to null, dropping the stale tiles; the reinit effect below
-  // then repopulates selections, forcing a fresh fetch against the new loader.
-  //
-  // This must be a *layout* effect: its setSelections([]) commits as its own
-  // paint before the passive reinit effect repopulates. If both were passive
-  // effects React would batch them and `selections` would never actually reach
-  // [] in a committed frame, so nothing would clear.
-  useLayoutEffect(() => {
-    if (!image) return
-    setSelections([])
-  }, [image])
-
-  // Initialize per-pane channel state whenever the image identity changes.
-  useEffect(() => {
-    if (!image) {
-      setSelections([])
-      setColors([])
-      setContrastLimits([])
-      setChannelsVisible([])
-      setLoadedChannels([])
-      setRenderTime(null)
-      setHistograms([])
-      setHistogramModalChannel(null)
-      setAutoContrastLimits(null)
-      return
-    }
-    const meta = image.metadata
-    const sizeC = meta?.Pixels?.SizeC ?? 1
-    const pixelType = meta?.Pixels?.Type ?? 'uint16'
-    const domainMax = getDomainMax(pixelType)
-
-    const newSelections: any[] = []
-    const newColors: [number, number, number][] = []
-    const newContrastLimits: [number, number][] = []
-    const namedRgb: boolean[] = []
-
-    for (let c = 0; c < sizeC; c++) {
-      newSelections.push({ t: 0, c, z: 0 })
-      const omeCh = meta?.Pixels?.Channels?.[c] as { Color?: [number, number, number, number?]; Name?: string } | undefined
-      const namedColor = omeCh?.Name ? NAMED_CHANNEL_COLORS[omeCh.Name] : undefined
-      if (namedColor) {
-        newColors.push(namedColor)
-        newContrastLimits.push([0, 255])
-        namedRgb.push(true)
-        continue
-      }
-      if (omeCh?.Color) {
-        newColors.push([omeCh.Color[0], omeCh.Color[1], omeCh.Color[2]])
-      } else {
-        newColors.push(COLOR_PALETTE[c % COLOR_PALETTE.length] as [number, number, number])
-      }
-      newContrastLimits.push([0, domainMax])
-      namedRgb.push(false)
-    }
-
-    // Single-channel images render as grayscale (white) so the value reads as
-    // intensity directly, regardless of whatever Color/Name the OME metadata
-    // happens to carry.
-    if (sizeC === 1) {
-      newColors[0] = [255, 255, 255]
-      newContrastLimits[0] = [0, domainMax]
-      namedRgb[0] = false
-    }
-
-    setSelections(newSelections)
-    setColors(newColors)
-    setContrastLimits(newContrastLimits)
-    const isRgb =
-      sizeC === 3 &&
-      ['Red', 'Green', 'Blue'].every(
-        (name, index) => meta?.Pixels?.Channels?.[index]?.Name === name,
-      )
-    setChannelsVisible(Array.from({ length: sizeC }, (_, i) => isRgb || i === 0))
-    // RGB inputs are represented as three Viv intensity channels. Loading and
-    // showing all slots reproduces the source image on first render.
-    setLoadedChannels(isRgb ? [0, 1, 2] : [0])
-    setRenderTime(null)
-    renderStartRef.current = performance.now()
-
-    // Pass only the lowest pyramid level — keeping the whole `loader` array as
-    // an async-function parameter would pin it (and the GeoTIFF backing it) for
-    // the entire 18-channel loop, defeating release-on-close.
-    const controller = new AbortController()
-    estimateContrastLimits(
-      image.loader[image.loader.length - 1],
-      sizeC,
-      domainMax,
-      controller.signal,
-    )
-      .then((auto) => {
-        if (controller.signal.aborted) return
-        // Stash the optimized windows so the Reset button can restore them
-        // even if downcast was on at the time the estimate landed. Named
-        // (RGB) channels are kept at their [0, 255] starting limits since
-        // they shouldn't be auto-windowed.
-        const applied = newContrastLimits.map((cl, c) => (namedRgb[c] ? cl : auto[c]))
-        setAutoContrastLimits(applied)
-        // If the user toggled downcast on while this was in flight, the
-        // contrast UI is already locked to [0, 255] and applying the original
-        // uint16 estimate would clobber it.
-        if (isDowncastEnabled()) return
-        setContrastLimits((prev) => prev.map((cl, c) => (namedRgb[c] ? cl : auto[c])))
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) console.warn('auto-contrast failed:', e)
-      })
-    return () => {
-      controller.abort()
-    }
-  }, [image, isDowncastEnabled])
-
-  const onViewportLoad = useCallback(() => {
-    if (renderTime === null && renderStartRef.current > 0) {
-      const t = performance.now() - renderStartRef.current
-      setRenderTime(t)
-    }
-  }, [renderTime])
 
   const closeImage = useCallback(() => {
     loadGenerationRef.current++
@@ -557,86 +394,6 @@ export function Pane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingImageLoad])
 
-  // These are passed to the memoized ChannelsList — they must have stable
-  // references across renders or the memo won't skip work during pan.
-  //
-  // Toggling visibility is decoupled from the loaded-slot set so the common
-  // cases (hide a channel, re-show a channel) are pure shader-uniform updates
-  // with no tile reload. Only loading a *new* channel into a slot changes
-  // `selections` and refetches tiles — that's unavoidable, the pixels have to
-  // be read. (Reads `*Ref` so the callback identity stays stable.)
-  const toggleChannel = useCallback((index: number) => {
-    const visible = channelsVisibleRef.current
-    const loaded = loadedChannelsRef.current
-    const showVisible = (i: number, on: boolean) =>
-      setChannelsVisible((prev) => {
-        const next = [...prev]
-        next[i] = on
-        return next
-      })
-
-    if (isGrayscaleEnabled()) {
-      if (visible[index]) return
-
-      if (!loaded.includes(index)) {
-        if (loaded.length < MAX_VIV_CHANNELS) {
-          setLoadedChannels((prev) => [...prev, index])
-        } else {
-          const evict = loaded.find((c) => !visible[c])
-          if (evict === undefined) return
-          setLoadedChannels((prev) => prev.map((c) => (c === evict ? index : c)))
-        }
-      }
-      setChannelsVisible((prev) => prev.map((_, i) => i === index))
-      return
-    }
-
-    if (visible[index]) {
-      // Hide: keep the slot loaded, just flip the uniform. Re-showing is instant.
-      showVisible(index, false)
-      return
-    }
-    if (loaded.includes(index)) {
-      // Already in a slot (previously shown, then hidden) — shader-only show.
-      showVisible(index, true)
-      return
-    }
-    if (loaded.length < MAX_VIV_CHANNELS) {
-      // New channel, room to spare: add a slot. This is the one toggle that
-      // changes `selections` and therefore refetches tiles.
-      setLoadedChannels((prev) => [...prev, index])
-      showVisible(index, true)
-      return
-    }
-    // Slots full: reuse a hidden one if any exist; otherwise every slot is on
-    // screen (MAX visible) and we no-op, matching the controls' cap.
-    const evict = loaded.find((c) => !visible[c])
-    if (evict === undefined) return
-    setLoadedChannels((prev) => prev.map((c) => (c === evict ? index : c)))
-    setChannelsVisible((prev) => {
-      const next = [...prev]
-      next[evict] = false
-      next[index] = true
-      return next
-    })
-  }, [isGrayscaleEnabled])
-
-  const setChannelColor = useCallback((index: number, hex: string) => {
-    setColors((prev) => {
-      const next = [...prev]
-      next[index] = hexToRgb(hex)
-      return next
-    })
-  }, [])
-
-  const setChannelContrast = useCallback((index: number, min: number, max: number) => {
-    setContrastLimits((prev) => {
-      const next = [...prev]
-      next[index] = [min, max]
-      return next
-    })
-  }, [])
-
   const {
     clearAnnotationModalHistogram,
     copyPaneAnnotationHistograms,
@@ -652,45 +409,10 @@ export function Pane(props: {
     setAnnotations,
     visibleChannelIndices,
     channelCount: colors.length,
-    selectionCount: selections.length,
+    selectionCount,
     annotationHistogramModal,
     onAnnotationHistogramExporterChange,
   })
-
-  // Recompute per-channel histograms from the stable processing input. Walks the lowest
-  // pyramid level once per channel — same cost as the auto-contrast pass and
-  // small enough (~512x512 for Orion) that we don't bother fusing the two.
-  useEffect(() => {
-    if (!image || !processingInputLoader || selections.length === 0) {
-      setHistograms([])
-      return
-    }
-    const sizeC = selections.length
-    const controller = new AbortController()
-    const domainForHist = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
-    const integerDomain =
-      downcastEnabled ||
-      (sourcePixelType !== 'float' && sourcePixelType !== 'double')
-    computeHistogramsForChannels(
-      processingInputLoader[processingInputLoader.length - 1],
-      sizeC,
-      domainForHist,
-      256,
-      integerDomain,
-      controller.signal,
-    )
-      .then((hs) => {
-        if (controller.signal.aborted) return
-        setHistograms(hs)
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) console.warn('histogram failed:', e)
-      })
-    return () => {
-      controller.abort()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image, processingInputLoader, selections.length])
 
   const setAnnotationToolActive = useCallback((tool: ActiveAnnotationTool | null) => {
     setAnnotationTool(tool)
@@ -767,26 +489,6 @@ export function Pane(props: {
     },
   })
 
-  // Restore a channel to its first-good-guess contrast window. In downcast
-  // mode there's no "optimized" pre-image — the conversion baked the original
-  // estimate at the moment of toggle — so we snap back to the full uint8
-  // range, which is the equivalent neutral starting point.
-  const resetChannelContrast = useCallback(
-    (i: number) => {
-      if (downcastEnabled) {
-        setChannelContrast(i, 0, 255)
-        return
-      }
-      const orig = autoContrastLimits?.[i]
-      if (orig) {
-        setChannelContrast(i, orig[0], orig[1])
-      } else {
-        setChannelContrast(i, 0, getDomainMax(sourcePixelType))
-      }
-    },
-    [downcastEnabled, autoContrastLimits, setChannelContrast, sourcePixelType],
-  )
-
   // Stable callbacks for the histogram strip — passed through the memoized
   // ChannelsList, so they must not change identity per render.
   const openHistogramModal = useCallback((index: number) => {
@@ -837,96 +539,6 @@ export function Pane(props: {
     },
   })
 
-  // Cache for full-res histograms: keyed by channel index, scoped to the
-  // current activeLoader. Cleared whenever the loader identity changes
-  // (image swap or downcast toggle) so we don't serve stale counts.
-  const fullResCacheRef = useRef<Map<number, ChannelHistogram>>(new Map())
-  useEffect(() => {
-    fullResCacheRef.current = new Map()
-  }, [activeLoader])
-
-  // Walk the level-0 tiles to build a histogram over every pixel, then push
-  // CSV to the clipboard. `onProgress` lets the modal show a tile-completion
-  // percentage during the (potentially long) read. Cached so a second copy
-  // for the same channel is instant.
-  const copyFullResHistogramCsv = useCallback(
-    async (
-      channelIndex: number,
-      onProgress?: (frac: number) => void,
-      signal?: AbortSignal,
-    ) => {
-      if (!activeLoader) return
-      let h = fullResCacheRef.current.get(channelIndex)
-      if (!h) {
-        const domain = downcastEnabled ? 255 : getDomainMax(sourcePixelType)
-        const integer =
-          downcastEnabled ||
-          (sourcePixelType !== 'float' && sourcePixelType !== 'double')
-        h = await computeFullResHistogramForChannel(
-          activeLoader,
-          channelIndex,
-          domain,
-          256,
-          integer,
-          signal,
-          (done, total) => onProgress?.(total > 0 ? done / total : 0),
-        )
-        if (signal?.aborted) return
-        fullResCacheRef.current.set(channelIndex, h)
-      } else {
-        onProgress?.(1)
-      }
-      const channelName =
-        image?.metadata?.Pixels?.Channels?.[channelIndex]?.Name ??
-        `Channel ${channelIndex}`
-      await navigator.clipboard.writeText(histogramToCsv(h, channelName))
-    },
-    [activeLoader, downcastEnabled, image, sourcePixelType],
-  )
-
-  // What we hand to Viv: the *loaded slot set* (not just the visible channels),
-  // with Viv's `channelsVisible` shader uniform hiding the off ones. Because
-  // `selections` keys Viv's tile cache (updateTriggers.getTileData =
-  // [loader, selections]), keeping it stable across visibility toggles makes a
-  // toggle a shader-only update — no reloadAll(), no blank tiles refilling.
-  // `selections` (and the tile refetch) only changes when a new channel is
-  // loaded into a slot.
-  //
-  // `loadedSlots` also guards the one-frame window right after an image swap,
-  // where the layout effect has cleared `selections` but `loadedChannels` hasn't
-  // repopulated yet — it drops any slot index that's out of range so all four
-  // arrays stay the same length (Viv requires that).
-  //
-  // Split into independent memos so a contrast/color tweak doesn't rebuild the
-  // `selections` array: a fresh reference there (even with identical contents)
-  // would trip the cache trigger and force a full grid refetch.
-  const loadedSlots = useMemo(
-    () => loadedChannels.filter((i) => i < selections.length),
-    [loadedChannels, selections],
-  )
-  const activeSelections = useMemo(
-    () => loadedSlots.map((i) => selections[i]),
-    [loadedSlots, selections],
-  )
-  const activeColors = useMemo(
-    () =>
-      grayscaleEnabled
-        ? loadedSlots.map(() => [255, 255, 255] as [number, number, number])
-        : loadedSlots.map((i) => colors[i]),
-    [loadedSlots, colors, grayscaleEnabled],
-  )
-  const activeContrastLimits = useMemo(
-    () => loadedSlots.map((i) => contrastLimits[i]),
-    [loadedSlots, contrastLimits],
-  )
-  const activeVisible = useMemo(
-    () => loadedSlots.map((i) => channelsVisible[i] ?? false),
-    [loadedSlots, channelsVisible],
-  )
-
-  // What the user sees as "on" — drives the N/MAX cap label and toggle gating
-  // in the controls. Counts visible channels, not loaded slots.
-  const activeCount = channelsVisible.reduce((n, v) => (v ? n + 1 : n), 0)
   const hasImage = image !== null
 
   const selectedAnnotation = selectedAnnotationId
