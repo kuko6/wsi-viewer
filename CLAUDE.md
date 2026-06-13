@@ -108,14 +108,14 @@ App (multi-pane manager)
   follows the pane through reorders. Files are routed to panes via one-shot
   `pendingFile` / `pendingSegmentationFile` / `pendingAnnotations` slots that the pane
   consumes on mount/change and then clears.
-- **`Pane.tsx`** is the largest file (~1390 lines) and coordinates the
+- **`Pane.tsx`** is the largest file (~1360 lines) and coordinates the
   per-image state. It reinitializes channel/contrast/segmentation/annotation state
   whenever the `image` identity changes. Many handlers read state through
   `*Ref` mirrors so their identity stays stable for the memoized children (the
   Pane re-renders on every pan via `viewState`).
 - Per-image domains with independent state and lifecycle live in focused hooks,
   including annotation, segmentation, processing, smart-segmentation, menu,
-  keyboard, measurement, snapshot-export, and drag/drop controllers.
+  keyboard, measurement, snapshot-export, drag/drop, and viewport controllers.
 - **`LowDprViewer.tsx`** drops below Viv's high-level components to `VivViewer`
   specifically to force `useDevicePixels={false}` (Viv hardcodes `true`, which
   4×'s texture VRAM on Retina). It builds the image layer config, the

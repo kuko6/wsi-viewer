@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { getDefaultInitialViewState } from '@hms-dbmi/viv'
 import { MAX_VIV_CHANNELS } from '../constants'
 import type {
   ActiveAnnotationTool,
@@ -27,6 +26,7 @@ import { usePaneKeyboardShortcuts } from '../hooks/usePaneKeyboardShortcuts'
 import { usePaneMenu } from '../hooks/usePaneMenu'
 import { usePaneSegmentation } from '../hooks/usePaneSegmentation'
 import { usePaneSnapshotExport } from '../hooks/usePaneSnapshotExport'
+import { usePaneViewport } from '../hooks/usePaneViewport'
 import { useAnnotationMeasurements } from '../hooks/useAnnotationMeasurements'
 import {
   useSmartSegmentation,
@@ -134,7 +134,6 @@ export function Pane(props: {
   // dropzone to flash — the gap should read as a normal load transition.
   const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [dims, setDims] = useState({ width: 0, height: 0 })
   const [controlsOpen, setControlsOpen] = useState(true)
 
   const visibleChannelIndices = useMemo(
@@ -235,6 +234,15 @@ export function Pane(props: {
     onLoadFiles,
     onPaneDrop,
   })
+  const {
+    dimensions: dims,
+    initialViewState,
+  } = usePaneViewport({
+    image,
+    containerRef,
+    viewState,
+    onComputedViewState,
+  })
 
   // toggleChannel reads the current visibility + loaded-slot sets through refs
   // so its identity stays stable for the memoized controls (no resubscribe per
@@ -293,44 +301,6 @@ export function Pane(props: {
       loadGeneration.current++
     }
   }, [])
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    // ResizeObserver fires between layout and paint. Deck.gl's own RO resizes
-    // the WebGL canvas to fit the container in the same window, but our
-    // DetailView's pixel width/height come from React state. Without
-    // flushSync, React batches the dims update for the next frame, so for one
-    // paint deck.gl renders the view at the *old* pixel size inside the
-    // *new* canvas — visible as a black-bar / cropped-image blink during a
-    // divider drag. Committing synchronously aligns the two.
-    const obs = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect
-      flushSync(() => {
-        setDims((prev) => (prev.width === width && prev.height === height ? prev : { width, height }))
-      })
-    })
-    obs.observe(el)
-    return () => obs.disconnect()
-  }, [])
-
-  // Compute initial view state (used by viewer and reported to App so
-  // delta-sync has a baseline before the user has interacted).
-  const initialViewState = useMemo(() => {
-    if (!image || dims.width === 0 || dims.height === 0) return null
-    return getDefaultInitialViewState(
-      image.loader,
-      { height: dims.height, width: dims.width },
-      0.5,
-    )
-  }, [image, dims.width, dims.height])
-
-  useEffect(() => {
-    if (initialViewState && viewState === null) {
-      onComputedViewState(initialViewState)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialViewState])
 
   const {
     beginExport: beginSnapshotExport,
