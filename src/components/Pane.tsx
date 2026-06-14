@@ -27,11 +27,7 @@ import { LowDprViewer } from './LowDprViewer'
 import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
 import { AnnotationInspector } from './AnnotationInspector'
-import { HistogramModal } from './HistogramModal'
-import { MorphologyModal } from './MorphologyModal'
-import { ThresholdModal } from './ThresholdModal'
-import { ExportViewDialog } from './ExportViewDialog'
-import { CopyAnnotationChannelsDialog } from './CopyAnnotationChannelsDialog'
+import { PaneDialogs } from './PaneDialogs'
 import type { PendingImageLoad } from '../lib/paneCommands'
 
 export function Pane(props: {
@@ -544,22 +540,6 @@ export function Pane(props: {
   const selectedAnnotation = selectedAnnotationId
     ? annotations.find((annotation) => annotation.id === selectedAnnotationId) ?? null
     : null
-  const annotationHistogramAnnotation = annotationHistogramModal
-    ? annotations.find((annotation) => annotation.id === annotationHistogramModal.annotationId) ?? null
-    : null
-  const copySelectedAnnotation = copyAnnotationChannels
-    ? annotations.find((annotation) => annotation.id === copyAnnotationChannels.annotationId) ?? null
-    : null
-  const annotationHistogramDomainMax = annotationMeasurementDomainMax
-  const annotationHistogramContrast =
-    annotationHistogramModal === null
-      ? [0, annotationHistogramDomainMax] as [number, number]
-      : downcastEnabled
-      ? preDowncastLimits?.[annotationHistogramModal.channelIndex] ??
-        autoContrastLimits?.[annotationHistogramModal.channelIndex] ??
-        [0, annotationHistogramDomainMax] as [number, number]
-      : contrastLimits[annotationHistogramModal.channelIndex] ??
-        [0, annotationHistogramDomainMax] as [number, number]
 
   return (
     <div
@@ -733,155 +713,71 @@ export function Pane(props: {
         </button>
       )}
 
-      {hasImage && histogramModalChannel !== null && image && (
-        <HistogramModal
-          channelIndex={histogramModalChannel}
-          channelName={
-            image.metadata?.Pixels?.Channels?.[histogramModalChannel]?.Name ??
-            `Channel ${histogramModalChannel}`
-          }
-          histogram={histograms[histogramModalChannel] ?? null}
-          color={colors[histogramModalChannel] ?? [255, 255, 255]}
-          contrastMin={contrastLimits[histogramModalChannel]?.[0] ?? 0}
-          contrastMax={contrastLimits[histogramModalChannel]?.[1] ?? effectiveDomainMax}
-          domainMax={effectiveDomainMax}
-          // Float images use fractional contrast values; integer images round
-          // drags to whole numbers so the contrast inputs stay in step.
-          integerValues={
-            downcastEnabled ||
-            (sourcePixelType !== 'float' && sourcePixelType !== 'double')
-          }
-          onChangeContrast={(min, max) =>
-            setChannelContrast(histogramModalChannel, min, max)
-          }
-          onReset={() => resetChannelContrast(histogramModalChannel)}
-          onCopyCsv={(onProgress, signal) =>
-            copyFullResHistogramCsv(histogramModalChannel, onProgress, signal)
-          }
-          onClose={() => setHistogramModalChannel(null)}
-        />
-      )}
-
-      {hasImage && morphologyOpen && image && (
-        <MorphologyModal
-          channelNames={colors.map(
-            (_, i) =>
-              image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`,
-          )}
-          visibleChannels={channelsVisible}
-          domainMax={effectiveDomainMax}
-          appliedCount={morphologyAppliedCount}
-          preview={morphologyPreviewEnabled}
-          onPreviewChange={setMorphologyPreviewEnabled}
-          onChange={handleMorphologyChange}
-          onSave={handleMorphologySave}
-          onReset={handleMorphologyReset}
-          onClose={closeMorphology}
-        />
-      )}
-
-      {hasImage && thresholdingOpen && image && (
-        <ThresholdModal
-          channelNames={colors.map(
-            (_, i) =>
-              image.metadata?.Pixels?.Channels?.[i]?.Name ?? `Channel ${i}`,
-          )}
-          visibleChannels={channelsVisible}
-          histograms={histograms}
-          channelColors={colors}
-          domainMax={effectiveDomainMax}
-          integerValues={
-            sourcePixelType !== 'float' && sourcePixelType !== 'double'
-          }
-          appliedCount={morphologyAppliedCount}
-          preview={thresholdPreviewEnabled}
-          onPreviewChange={setThresholdPreviewEnabled}
-          onChange={handleThresholdChange}
-          onSave={handleThresholdSave}
-          onReset={handleMorphologyReset}
-          onClose={closeThresholding}
-        />
-      )}
-
-      {hasImage && annotationHistogramModal && annotationHistogramAnnotation && image && (
-        <HistogramModal
-          channelIndex={annotationHistogramModal.channelIndex}
-          channelName={`${annotationHistogramAnnotation.name} · ${
-            image.metadata?.Pixels?.Channels?.[annotationHistogramModal.channelIndex]?.Name ??
-            `Channel ${annotationHistogramModal.channelIndex}`
-          }`}
-          histogram={annotationModalHistogram}
-          color={colors[annotationHistogramModal.channelIndex] ?? [255, 255, 255]}
-          contrastMin={annotationHistogramContrast[0]}
-          contrastMax={annotationHistogramContrast[1]}
-          domainMax={annotationHistogramDomainMax}
-          integerValues={annotationMeasurementIntegerValues}
-          showContrastWindow={false}
-          onCopyCsv={(onProgress, signal) =>
-            copyAnnotationHistogramCsv(
-              annotationHistogramModal.annotationId,
-              annotationHistogramModal.channelIndex,
-              onProgress,
-              signal,
-            )
-          }
-          onClose={() => {
-            setAnnotationHistogramModal(null)
-            clearAnnotationModalHistogram()
+      {hasImage && image && (
+        <PaneDialogs
+          image={image}
+          display={{
+            colors,
+            contrastLimits,
+            autoContrastLimits,
+            preDowncastLimits,
+            channelsVisible,
+            histograms,
+            effectiveDomainMax,
+            sourcePixelType,
+            downcastEnabled,
           }}
-        />
-      )}
-
-      {hasImage && exportDialogScale !== null && (
-        <ExportViewDialog
-          scale={exportDialogScale}
-          onExport={beginSnapshotExport}
-          onClose={closeSnapshotExportDialog}
-        />
-      )}
-
-      {hasImage && copyAnnotationChannels && copySelectedAnnotation && image && (
-        <CopyAnnotationChannelsDialog
-          title="Copy Annotation Histogram"
-          subtitle={copySelectedAnnotation.name}
-          channelNames={colors.map(
-            (_, index) =>
-              image.metadata?.Pixels?.Channels?.[index]?.Name ??
-              `Channel ${index}`,
-          )}
-          initialChannels={copyAnnotationChannels.initialChannels}
-          onCopy={(channelIndices) => {
-            setCopyAnnotationChannels(null)
-            void copySelectedAnnotationHistogramCsv(
-              copySelectedAnnotation.id,
-              channelIndices,
-            ).catch((error) => {
-              console.warn('Annotation histogram copy failed:', error)
-            })
+          histogram={{
+            channel: histogramModalChannel,
+            onChangeContrast: setChannelContrast,
+            onReset: resetChannelContrast,
+            onCopy: copyFullResHistogramCsv,
+            onClose: () => setHistogramModalChannel(null),
           }}
-          onClose={() => setCopyAnnotationChannels(null)}
-        />
-      )}
-
-      {hasImage && copyPaneAnnotationChannels && image && (
-        <CopyAnnotationChannelsDialog
-          title="Copy Image Annotation Histograms"
-          subtitle={`${image.fileName} · ${annotations.length} ${
-            annotations.length === 1 ? 'annotation' : 'annotations'
-          }`}
-          channelNames={colors.map(
-            (_, index) =>
-              image.metadata?.Pixels?.Channels?.[index]?.Name ??
-              `Channel ${index}`,
-          )}
-          initialChannels={copyPaneAnnotationChannels}
-          onCopy={(channelIndices) => {
-            setCopyPaneAnnotationChannels(null)
-            void copyPaneAnnotationHistograms(channelIndices).catch((error) => {
-              console.warn('Image annotation histogram copy failed:', error)
-            })
+          processing={{
+            morphologyOpen,
+            thresholdingOpen,
+            appliedCount: morphologyAppliedCount,
+            morphologyPreview: morphologyPreviewEnabled,
+            thresholdPreview: thresholdPreviewEnabled,
+            onMorphologyPreviewChange:
+              setMorphologyPreviewEnabled,
+            onThresholdPreviewChange: setThresholdPreviewEnabled,
+            onMorphologyChange: handleMorphologyChange,
+            onThresholdChange: handleThresholdChange,
+            onMorphologySave: handleMorphologySave,
+            onThresholdSave: handleThresholdSave,
+            onReset: handleMorphologyReset,
+            onCloseMorphology: closeMorphology,
+            onCloseThresholding: closeThresholding,
           }}
-          onClose={() => setCopyPaneAnnotationChannels(null)}
+          annotationHistogram={{
+            annotations,
+            modal: annotationHistogramModal,
+            histogram: annotationModalHistogram,
+            domainMax: annotationMeasurementDomainMax,
+            integerValues: annotationMeasurementIntegerValues,
+            onCopy: copyAnnotationHistogramCsv,
+            onClose: () => {
+              setAnnotationHistogramModal(null)
+              clearAnnotationModalHistogram()
+            },
+          }}
+          snapshot={{
+            scale: exportDialogScale,
+            onExport: beginSnapshotExport,
+            onClose: closeSnapshotExportDialog,
+          }}
+          copy={{
+            annotations,
+            selectedChannels: copyAnnotationChannels,
+            paneChannels: copyPaneAnnotationChannels,
+            onCopySelected: copySelectedAnnotationHistogramCsv,
+            onCopyPane: copyPaneAnnotationHistograms,
+            onCloseSelected: () =>
+              setCopyAnnotationChannels(null),
+            onClosePane: () => setCopyPaneAnnotationChannels(null),
+          }}
         />
       )}
 
