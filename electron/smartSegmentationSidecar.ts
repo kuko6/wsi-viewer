@@ -1,0 +1,327 @@
+import { app } from 'electron'
+import {
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process'
+import path from 'node:path'
+import type { ResolvedSmartSegmentationModel } from './smartSegmentationModels'
+
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const SIDECAR_START_TIMEOUT_MS = 3 * 60 * 1000
+const SEGMENTATION_TIMEOUT_MS = 2 * 60 * 1000
+
+export type SidecarSegmentRequest = {
+  requestId: string
+  mode: 'nucleus' | 'cluster'
+  channelIndex: number
+  width: number
+  height: number
+  dtype: string
+  clickX: number
+  clickY: number
+  sourceScaleX: number
+  sourceScaleY: number
+  attempt: number
+}
+
+export type SidecarReady = {
+  type: 'ready'
+  device: string
+  model: string
+  modelLoadMs: number
+}
+
+export type SidecarResult = {
+  type: 'result'
+  polygon: [number, number][]
+  score: number
+  model: string
+  device: string
+  needsLargerCrop: boolean
+  timings: {
+    normalizeMs: number
+    embeddingMs: number
+    inferenceMs: number
+    postprocessMs: number
+    totalMs: number
+  }
+}
+
+type SidecarError = {
+  type: 'error'
+  message: string
+}
+
+type SidecarMessage = SidecarReady | SidecarResult | SidecarError
+
+export function smartSegmentationSidecarPath(): string {
+  const configured = process.env.SMART_SEGMENTATION_SIDECAR
+  if (configured) return configured
+  if (app.isPackaged) {
+    return path.join(
+      process.resourcesPath,
+      'smart-segmentation',
+      'smart-segmentation',
+    )
+  }
+  return path.join(
+    process.env.APP_ROOT ?? app.getAppPath(),
+    'sidecar',
+    'dist',
+    'smart-segmentation',
+    'smart-segmentation',
+  )
+}
+
+export class SmartSegmentationSidecar {
+  private process: ChildProcessWithoutNullStreams | null = null
+  private modelId: string | null = null
+  private startPromise: Promise<SidecarReady> | null = null
+  private stdout = Buffer.alloc(0)
+  private readyResolve: ((message: SidecarReady) => void) | null = null
+  private readyReject: ((error: Error) => void) | null = null
+  private responseResolve: ((message: SidecarResult) => void) | null = null
+  private responseReject: ((error: Error) => void) | null = null
+  private readyTimeout: ReturnType<typeof setTimeout> | null = null
+  private responseTimeout: ReturnType<typeof setTimeout> | null = null
+
+  async start(
+    model: ResolvedSmartSegmentationModel,
+  ): Promise<SidecarReady> {
+    if (
+      this.process &&
+      this.startPromise &&
+      this.modelId === model.id
+    ) {
+      return this.startPromise
+    }
+    if (this.process) this.dispose()
+
+    const executable = smartSegmentationSidecarPath()
+    this.startPromise = new Promise<SidecarReady>((resolve, reject) => {
+      this.readyResolve = resolve
+      this.readyReject = reject
+    })
+    const args = [
+      '--model',
+      model.path,
+      '--model-type',
+      model.modelType,
+      '--model-name',
+      model.name,
+    ]
+    // Only the checksum-pinned built-in preset may use PyTorch's legacy
+    // pickle loader. User checkpoints must remain weights_only=True.
+    if (model.allowUnsafeCheckpoint) {
+      args.push('--allow-unsafe-checkpoint')
+    }
+    const child = spawn(executable, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.process = child
+    this.modelId = model.id
+    this.readyTimeout = setTimeout(() => {
+      this.failProcess(
+        child,
+        new Error(`Loading ${model.name} timed out`),
+      )
+    }, SIDECAR_START_TIMEOUT_MS)
+    child.stdout.on('data', (chunk: Buffer) => {
+      this.consumeStdout(chunk)
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => {
+      console.warn(`[smart-segmentation] ${chunk.trimEnd()}`)
+    })
+    child.on('error', (error) => {
+      this.failProcess(
+        child,
+        new Error(
+          `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`,
+        ),
+      )
+    })
+    child.on('exit', (code, signal) => {
+      this.failProcess(
+        child,
+        new Error(
+          `Smart-segmentation sidecar exited (${
+            signal ?? code ?? 'unknown'
+          })`,
+        ),
+      )
+    })
+    return this.startPromise
+  }
+
+  async segment(
+    request: SidecarSegmentRequest,
+    pixels: Buffer,
+  ): Promise<SidecarResult> {
+    if (!this.process || !this.startPromise) {
+      throw new Error('Smart-segmentation sidecar has not been started')
+    }
+    await this.startPromise
+    if (this.responseResolve) {
+      throw new Error(
+        'Smart-segmentation sidecar received concurrent requests',
+      )
+    }
+    const child = this.process
+    if (!child) {
+      throw new Error(
+        'Smart-segmentation sidecar stopped before inference',
+      )
+    }
+    const response = new Promise<SidecarResult>((resolve, reject) => {
+      this.responseResolve = resolve
+      this.responseReject = reject
+    })
+    const header = Buffer.from(
+      JSON.stringify({
+        type: 'segment',
+        requestId: request.requestId,
+        mode: request.mode,
+        channelIndex: request.channelIndex,
+        width: request.width,
+        height: request.height,
+        dtype: request.dtype,
+        clickX: request.clickX,
+        clickY: request.clickY,
+        sourceScaleX: request.sourceScaleX,
+        sourceScaleY: request.sourceScaleY,
+        attempt: request.attempt,
+        payloadLength: pixels.byteLength,
+      }),
+      'utf8',
+    )
+    const length = Buffer.allocUnsafe(4)
+    length.writeUInt32BE(header.byteLength)
+    this.responseTimeout = setTimeout(() => {
+      this.failProcess(
+        child,
+        new Error('Smart-segmentation inference timed out'),
+      )
+    }, SEGMENTATION_TIMEOUT_MS)
+    child.stdin.write(
+      Buffer.concat([length, header, pixels]),
+      (error) => {
+        if (error && this.process === child) {
+          this.failProcess(child, error)
+        }
+      },
+    )
+    return response
+  }
+
+  dispose() {
+    const child = this.process
+    const error = new Error('Smart-segmentation sidecar was stopped')
+    this.readyReject?.(error)
+    this.responseReject?.(error)
+    this.clearTimeouts()
+    this.readyResolve = null
+    this.readyReject = null
+    this.responseResolve = null
+    this.responseReject = null
+    this.process = null
+    this.modelId = null
+    this.startPromise = null
+    this.stdout = Buffer.alloc(0)
+    if (child) {
+      child.removeAllListeners()
+      child.stdout.removeAllListeners()
+      child.stderr.removeAllListeners()
+      child.kill()
+    }
+  }
+
+  private consumeStdout(chunk: Buffer) {
+    this.stdout = Buffer.concat([this.stdout, chunk])
+    while (this.stdout.byteLength >= 4) {
+      const length = this.stdout.readUInt32BE(0)
+      if (length <= 0 || length > MAX_RESPONSE_BYTES) {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error(
+              'Smart-segmentation sidecar protocol was corrupted',
+            ),
+          )
+        }
+        return
+      }
+      if (this.stdout.byteLength < length + 4) return
+      const body = this.stdout.subarray(4, length + 4)
+      this.stdout = this.stdout.subarray(length + 4)
+      let message: SidecarMessage
+      try {
+        message = JSON.parse(body.toString('utf8')) as SidecarMessage
+      } catch {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error(
+              'Smart-segmentation sidecar returned invalid JSON',
+            ),
+          )
+        }
+        return
+      }
+      this.handleMessage(message)
+    }
+  }
+
+  private handleMessage(message: SidecarMessage) {
+    if (message.type === 'ready') {
+      if (this.readyTimeout) clearTimeout(this.readyTimeout)
+      this.readyTimeout = null
+      this.readyResolve?.(message)
+      this.readyResolve = null
+      this.readyReject = null
+      return
+    }
+    if (message.type === 'error') {
+      if (this.responseTimeout) clearTimeout(this.responseTimeout)
+      this.responseTimeout = null
+      this.responseReject?.(new Error(message.message))
+      this.responseResolve = null
+      this.responseReject = null
+      return
+    }
+    if (this.responseTimeout) clearTimeout(this.responseTimeout)
+    this.responseTimeout = null
+    this.responseResolve?.(message)
+    this.responseResolve = null
+    this.responseReject = null
+  }
+
+  private failProcess(
+    child: ChildProcessWithoutNullStreams,
+    error: Error,
+  ) {
+    if (this.process !== child) return
+    this.clearTimeouts()
+    this.readyReject?.(error)
+    this.responseReject?.(error)
+    this.readyResolve = null
+    this.readyReject = null
+    this.responseResolve = null
+    this.responseReject = null
+    this.process = null
+    this.modelId = null
+    this.startPromise = null
+    this.stdout = Buffer.alloc(0)
+    child.removeAllListeners()
+    child.stdout.removeAllListeners()
+    child.stderr.removeAllListeners()
+    if (!child.killed) child.kill()
+  }
+
+  private clearTimeouts() {
+    if (this.readyTimeout) clearTimeout(this.readyTimeout)
+    if (this.responseTimeout) clearTimeout(this.responseTimeout)
+    this.readyTimeout = null
+    this.responseTimeout = null
+  }
+}

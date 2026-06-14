@@ -188,10 +188,12 @@ The request path crosses all three process boundaries:
    A renderer-global lock prevents concurrent clicks across panes; per-pane
    generation/abort refs discard stale results after image replacement, close,
    or pane destruction.
-4. `electron/smartSegmentation.ts` validates and globally serializes requests,
-   owns one persistent sidecar process, and communicates through
-   length-prefixed stdin/stdout frames. Never send the WSI path to Python and
-   do not replace this transport with a localhost server.
+4. `electron/smartSegmentation.ts` validates and globally serializes requests.
+   `electron/smartSegmentationModels.ts` owns checkpoint storage, consent,
+   download, import, and integrity verification;
+   `electron/smartSegmentationSidecar.ts` owns the one persistent process and
+   length-prefixed stdin/stdout protocol. Never send the WSI path to Python
+   and do not replace this transport with a localhost server.
 5. `sidecar/smart_segmentation_sidecar.py` robustly normalizes the selected
    channel, replicates it to RGB, runs the selected SAM checkpoint with one
    positive point, and chooses the highest-score mask containing the click. The
@@ -224,6 +226,9 @@ are intentionally omitted because the editor supports one exterior ring.
   micro-sam XXH128 is verified after download; a SHA-256 manifest is then
   persisted and checked on later launches. Downloads use a temporary file,
   expose progress to the renderer, and leave no partial model after failure.
+  This lifecycle belongs in `electron/smartSegmentationModels.ts`; protocol
+  framing and process restart behavior belong in
+  `electron/smartSegmentationSidecar.ts`.
 - A valid cached model skips both consent and download. Cancel/failure remains
   retryable from the Smart Segment controls.
 - The Smart Segment controls expose a model library. **Add checkpoint...**
