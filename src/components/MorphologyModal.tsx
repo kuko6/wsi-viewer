@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { MorphologyConfig, MorphologyOp } from '../lib/morphology'
+import { FloatingWindow } from './FloatingWindow'
 
 type NeighborhoodMorphologyOp = Exclude<MorphologyOp, 'threshold'>
 
@@ -58,18 +59,6 @@ export function MorphologyModal(props: Props) {
   const [op, setOp] = useState<NeighborhoodMorphologyOp>('erode')
   const [radius, setRadius] = useState(1)
 
-  // Free-floating window position/size, mirroring HistogramModal.
-  const [pos, setPos] = useState(() => ({
-    x: Math.max(16, Math.floor((window.innerWidth - DEFAULT_WIDTH) / 2)),
-    y: Math.max(16, Math.floor((window.innerHeight - DEFAULT_HEIGHT) / 3)),
-  }))
-  const [size, setSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT })
-  const windowDragRef = useRef<
-    | { kind: 'move'; startX: number; startY: number; startPosX: number; startPosY: number }
-    | { kind: 'resize'; startX: number; startY: number; startW: number; startH: number }
-    | null
-  >(null)
-
   const buildConfig = (): MorphologyConfig => ({
     channel,
     op,
@@ -97,71 +86,6 @@ export function MorphologyModal(props: Props) {
     return () => window.clearTimeout(id)
   }, [preview, channel, op, radius, domainMax, onChange])
 
-  // ESC closes (keeps the saved stack, drops the unsaved preview).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  // Document-level handlers drive the window move/resize while a drag is active.
-  useEffect(() => {
-    const onMove = (ev: MouseEvent) => {
-      const d = windowDragRef.current
-      if (!d) return
-      const dx = ev.clientX - d.startX
-      const dy = ev.clientY - d.startY
-      if (d.kind === 'move') {
-        const maxX = window.innerWidth - 60
-        const maxY = window.innerHeight - 24
-        setPos({
-          x: Math.min(maxX, Math.max(-(size.width - 60), d.startPosX + dx)),
-          y: Math.min(maxY, Math.max(0, d.startPosY + dy)),
-        })
-      } else {
-        setSize({
-          width: Math.max(MIN_WIDTH, d.startW + dx),
-          height: Math.max(MIN_HEIGHT, d.startH + dy),
-        })
-      }
-    }
-    const onUp = () => {
-      if (windowDragRef.current) windowDragRef.current = null
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-  }, [size.width])
-
-  const onHeaderMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return
-    e.preventDefault()
-    windowDragRef.current = {
-      kind: 'move',
-      startX: e.clientX,
-      startY: e.clientY,
-      startPosX: pos.x,
-      startPosY: pos.y,
-    }
-  }
-
-  const onResizeHandleMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    windowDragRef.current = {
-      kind: 'resize',
-      startX: e.clientX,
-      startY: e.clientY,
-      startW: size.width,
-      startH: size.height,
-    }
-  }
-
   const pickChannel = (v: number) => {
     setChannel(v)
   }
@@ -184,30 +108,22 @@ export function MorphologyModal(props: Props) {
   const canReset = appliedCount > 0 || preview
 
   return (
-    <div
-      className="histogram-window morphology-window"
-      style={{ left: pos.x, top: pos.y, width: size.width, height: size.height }}
-    >
-      <div
-        className="histogram-window-header"
-        onMouseDown={onHeaderMouseDown}
-        title="Drag to move"
-      >
+    <FloatingWindow
+      className="morphology-window"
+      defaultWidth={DEFAULT_WIDTH}
+      defaultHeight={DEFAULT_HEIGHT}
+      minWidth={MIN_WIDTH}
+      minHeight={MIN_HEIGHT}
+      onClose={onClose}
+      header={(
         <div className="histogram-modal-title">
           <strong>Morphology</strong>
           {appliedCount > 0 && (
             <span className="morphology-applied">({appliedCount} applied)</span>
           )}
         </div>
-        <button
-          type="button"
-          className="histogram-modal-close"
-          onClick={onClose}
-          title="Close (Esc)"
-        >
-          ×
-        </button>
-      </div>
+      )}
+    >
 
       <div className="morphology-body">
         <div className="morphology-preview-row">
@@ -307,12 +223,6 @@ export function MorphologyModal(props: Props) {
           </button>
         </div>
       </div>
-
-      <div
-        className="histogram-window-resize"
-        onMouseDown={onResizeHandleMouseDown}
-        title="Drag to resize"
-      />
-    </div>
+    </FloatingWindow>
   )
 }
