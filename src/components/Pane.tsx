@@ -887,78 +887,92 @@ export function Pane(props: {
 
       {hasImage && controlsOpen && image && (
         <ControlsPanel
-          image={image}
-          viewState={viewState}
-          renderTime={renderTime}
-          colors={colors}
-          contrastLimits={contrastLimits}
-          channelsVisible={channelsVisible}
-          activeCount={activeCount}
-          histograms={histograms}
-          domainMaxOverride={effectiveDomainMax}
-          downcastEnabled={downcastEnabled}
-          grayscaleEnabled={grayscaleEnabled}
-          invertEnabled={invertEnabled}
-          onToggleGrayscale={toggleGrayscale}
-          onToggleInvert={toggleInvert}
-          castType={(activeLoader?.[0] as { dtype?: string })?.dtype ?? 'Uint8'}
-          onExpandHistogram={openHistogramModal}
-          onResetHistogram={resetChannelContrast}
-          annotationTool={annotationTool}
-          smartSegmentationMode={smartSegmentationMode}
-          smartSegmentationChannel={smartSegmentationChannel}
-          smartSegmentationBusy={smartSegmentationGlobalBusy}
-          smartSegmentationMessage={smartSegmentationUi.message}
-          smartSegmentationProgress={smartSegmentationUi.progress}
-          smartSegmentationError={smartSegmentationUi.error}
-          annotations={annotations}
-          selectedAnnotationId={selectedAnnotationId}
-          annotationFillMode={annotationFillMode}
-          canCopyAnnotationsToPanes={canCopyAnnotations}
-          onCopyAnnotationsToPanes={copyAnnotationsToOtherPanes}
-          onSetAnnotationFillMode={setAnnotationFillMode}
-          onImportAnnotations={(file) => {
-            void loadGeoJsonFile(file)
+          display={{
+            image,
+            viewState,
+            renderTime,
+            downcastEnabled,
+            grayscaleEnabled,
+            invertEnabled,
+            castType:
+              (activeLoader?.[0] as { dtype?: string })?.dtype ??
+              'Uint8',
+            onToggleGrayscale: toggleGrayscale,
+            onToggleInvert: toggleInvert,
           }}
-          onExportAnnotations={exportAnnotations}
-          segmentation={segmentation}
-          segmentationVisible={segmentationVisible}
-          segmentationMode={segmentationMode}
-          segmentationColorMode={segmentationColorMode}
-          segmentationSingleColor={segmentationSingleColor}
-          segmentationClassOverrides={segmentationClassOverrides}
-          segmentationClasses={segmentationClasses}
-          segmentationFillMode={segmentationFillMode}
-          segmentationOpacity={segmentationOpacity}
-          segmentationLoading={segmentationLoading}
-          segmentationError={segmentationError}
-          onToggleChannel={toggleChannel}
-          onSetChannelColor={setChannelColor}
-          onSetChannelContrast={setChannelContrast}
-          onSetAnnotationTool={setAnnotationToolActive}
-          onSetSmartSegmentationMode={setSmartSegmentationMode}
-          onSetSmartSegmentationChannel={setSmartSegmentationChannel}
-          smartSegmentationModels={smartSegmentationModels}
-          smartSegmentationModelId={smartSegmentationModelId}
-          smartSegmentationModelBusy={smartSegmentationModelBusy}
-          onSetSmartSegmentationModel={selectSmartSegmentationModel}
-          onAddSmartSegmentationModel={() => {
-            void addSmartSegmentationModel()
+          channels={{
+            image,
+            colors,
+            contrastLimits,
+            channelsVisible,
+            activeCount,
+            singleChannelMode: grayscaleEnabled,
+            domainMax: effectiveDomainMax,
+            histograms,
+            onToggleChannel: toggleChannel,
+            onSetChannelColor: setChannelColor,
+            onSetChannelContrast: setChannelContrast,
+            onExpandHistogram: openHistogramModal,
+            onResetHistogram: resetChannelContrast,
           }}
-          onRemoveSmartSegmentationModel={() => {
-            void removeSelectedSmartSegmentationModel()
+          annotations={{
+            image,
+            annotationTool,
+            smartSegmentationMode,
+            smartSegmentationChannel,
+            smartSegmentationModels,
+            smartSegmentationModelId,
+            smartSegmentationModelBusy,
+            smartSegmentationBusy: smartSegmentationGlobalBusy,
+            smartSegmentationMessage: smartSegmentationUi.message,
+            smartSegmentationProgress: smartSegmentationUi.progress,
+            smartSegmentationError: smartSegmentationUi.error,
+            annotations,
+            selectedAnnotationId,
+            annotationFillMode,
+            canCopyAnnotationsToPanes: canCopyAnnotations,
+            onSetAnnotationTool: setAnnotationToolActive,
+            onSetSmartSegmentationMode: setSmartSegmentationMode,
+            onSetSmartSegmentationChannel: setSmartSegmentationChannel,
+            onSetSmartSegmentationModel: selectSmartSegmentationModel,
+            onAddSmartSegmentationModel: () => {
+              void addSmartSegmentationModel()
+            },
+            onRemoveSmartSegmentationModel: () => {
+              void removeSelectedSmartSegmentationModel()
+            },
+            onRetrySmartSegmentation: retrySmartSegmentation,
+            onSelectAnnotation: selectAnnotationFromList,
+            onDeleteAnnotation: deleteAnnotation,
+            onSetAnnotationFillMode: setAnnotationFillMode,
+            onCopyAnnotationsToPanes: copyAnnotationsToOtherPanes,
+            onImportAnnotations: (file) => {
+              void loadGeoJsonFile(file)
+            },
+            onExportAnnotations: exportAnnotations,
           }}
-          onRetrySmartSegmentation={retrySmartSegmentation}
-          onSelectAnnotation={selectAnnotationFromList}
-          onDeleteAnnotation={deleteAnnotation}
-          onToggleSegmentation={toggleSegmentationVisible}
-          onSetSegmentationMode={setSegmentationMode}
-          onSetSegmentationColorMode={setSegmentationColorMode}
-          onSetSegmentationSingleColor={setSegmentationSingleColor}
-          onSetSegmentationClassOverride={setSegmentationClassOverride}
-          onSetSegmentationFillMode={setSegmentationFillMode}
-          onSetSegmentationOpacity={setSegmentationOpacity}
-          onClearSegmentation={clearSegmentation}
+          segmentation={{
+            segmentation,
+            segmentationVisible,
+            segmentationMode,
+            segmentationColorMode,
+            segmentationSingleColor,
+            segmentationClassOverrides,
+            segmentationClasses,
+            segmentationFillMode,
+            segmentationOpacity,
+            segmentationLoading,
+            segmentationError,
+            onToggleSegmentation: toggleSegmentationVisible,
+            onSetSegmentationMode: setSegmentationMode,
+            onSetSegmentationColorMode: setSegmentationColorMode,
+            onSetSegmentationSingleColor: setSegmentationSingleColor,
+            onSetSegmentationClassOverride:
+              setSegmentationClassOverride,
+            onSetSegmentationFillMode: setSegmentationFillMode,
+            onSetSegmentationOpacity: setSegmentationOpacity,
+            onClearSegmentation: clearSegmentation,
+          }}
           onHide={() => setControlsOpen(false)}
           onClose={closeImage}
         />

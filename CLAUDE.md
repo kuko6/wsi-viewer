@@ -121,6 +121,10 @@ App (multi-pane manager)
   contrast, histograms, and view processing), annotation, segmentation,
   smart-segmentation, menu, keyboard, measurement, snapshot-export, drag/drop,
   and viewport controllers.
+- `ControlsPanel.tsx` is only the sidebar composition shell. Its grouped
+  display, channel, annotation, and segmentation contracts render through the
+  matching components under `components/controls/`; state ownership remains
+  in the pane controllers.
 - **`LowDprViewer.tsx`** drops below Viv's high-level components to `VivViewer`
   specifically to force `useDevicePixels={false}` (Viv hardcodes `true`, which
   4×'s texture VRAM on Retina). It composes the image layer config with
