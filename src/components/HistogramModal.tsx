@@ -68,6 +68,18 @@ export function HistogramModal(props: Props) {
   // null when idle, otherwise [0, 1] progress through the full-res scan.
   const [copyProgress, setCopyProgress] = useState<number | null>(null)
   const copyAbortRef = useRef<AbortController | null>(null)
+  const copiedTimeoutRef = useRef<number | null>(null)
+
+  const showCopiedFeedback = () => {
+    if (copiedTimeoutRef.current !== null) {
+      window.clearTimeout(copiedTimeoutRef.current)
+    }
+    setCopied(true)
+    copiedTimeoutRef.current = window.setTimeout(() => {
+      copiedTimeoutRef.current = null
+      setCopied(false)
+    }, 1500)
+  }
 
   const stats = useMemo(() => {
     if (!histogram || histogram.total === 0) return null;
@@ -145,8 +157,7 @@ export function HistogramModal(props: Props) {
       try {
         await onCopyCsv((frac) => setCopyProgress(frac), controller.signal);
         if (controller.signal.aborted) return;
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1500);
+        showCopiedFeedback();
       } catch (e) {
         if (!controller.signal.aborted) {
           console.warn("full-res copy failed:", e);
@@ -160,8 +171,7 @@ export function HistogramModal(props: Props) {
     if (!histogram) return;
     try {
       await navigator.clipboard.writeText(histogramToCsv(histogram));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      showCopiedFeedback();
     } catch (e) {
       console.warn("clipboard write failed:", e);
     }
@@ -178,6 +188,10 @@ export function HistogramModal(props: Props) {
   useEffect(() => {
     return () => {
       copyAbortRef.current?.abort();
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current)
+        copiedTimeoutRef.current = null
+      }
     };
   }, []);
 

@@ -49,6 +49,7 @@ export function AnnotationInspector(props: {
   const [copyProgress, setCopyProgress] = useState<number | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const copyAbortRef = useRef<AbortController | null>(null)
+  const copiedTimeoutRef = useRef<number | null>(null)
 
   const copyAnnotationChannel = async (channelIndex: number) => {
     if (copyingKey) return
@@ -66,8 +67,14 @@ export function AnnotationInspector(props: {
         controller.signal,
       )
       if (controller.signal.aborted) return
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current)
+      }
       setCopiedKey(key)
-      window.setTimeout(() => setCopiedKey(null), 1500)
+      copiedTimeoutRef.current = window.setTimeout(() => {
+        copiedTimeoutRef.current = null
+        setCopiedKey(null)
+      }, 1500)
     } catch (e) {
       if (!controller.signal.aborted) {
         console.warn('Annotation histogram copy failed:', e)
@@ -84,6 +91,10 @@ export function AnnotationInspector(props: {
     return () => {
       copyAbortRef.current?.abort()
       copyAbortRef.current = null
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current)
+        copiedTimeoutRef.current = null
+      }
     }
   }, [annotation.id])
 

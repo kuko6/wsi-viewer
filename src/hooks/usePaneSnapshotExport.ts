@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,8 +52,9 @@ export function usePaneSnapshotExport({
   const [dialogScale, setDialogScale] = useState<SnapshotScale | null>(null)
   const capturingRef = useRef(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setDialogScale(null)
+    setPendingSnapshot(null)
   }, [image])
 
   const legend = useMemo<SnapshotLegend>(() => {
