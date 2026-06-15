@@ -241,6 +241,7 @@ export function Pane(props: {
     onLabelDragStart,
   } = usePaneDragAndDrop({
     paneId,
+    hasImage: image !== null,
     onLoadFiles,
     onPaneDrop,
   })

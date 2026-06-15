@@ -5,6 +5,7 @@ const PANE_DRAG_MIME = 'application/x-pane-id'
 
 type UsePaneDragAndDropArgs = {
   paneId: string
+  hasImage: boolean
   onLoadFiles: (files: File[], zone: PaneDropZone) => void
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
 }
@@ -31,6 +32,7 @@ function dropZoneAt(event: DragEvent): PaneDropZone {
 
 export function usePaneDragAndDrop({
   paneId,
+  hasImage,
   onLoadFiles,
   onPaneDrop,
 }: UsePaneDragAndDropArgs) {
@@ -42,6 +44,14 @@ export function usePaneDragAndDrop({
     setDragOver(false)
     setDropZone(null)
   }, [])
+
+  const resolveDropZone = useCallback(
+    (event: DragEvent): PaneDropZone =>
+      // An empty pane is already the destination; edge docking would create a
+      // sibling while needlessly leaving the original pane empty.
+      hasImage ? dropZoneAt(event) : 'center',
+    [hasImage],
+  )
 
   useEffect(() => {
     window.addEventListener('dragend', clearDropState)
@@ -61,8 +71,8 @@ export function usePaneDragAndDrop({
       return
     }
     setDragOver(!paneDrag)
-    setDropZone(dropZoneAt(event))
-  }, [clearDropState, isDragSource])
+    setDropZone(resolveDropZone(event))
+  }, [clearDropState, isDragSource, resolveDropZone])
 
   const onDragLeave = useCallback((event: DragEvent) => {
     // Ignore spurious leave events when transitioning to a child element.
@@ -72,7 +82,7 @@ export function usePaneDragAndDrop({
 
   const onDrop = useCallback((event: DragEvent) => {
     event.preventDefault()
-    const zone = dropZoneAt(event)
+    const zone = resolveDropZone(event)
     clearDropState()
     const sourceId = event.dataTransfer.getData(PANE_DRAG_MIME)
     if (sourceId) {
@@ -81,7 +91,7 @@ export function usePaneDragAndDrop({
     }
     const files = Array.from(event.dataTransfer.files ?? [])
     if (files.length > 0) onLoadFiles(files, zone)
-  }, [clearDropState, onLoadFiles, onPaneDrop, paneId])
+  }, [clearDropState, onLoadFiles, onPaneDrop, paneId, resolveDropZone])
 
   const onLabelDragStart = useCallback((event: DragEvent) => {
     event.dataTransfer.setData(PANE_DRAG_MIME, paneId)
