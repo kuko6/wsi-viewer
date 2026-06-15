@@ -277,6 +277,13 @@ export function Pane(props: {
     grayscaleEnabled,
     annotations,
     selectedAnnotationId,
+    segmentation,
+    segmentationVisible,
+    segmentationMode,
+    segmentationColorMode,
+    segmentationSingleColor,
+    segmentationClassOverrides,
+    segmentationClasses,
     viewState,
     initialViewState,
   })

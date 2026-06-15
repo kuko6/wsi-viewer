@@ -19,6 +19,11 @@ export type SnapshotLegend = {
     name: string
     color: [number, number, number]
   }[]
+  segmentations: {
+    name: string
+    color: [number, number, number]
+    colors?: [number, number, number][]
+  }[]
   annotations: {
     name: string
     color: [number, number, number]
@@ -107,7 +112,7 @@ async function drawLegend(
   canvasHeight: number,
   pixelDensity: number,
   position: SnapshotLegendPosition,
-  includeAnnotations: boolean,
+  includeOverlays: boolean,
   exportScale: SnapshotScale,
 ): Promise<void> {
   // Keep the card proportional to the exported image. Without this, the
@@ -123,11 +128,17 @@ async function drawLegend(
   const titleLineHeight = scaled(15)
   const entries = [
     ...legend.channels.map((channel) => ({ ...channel, kind: 'channel' as const })),
-    ...(includeAnnotations
-      ? legend.annotations.map((annotation) => ({
-          ...annotation,
-          kind: 'annotation' as const,
-        }))
+    ...(includeOverlays
+      ? [
+          ...legend.segmentations.map((segmentation) => ({
+            ...segmentation,
+            kind: 'segmentation' as const,
+          })),
+          ...legend.annotations.map((annotation) => ({
+            ...annotation,
+            kind: 'annotation' as const,
+          })),
+        ]
       : []),
   ]
   const textWidth = width - padding * 2
@@ -183,10 +194,23 @@ async function drawLegend(
       ? `<circle cx="${padding + scaled(5)}" cy="${rowTop + scaled(6)}"
           r="${scaled(4.5)}"
           fill="rgb(${r},${g},${b})" stroke="rgba(255,255,255,0.4)" />`
-      : `<line x1="${padding}" y1="${rowTop + scaled(6)}"
-          x2="${padding + scaled(10)}" y2="${rowTop + scaled(6)}"
-          stroke="rgb(${r},${g},${b})" stroke-width="${scaled(2.5)}"
-          stroke-linecap="round" />`
+      : entry.kind === 'segmentation' && entry.colors && entry.colors.length > 1
+        ? entry.colors
+            .slice(0, 3)
+            .map((color, colorIndex, colors) => {
+              const segmentWidth = scaled(10) / colors.length
+              const x1 = padding + segmentWidth * colorIndex
+              const x2 = padding + segmentWidth * (colorIndex + 1)
+              return `<line x1="${x1}" y1="${rowTop + scaled(6)}"
+                x2="${x2}" y2="${rowTop + scaled(6)}"
+                stroke="rgb(${color[0]},${color[1]},${color[2]})"
+                stroke-width="${scaled(2.5)}" stroke-linecap="round" />`
+            })
+            .join('')
+        : `<line x1="${padding}" y1="${rowTop + scaled(6)}"
+            x2="${padding + scaled(10)}" y2="${rowTop + scaled(6)}"
+            stroke="rgb(${r},${g},${b})" stroke-width="${scaled(2.5)}"
+            stroke-linecap="round" />`
     const text = entry.lines.map((line, lineIndex) => `
       <tspan x="${padding + scaled(17)}"
         y="${rowTop + scaled(10) + lineIndex * entryLineHeight}">

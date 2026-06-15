@@ -6,13 +6,21 @@ import {
   useState,
   type RefObject,
 } from 'react'
-import type { ImageAnnotation, LoadedImage } from '../types'
+import type {
+  ImageAnnotation,
+  LoadedImage,
+  LoadedSegmentation,
+  SegmentationClass,
+  SegmentationColorMode,
+  SegmentationMode,
+} from '../types'
 import {
   exportViewSnapshot,
   type SnapshotExportRequest,
   type SnapshotLegend,
   type SnapshotScale,
 } from '../lib/viewSnapshot'
+import { getUniqueSegmentationColor } from '../lib/geojson'
 import { calculateViewScaleBar } from '../lib/viewScale'
 
 type UsePaneSnapshotExportArgs = {
@@ -23,6 +31,13 @@ type UsePaneSnapshotExportArgs = {
   grayscaleEnabled: boolean
   annotations: ImageAnnotation[]
   selectedAnnotationId: string | null
+  segmentation: LoadedSegmentation | null
+  segmentationVisible: boolean
+  segmentationMode: SegmentationMode
+  segmentationColorMode: SegmentationColorMode
+  segmentationSingleColor: [number, number, number]
+  segmentationClassOverrides: Record<string, [number, number, number]>
+  segmentationClasses: SegmentationClass[]
   viewState: { zoom?: number } | null
   initialViewState: { zoom?: number } | null
 }
@@ -44,6 +59,13 @@ export function usePaneSnapshotExport({
   grayscaleEnabled,
   annotations,
   selectedAnnotationId,
+  segmentation,
+  segmentationVisible,
+  segmentationMode,
+  segmentationColorMode,
+  segmentationSingleColor,
+  segmentationClassOverrides,
+  segmentationClasses,
   viewState,
   initialViewState,
 }: UsePaneSnapshotExportArgs) {
@@ -59,6 +81,38 @@ export function usePaneSnapshotExport({
 
   const legend = useMemo<SnapshotLegend>(() => {
     const sourceChannels = image?.metadata?.Pixels?.Channels ?? []
+    const segmentationName =
+      segmentationMode === 'cell'
+        ? 'Cell segmentation'
+        : segmentationMode === 'nucleus'
+          ? 'Nuclei segmentation'
+          : 'Cell + nuclei segmentation'
+    let segmentations: SnapshotLegend['segmentations'] = []
+    if (segmentation && segmentationVisible) {
+      if (segmentationColorMode === 'class') {
+        segmentations = segmentationClasses.map((segmentationClass) => ({
+          name: segmentationClass.name,
+          color:
+            segmentationClassOverrides[segmentationClass.key] ??
+            segmentationClass.color,
+        }))
+      } else if (segmentationColorMode === 'single') {
+        segmentations = [{
+          name: segmentationName,
+          color: segmentationSingleColor,
+        }]
+      } else {
+        const uniqueColors = [0, 1, 2].map((index) => {
+          const [red, green, blue] = getUniqueSegmentationColor(index)
+          return [red, green, blue] as [number, number, number]
+        })
+        segmentations = [{
+          name: `${segmentationName} (unique colors)`,
+          color: uniqueColors[0],
+          colors: uniqueColors,
+        }]
+      }
+    }
     return {
       imageName: image?.fileName ?? 'Image',
       channels: visibleChannelIndices.map((channelIndex) => ({
@@ -67,6 +121,7 @@ export function usePaneSnapshotExport({
           ? [255, 255, 255]
           : colors[channelIndex] ?? [255, 255, 255],
       })),
+      segmentations,
       annotations: annotations.map((annotation) => ({
         name: annotation.name,
         // Selected annotations render with the viewer's yellow highlight
@@ -82,6 +137,13 @@ export function usePaneSnapshotExport({
     colors,
     grayscaleEnabled,
     image,
+    segmentation,
+    segmentationClasses,
+    segmentationClassOverrides,
+    segmentationColorMode,
+    segmentationMode,
+    segmentationSingleColor,
+    segmentationVisible,
     selectedAnnotationId,
     visibleChannelIndices,
   ])
