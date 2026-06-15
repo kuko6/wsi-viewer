@@ -7,7 +7,7 @@ import type {
 } from 'geojson'
 import type {
   AnnotationPoint,
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   SegmentationProperties,
 } from '../types'
 
@@ -45,8 +45,8 @@ function openRing(coordinates: number[][]): AnnotationPoint[] | null {
 // ring; MultiPolygons become one annotation per polygon.
 export function annotationsFromGeoJson(
   features: Feature<Geometry, SegmentationProperties>[],
-): FreehandRoiAnnotation[] {
-  const imported: FreehandRoiAnnotation[] = []
+): ImageAnnotation[] {
+  const imported: ImageAnnotation[] = []
   for (const feature of features) {
     const geometry = feature.geometry
     const rings =
@@ -74,7 +74,7 @@ export function annotationsFromGeoJson(
         smartSegmentation:
           feature.properties?.smartSegmentation &&
           typeof feature.properties.smartSegmentation === 'object'
-            ? feature.properties.smartSegmentation as FreehandRoiAnnotation['smartSegmentation']
+            ? feature.properties.smartSegmentation as ImageAnnotation['smartSegmentation']
             : undefined,
       })
     }
@@ -89,8 +89,8 @@ export function annotationsFromGeoJson(
 // our tools (freehand, rectangle, polygon, ellipse) produce closed regions — so
 // a single closed Polygon covers all of them. Coordinates stay in image-pixel
 // [x, y], the same space QuPath uses, so a round-trip lines up with the image.
-function annotationToFeature(roi: FreehandRoiAnnotation): Feature<Polygon> {
-  const ring = roi.points.map((p) => [p[0], p[1]] as [number, number])
+function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
+  const ring = annotation.points.map((p) => [p[0], p[1]] as [number, number])
   if (ring.length > 0) {
     const first = ring[0]
     ring.push([first[0], first[1]])
@@ -102,14 +102,15 @@ function annotationToFeature(roi: FreehandRoiAnnotation): Feature<Polygon> {
   // the format QuPath itself writes.
   const properties: Record<string, unknown> = {
     objectType: 'annotation',
-    name: roi.name,
+    name: annotation.name,
   }
-  if (roi.smartSegmentation) {
-    properties.smartSegmentation = roi.smartSegmentation
+  if (annotation.smartSegmentation) {
+    properties.smartSegmentation = annotation.smartSegmentation
   }
 
-  const quant = roi.quantification
+  const quant = annotation.quantification
   if (quant.status === 'complete') {
+    properties.measurementSource = 'raw-source-pixels'
     const measurements: Record<string, number> = {
       'Area px^2': quant.geometry.area,
       'Perimeter px': quant.geometry.perimeter,
@@ -135,11 +136,11 @@ function annotationToFeature(roi: FreehandRoiAnnotation): Feature<Polygon> {
 
 // Collapse every annotation in a pane into one FeatureCollection.
 export function annotationsToGeoJson(
-  rois: FreehandRoiAnnotation[],
+  annotations: ImageAnnotation[],
 ): FeatureCollection<Polygon> {
   return {
     type: 'FeatureCollection',
-    features: rois.map(annotationToFeature),
+    features: annotations.map(annotationToFeature),
   }
 }
 
@@ -158,11 +159,11 @@ function exportFileName(imageName?: string): string {
 // has no path set on the download, so it falls back to a native Save As dialog
 // pre-filled with `exportFileName` — no extra IPC round-trip to main needed.
 export function downloadAnnotationsGeoJson(
-  rois: FreehandRoiAnnotation[],
+  annotations: ImageAnnotation[],
   imageName?: string,
 ): void {
-  if (rois.length === 0) return
-  const json = JSON.stringify(annotationsToGeoJson(rois), null, 2)
+  if (annotations.length === 0) return
+  const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
   const blob = new Blob([json], { type: 'application/geo+json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

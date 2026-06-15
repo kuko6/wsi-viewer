@@ -1,7 +1,7 @@
 import type {
   AnnotationPoint,
-  RoiChannelStats,
-  RoiGeometryStats,
+  AnnotationChannelStats,
+  AnnotationGeometryStats,
 } from '../types'
 import { getDomainMax } from './contrast'
 import type { ChannelHistogram } from './histogram'
@@ -42,13 +42,13 @@ type ChannelAccumulator = {
   values: number[] | null
 }
 
-export type RoiQuantificationResult = {
-  geometry: RoiGeometryStats
-  channels: RoiChannelStats[]
+export type AnnotationQuantificationResult = {
+  geometry: AnnotationGeometryStats
+  channels: AnnotationChannelStats[]
   elapsedMs: number
 }
 
-type RoiPixel = {
+type AnnotationPixel = {
   localX: number
   localY: number
 }
@@ -106,7 +106,7 @@ function getLevelShape(level: PixelLevel): TileShape {
   }
 }
 
-export function computeRoiGeometry(points: AnnotationPoint[]): RoiGeometryStats {
+export function computeAnnotationGeometry(points: AnnotationPoint[]): AnnotationGeometryStats {
   if (points.length === 0) {
     return {
       area: 0,
@@ -223,7 +223,7 @@ function medianFromValues(values: number[] | null, count: number): number {
   return count % 2 === 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2
 }
 
-function finalizeAccumulator(acc: ChannelAccumulator): RoiChannelStats {
+function finalizeAccumulator(acc: ChannelAccumulator): AnnotationChannelStats {
   return {
     channelIndex: acc.channelIndex,
     channelName: acc.channelName,
@@ -237,11 +237,11 @@ function finalizeAccumulator(acc: ChannelAccumulator): RoiChannelStats {
   }
 }
 
-function getRoiTileRange(args: {
+function getAnnotationTileRange(args: {
   level: PixelLevel
   points: AnnotationPoint[]
 }): {
-  geometry: RoiGeometryStats
+  geometry: AnnotationGeometryStats
   shape: TileShape
   startX: number
   startY: number
@@ -254,7 +254,7 @@ function getRoiTileRange(args: {
 } {
   const { level, points } = args
   const shape = getLevelShape(level)
-  const geometry = computeRoiGeometry(points)
+  const geometry = computeAnnotationGeometry(points)
   const bbox = geometry.bbox
   const startX = Math.max(0, Math.floor(bbox.minX))
   const startY = Math.max(0, Math.floor(bbox.minY))
@@ -283,7 +283,7 @@ function getInsidePixelsForTile(args: {
   startY: number
   endX: number
   endY: number
-}): RoiPixel[] {
+}): AnnotationPixel[] {
   const { points, shape, tx, ty, startX, startY, endX, endY } = args
   const originX = tx * shape.tileWidth
   const originY = ty * shape.tileHeight
@@ -301,7 +301,7 @@ function getInsidePixelsForTile(args: {
   )
   if (localEndX <= localStartX || localEndY <= localStartY) return []
 
-  const pixels: RoiPixel[] = []
+  const pixels: AnnotationPixel[] = []
   for (let y = localStartY; y < localEndY; y++) {
     const imageY = originY + y
     for (let x = localStartX; x < localEndX; x++) {
@@ -314,7 +314,7 @@ function getInsidePixelsForTile(args: {
   return pixels
 }
 
-export async function computeRoiHistogramForChannel(args: {
+export async function computeAnnotationHistogramForChannel(args: {
   loader: PixelLevel[]
   points: AnnotationPoint[]
   channelIndex: number
@@ -339,7 +339,7 @@ export async function computeRoiHistogramForChannel(args: {
   }
   const level = loader[0]
   if (!level) throw new Error('Image has no level-0 loader')
-  const range = getRoiTileRange({ level, points })
+  const range = getAnnotationTileRange({ level, points })
   const { shape, startX, startY, endX, endY } = range
 
   const bins = new Uint32Array(binCount)
@@ -416,14 +416,14 @@ export async function computeRoiHistogramForChannel(args: {
   return { bins, binCount, domainMax, binWidth, total }
 }
 
-export async function quantifyFreehandRoi(args: {
+export async function quantifyAnnotation(args: {
   loader: PixelLevel[]
   points: AnnotationPoint[]
   visibleChannels: number[]
   channelNames: string[]
   pixelType: string | undefined
   signal?: AbortSignal
-}): Promise<RoiQuantificationResult> {
+}): Promise<AnnotationQuantificationResult> {
   const { loader, points, visibleChannels, channelNames, pixelType, signal } = args
   const started = performance.now()
   if (points.length < 3) {
@@ -431,7 +431,7 @@ export async function quantifyFreehandRoi(args: {
   }
   const level = loader[0]
   if (!level) throw new Error('Image has no level-0 loader')
-  const range = getRoiTileRange({ level, points })
+  const range = getAnnotationTileRange({ level, points })
   const { geometry, shape, startX, startY, endX, endY } = range
   const integerPixels = isIntegerPixelType(pixelType)
   const integerDomain = getIntegerDomain(pixelType)

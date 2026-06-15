@@ -17,6 +17,10 @@
 //     Annotations ▸ …) target the right pane.
 
 import type { ActiveAnnotationTool } from '../types'
+import type {
+  LocalFileRegistration,
+  LocalResourceRegistration,
+} from './localResources'
 import type { SnapshotScale } from './viewSnapshot'
 
 type PaneMenuState = {
@@ -26,14 +30,14 @@ type PaneMenuState = {
   canDowncast: boolean
   annotationTool: ActiveAnnotationTool | null
   freehandMode: boolean
-  hasRois: boolean
-  hasSelectedRoi: boolean
-  canCopyRoisToPanes: boolean
-  canUndoRoiAction: boolean
-  canCopySelectedRoiHistogram: boolean
+  hasAnnotations: boolean
+  hasSelectedAnnotation: boolean
+  canCopyAnnotationsToPanes: boolean
+  canUndoAnnotationAction: boolean
+  canCopySelectedAnnotationHistogram: boolean
   canCopyImageAnnotationHistograms: boolean
   canCopyAllAnnotationHistograms: boolean
-  selectedRoiChannels: {
+  selectedAnnotationChannels: {
     channelIndex: number
     channelName: string
   }[]
@@ -59,14 +63,14 @@ type PublishedMenuState = {
   canDowncast: boolean
   annotationTool: ActiveAnnotationTool | null
   freehandMode: boolean
-  hasRois: boolean
-  hasSelectedRoi: boolean
-  canCopyRoisToPanes: boolean
-  canUndoRoiAction: boolean
-  canCopySelectedRoiHistogram: boolean
+  hasAnnotations: boolean
+  hasSelectedAnnotation: boolean
+  canCopyAnnotationsToPanes: boolean
+  canUndoAnnotationAction: boolean
+  canCopySelectedAnnotationHistogram: boolean
   canCopyImageAnnotationHistograms: boolean
   canCopyAllAnnotationHistograms: boolean
-  selectedRoiChannels: { channelIndex: number; channelName: string }[]
+  selectedAnnotationChannels: { channelIndex: number; channelName: string }[]
   imageChannels: { channelIndex: number; channelName: string }[]
   canClosePane: boolean
   canMirror: boolean
@@ -86,22 +90,22 @@ function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): bool
     a.canDowncast === b.canDowncast &&
     a.annotationTool === b.annotationTool &&
     a.freehandMode === b.freehandMode &&
-    a.hasRois === b.hasRois &&
-    a.hasSelectedRoi === b.hasSelectedRoi &&
-    a.canCopyRoisToPanes === b.canCopyRoisToPanes &&
-    a.canUndoRoiAction === b.canUndoRoiAction &&
-    a.canCopySelectedRoiHistogram === b.canCopySelectedRoiHistogram &&
+    a.hasAnnotations === b.hasAnnotations &&
+    a.hasSelectedAnnotation === b.hasSelectedAnnotation &&
+    a.canCopyAnnotationsToPanes === b.canCopyAnnotationsToPanes &&
+    a.canUndoAnnotationAction === b.canUndoAnnotationAction &&
+    a.canCopySelectedAnnotationHistogram === b.canCopySelectedAnnotationHistogram &&
     a.canCopyImageAnnotationHistograms === b.canCopyImageAnnotationHistograms &&
     a.canCopyAllAnnotationHistograms === b.canCopyAllAnnotationHistograms &&
     a.canClosePane === b.canClosePane &&
     a.canMirror === b.canMirror &&
     a.canLink === b.canLink &&
     a.synchronized === b.synchronized &&
-    a.selectedRoiChannels.length === b.selectedRoiChannels.length &&
-    a.selectedRoiChannels.every(
+    a.selectedAnnotationChannels.length === b.selectedAnnotationChannels.length &&
+    a.selectedAnnotationChannels.every(
       (ch, i) =>
-        ch.channelIndex === b.selectedRoiChannels[i].channelIndex &&
-        ch.channelName === b.selectedRoiChannels[i].channelName,
+        ch.channelIndex === b.selectedAnnotationChannels[i].channelIndex &&
+        ch.channelName === b.selectedAnnotationChannels[i].channelName,
     ) &&
     a.imageChannels.length === b.imageChannels.length &&
     a.imageChannels.every(
@@ -123,17 +127,17 @@ function publish() {
     canDowncast: active?.canDowncast ?? false,
     annotationTool: active?.annotationTool ?? null,
     freehandMode: active?.freehandMode ?? false,
-    hasRois: active?.hasRois ?? false,
-    hasSelectedRoi: active?.hasSelectedRoi ?? false,
-    canCopyRoisToPanes: active?.canCopyRoisToPanes ?? false,
-    canUndoRoiAction: active?.canUndoRoiAction ?? false,
-    canCopySelectedRoiHistogram: active?.canCopySelectedRoiHistogram ?? false,
+    hasAnnotations: active?.hasAnnotations ?? false,
+    hasSelectedAnnotation: active?.hasSelectedAnnotation ?? false,
+    canCopyAnnotationsToPanes: active?.canCopyAnnotationsToPanes ?? false,
+    canUndoAnnotationAction: active?.canUndoAnnotationAction ?? false,
+    canCopySelectedAnnotationHistogram: active?.canCopySelectedAnnotationHistogram ?? false,
     canCopyImageAnnotationHistograms:
       active?.canCopyImageAnnotationHistograms ?? false,
     canCopyAllAnnotationHistograms: Array.from(paneStates.values()).some(
       (state) => state.canCopyAllAnnotationHistograms,
     ),
-    selectedRoiChannels: active?.selectedRoiChannels ?? [],
+    selectedAnnotationChannels: active?.selectedAnnotationChannels ?? [],
     imageChannels: active?.imageChannels ?? [],
     canClosePane: appCanClosePane,
     canMirror: active?.hasImage ?? false,
@@ -192,11 +196,11 @@ export function reportSynchronized(value: boolean) {
 const target = new EventTarget()
 
 const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
-ipc?.on('menu:open-image', (_e: unknown, filePath: string) => {
-  target.dispatchEvent(new CustomEvent('open-image', { detail: filePath }))
+ipc?.on('menu:open-image', (source: LocalResourceRegistration) => {
+  target.dispatchEvent(new CustomEvent('open-image', { detail: source }))
 })
-ipc?.on('menu:open-segmentation', (_e: unknown, filePath: string) => {
-  target.dispatchEvent(new CustomEvent('open-segmentation', { detail: filePath }))
+ipc?.on('menu:open-segmentation', (source: LocalFileRegistration) => {
+  target.dispatchEvent(new CustomEvent('open-segmentation', { detail: source }))
 })
 ipc?.on('menu:close-segmentation', () => {
   target.dispatchEvent(new Event('close-segmentation'))
@@ -210,7 +214,6 @@ ipc?.on('menu:close-pane', () => {
 ipc?.on(
   'menu:set-type',
   (
-    _e: unknown,
     type: 'uint8' | 'uint16',
     scope: 'active' | 'all',
   ) => {
@@ -240,23 +243,23 @@ ipc?.on('menu:match-to-first', () => {
 ipc?.on('menu:toggle-sync', () => {
   target.dispatchEvent(new Event('toggle-sync'))
 })
-ipc?.on('menu:set-freehand-mode', (_e: unknown, active: boolean) => {
+ipc?.on('menu:set-freehand-mode', (active: boolean) => {
   target.dispatchEvent(new CustomEvent('set-freehand-mode', { detail: active }))
 })
-ipc?.on('menu:set-annotation-tool', (_e: unknown, tool: ActiveAnnotationTool | null) => {
+ipc?.on('menu:set-annotation-tool', (tool: ActiveAnnotationTool | null) => {
   target.dispatchEvent(new CustomEvent('set-annotation-tool', { detail: tool }))
 })
-ipc?.on('menu:undo-roi-action', () => {
-  target.dispatchEvent(new Event('undo-roi-action'))
+ipc?.on('menu:undo-annotation-action', () => {
+  target.dispatchEvent(new Event('undo-annotation-action'))
 })
-ipc?.on('menu:delete-selected-roi', () => {
-  target.dispatchEvent(new Event('delete-selected-roi'))
+ipc?.on('menu:delete-selected-annotation', () => {
+  target.dispatchEvent(new Event('delete-selected-annotation'))
 })
-ipc?.on('menu:clear-roi-selection', () => {
-  target.dispatchEvent(new Event('clear-roi-selection'))
+ipc?.on('menu:clear-annotation-selection', () => {
+  target.dispatchEvent(new Event('clear-annotation-selection'))
 })
-ipc?.on('menu:copy-selected-roi-histogram', () => {
-  target.dispatchEvent(new Event('copy-selected-roi-histogram'))
+ipc?.on('menu:copy-selected-annotation-histogram', () => {
+  target.dispatchEvent(new Event('copy-selected-annotation-histogram'))
 })
 ipc?.on('menu:copy-image-annotation-histograms', () => {
   target.dispatchEvent(new Event('copy-image-annotation-histograms'))
@@ -264,25 +267,25 @@ ipc?.on('menu:copy-image-annotation-histograms', () => {
 ipc?.on('menu:copy-all-annotation-histograms', () => {
   target.dispatchEvent(new Event('copy-all-annotation-histograms'))
 })
-ipc?.on('menu:open-selected-roi-channel-histogram', (_e: unknown, channelIndex: number) => {
-  target.dispatchEvent(new CustomEvent('open-selected-roi-channel-histogram', { detail: channelIndex }))
+ipc?.on('menu:open-selected-annotation-channel-histogram', (channelIndex: number) => {
+  target.dispatchEvent(new CustomEvent('open-selected-annotation-channel-histogram', { detail: channelIndex }))
 })
-ipc?.on('menu:open-channel-histogram', (_e: unknown, channelIndex: number) => {
+ipc?.on('menu:open-channel-histogram', (channelIndex: number) => {
   target.dispatchEvent(new CustomEvent('open-channel-histogram', { detail: channelIndex }))
 })
-ipc?.on('menu:copy-rois-to-panes', () => {
-  target.dispatchEvent(new Event('copy-rois-to-panes'))
+ipc?.on('menu:copy-annotations-to-panes', () => {
+  target.dispatchEvent(new Event('copy-annotations-to-panes'))
 })
 ipc?.on('menu:export-annotations', () => {
   target.dispatchEvent(new Event('export-annotations'))
 })
-ipc?.on('menu:export-view-options', (_e: unknown, scale: SnapshotScale) => {
+ipc?.on('menu:export-view-options', (scale: SnapshotScale) => {
   target.dispatchEvent(new CustomEvent('export-view-options', { detail: scale }))
 })
 
 export type MenuEventMap = {
-  'open-image': string
-  'open-segmentation': string
+  'open-image': LocalResourceRegistration
+  'open-segmentation': LocalFileRegistration
   'close-segmentation': void
   'close-image': void
   'close-pane': void
@@ -299,15 +302,15 @@ export type MenuEventMap = {
   'toggle-sync': void
   'set-freehand-mode': boolean
   'set-annotation-tool': ActiveAnnotationTool | null
-  'undo-roi-action': void
-  'delete-selected-roi': void
-  'clear-roi-selection': void
-  'copy-selected-roi-histogram': void
+  'undo-annotation-action': void
+  'delete-selected-annotation': void
+  'clear-annotation-selection': void
+  'copy-selected-annotation-histogram': void
   'copy-image-annotation-histograms': void
   'copy-all-annotation-histograms': void
-  'open-selected-roi-channel-histogram': number
+  'open-selected-annotation-channel-histogram': number
   'open-channel-histogram': number
-  'copy-rois-to-panes': void
+  'copy-annotations-to-panes': void
   'export-annotations': void
   'export-view-options': SnapshotScale
 }
@@ -321,23 +324,4 @@ export function onMenuEvent<K extends keyof MenuEventMap>(
   }
   target.addEventListener(name, listener)
   return () => target.removeEventListener(name, listener)
-}
-
-// Turn an absolute filesystem path into a viv-file:// URL that the renderer
-// can hand to Viv's URL-based loaders. The protocol handler in main streams
-// from disk and honors Range requests, so GeoTIFF.js / loadOmeTiff only pull
-// the bytes they need — same lazy behavior as a drag-dropped File and
-// dramatically faster than reading the whole file across IPC.
-export function pathToLocalUrl(filePath: string): string {
-  // Encode the entire absolute path as a single opaque path segment under a
-  // fixed host. We can't put the raw path after 'viv-file://' because
-  // viv-file is a standard scheme — Chromium would treat the first segment
-  // ('/Users/...' → 'Users') as the host and drop it. encodeURIComponent
-  // turns the slashes into %2F so the whole path survives as one segment;
-  // the main-side handler reverses it with decodeURIComponent.
-  return 'viv-file://local/' + encodeURIComponent(filePath)
-}
-
-export function nameFromPath(filePath: string): string {
-  return filePath.split(/[\\/]/).pop() ?? 'unknown'
 }

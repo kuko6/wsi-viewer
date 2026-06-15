@@ -78,6 +78,70 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
 
 let win: BrowserWindow | null;
 
+type LocalResourceRegistration = {
+  kind: "file" | "zarr";
+  id: string;
+  url: string;
+  name: string;
+};
+
+type LocalResourceRecord = {
+  kind: LocalResourceRegistration["kind"];
+  path: string;
+  ownerId: number;
+};
+
+const localResources = new Map<string, LocalResourceRecord>();
+
+async function registerLocalResource(
+  selectedPath: string,
+  ownerId: number,
+): Promise<LocalResourceRegistration> {
+  if (!path.isAbsolute(selectedPath)) {
+    throw new Error("Local resource path must be absolute");
+  }
+  const resolved = await realpath(selectedPath);
+  const info = await stat(resolved);
+  const name = path.basename(selectedPath);
+  const kind = info.isDirectory() ? "zarr" : info.isFile() ? "file" : null;
+  if (!kind) throw new Error("Selected resource must be a file or directory");
+  if (kind === "zarr" && !name.toLowerCase().endsWith(".zarr")) {
+    throw new Error("Selected directory must end in .zarr");
+  }
+  const id = randomUUID();
+  localResources.set(id, { kind, path: resolved, ownerId });
+  return {
+    kind,
+    id,
+    // Viv's plain-TIFF fallback detects the format from the URL suffix before
+    // asking GeoTIFF.js to read it. The basename is non-authoritative; the
+    // unguessable host remains the capability resolved by the protocol.
+    url:
+      kind === "file"
+        ? `viv-file://${id}/${encodeURIComponent(name)}`
+        : `viv-zarr://${id}/`,
+    name,
+  };
+}
+
+function localResourceForOwner(
+  id: string,
+  ownerId: number,
+): LocalResourceRecord | null {
+  const resource = localResources.get(id);
+  return resource?.ownerId === ownerId ? resource : null;
+}
+
+function releaseLocalResource(id: string, ownerId: number) {
+  if (localResourceForOwner(id, ownerId)) localResources.delete(id);
+}
+
+function releaseLocalResourcesForOwner(ownerId: number) {
+  for (const [id, resource] of localResources) {
+    if (resource.ownerId === ownerId) localResources.delete(id);
+  }
+}
+
 // Mirror of what the renderer reports via 'menu:state'. The menu is rebuilt
 // from this object every time it changes so checkmarks and enabled/disabled
 // stay in sync with the loaded image / segmentation.
@@ -91,14 +155,14 @@ type RendererMenuState = {
   canDowncast: boolean;
   annotationTool: AnnotationTool | null;
   freehandMode: boolean;
-  hasRois: boolean;
-  hasSelectedRoi: boolean;
-  canCopyRoisToPanes: boolean;
-  canUndoRoiAction: boolean;
-  canCopySelectedRoiHistogram: boolean;
+  hasAnnotations: boolean;
+  hasSelectedAnnotation: boolean;
+  canCopyAnnotationsToPanes: boolean;
+  canUndoAnnotationAction: boolean;
+  canCopySelectedAnnotationHistogram: boolean;
   canCopyImageAnnotationHistograms: boolean;
   canCopyAllAnnotationHistograms: boolean;
-  selectedRoiChannels: {
+  selectedAnnotationChannels: {
     channelIndex: number;
     channelName: string;
   }[];
@@ -125,14 +189,14 @@ let menuState: RendererMenuState = {
   canDowncast: false,
   annotationTool: null,
   freehandMode: false,
-  hasRois: false,
-  hasSelectedRoi: false,
-  canCopyRoisToPanes: false,
-  canUndoRoiAction: false,
-  canCopySelectedRoiHistogram: false,
+  hasAnnotations: false,
+  hasSelectedAnnotation: false,
+  canCopyAnnotationsToPanes: false,
+  canUndoAnnotationAction: false,
+  canCopySelectedAnnotationHistogram: false,
   canCopyImageAnnotationHistograms: false,
   canCopyAllAnnotationHistograms: false,
-  selectedRoiChannels: [],
+  selectedAnnotationChannels: [],
   imageChannels: [],
   canClosePane: false,
   canMirror: false,
@@ -174,12 +238,21 @@ function snapshotResolutionItems(): MenuItemConstructorOptions[] {
 
 async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   if (!win) return;
+  const target = win.webContents;
   const result = await dialog.showOpenDialog(win, {
     properties: ["openFile"],
     filters,
   });
   if (result.canceled || result.filePaths.length === 0) return;
-  win.webContents.send(channel, result.filePaths[0]);
+  const registration = await registerLocalResource(
+    result.filePaths[0],
+    target.id,
+  );
+  if (target.isDestroyed()) {
+    releaseLocalResource(registration.id, target.id);
+    return;
+  }
+  target.send(channel, registration);
 }
 
 async function requestImageType(type: "uint8" | "uint16") {
@@ -202,24 +275,56 @@ async function requestImageType(type: "uint8" | "uint16") {
 
 async function pickDirectoryAndSend(channel: string) {
   if (!win) return;
+  const target = win.webContents;
   const result = await dialog.showOpenDialog(win, {
     properties: ["openDirectory"],
     title: "Open OME-Zarr Dataset",
   });
   if (result.canceled || result.filePaths.length === 0) return;
-  win.webContents.send(channel, result.filePaths[0]);
+  const registration = await registerLocalResource(
+    result.filePaths[0],
+    target.id,
+  );
+  if (target.isDestroyed()) {
+    releaseLocalResource(registration.id, target.id);
+    return;
+  }
+  target.send(channel, registration);
+}
+
+function parseByteRange(
+  value: string,
+  fileSize: number,
+): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || fileSize <= 0 || (!match[1] && !match[2])) return null;
+
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
+    return {
+      start: Math.max(0, fileSize - suffixLength),
+      end: fileSize - 1,
+    };
+  }
+
+  const start = Number(match[1]);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= fileSize) return null;
+  const requestedEnd = match[2] ? Number(match[2]) : fileSize - 1;
+  if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) return null;
+  return { start, end: Math.min(requestedEnd, fileSize - 1) };
 }
 
 function buildMenu() {
   const isMac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [];
-  const selectedRoiChannelItems: MenuItemConstructorOptions[] =
-    menuState.selectedRoiChannels.length > 0
-      ? menuState.selectedRoiChannels.map((channel) => ({
+  const selectedAnnotationChannelItems: MenuItemConstructorOptions[] =
+    menuState.selectedAnnotationChannels.length > 0
+      ? menuState.selectedAnnotationChannels.map((channel) => ({
           label: channel.channelName,
           click: () =>
             win?.webContents.send(
-              "menu:open-selected-roi-channel-histogram",
+              "menu:open-selected-annotation-channel-histogram",
               channel.channelIndex,
             ),
         }))
@@ -285,7 +390,7 @@ function buildMenu() {
       {
         label: "Export Annotations as GeoJSON…",
         accelerator: "CmdOrCtrl+E",
-        enabled: menuState.hasRois,
+        enabled: menuState.hasAnnotations,
         click: () => win?.webContents.send("menu:export-annotations"),
       },
       {
@@ -413,26 +518,26 @@ function buildMenu() {
       {
         label: "Undo Annotation Change",
         accelerator: "CmdOrCtrl+Alt+Z",
-        enabled: menuState.canUndoRoiAction,
-        click: () => win?.webContents.send("menu:undo-roi-action"),
+        enabled: menuState.canUndoAnnotationAction,
+        click: () => win?.webContents.send("menu:undo-annotation-action"),
       },
       {
         label: "Delete Selected Annotation",
         accelerator: "Shift+Delete",
-        enabled: menuState.hasSelectedRoi,
-        click: () => win?.webContents.send("menu:delete-selected-roi"),
+        enabled: menuState.hasSelectedAnnotation,
+        click: () => win?.webContents.send("menu:delete-selected-annotation"),
       },
       {
         label: "Clear Annotation Selection",
-        enabled: menuState.hasSelectedRoi,
-        click: () => win?.webContents.send("menu:clear-roi-selection"),
+        enabled: menuState.hasSelectedAnnotation,
+        click: () => win?.webContents.send("menu:clear-annotation-selection"),
       },
       { type: "separator" },
       {
         label: "Copy Selected Annotation Histogram",
         accelerator: "CmdOrCtrl+C",
-        enabled: menuState.canCopySelectedRoiHistogram,
-        click: () => win?.webContents.send("menu:copy-selected-roi-histogram"),
+        enabled: menuState.canCopySelectedAnnotationHistogram,
+        click: () => win?.webContents.send("menu:copy-selected-annotation-histogram"),
       },
       {
         label: "Copy Image Annotation Histograms",
@@ -449,14 +554,14 @@ function buildMenu() {
       },
       {
         label: "Open Selected Annotation Histogram",
-        enabled: menuState.selectedRoiChannels.length > 0,
-        submenu: selectedRoiChannelItems,
+        enabled: menuState.selectedAnnotationChannels.length > 0,
+        submenu: selectedAnnotationChannelItems,
       },
       {
         label: "Copy Annotations to Other Panes",
         accelerator: "CmdOrCtrl+Alt+C",
-        enabled: menuState.hasRois && menuState.canCopyRoisToPanes,
-        click: () => win?.webContents.send("menu:copy-rois-to-panes"),
+        enabled: menuState.hasAnnotations && menuState.canCopyAnnotationsToPanes,
+        click: () => win?.webContents.send("menu:copy-annotations-to-panes"),
       },
     ],
   });
@@ -541,8 +646,13 @@ function createWindow() {
       `[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`,
     );
   });
+  const rendererId = win.webContents.id;
   win.webContents.on("render-process-gone", (_e, details) => {
+    releaseLocalResourcesForOwner(rendererId);
     console.log("[renderer crashed]", details);
+  });
+  win.on("closed", () => {
+    releaseLocalResourcesForOwner(rendererId);
   });
 
   if (VITE_DEV_SERVER_URL) {
@@ -597,6 +707,7 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   disposeSmartSegmentation();
   disposeOpenSlide();
+  localResources.clear();
 });
 
 app.on("activate", () => {
@@ -607,27 +718,30 @@ app.on("activate", () => {
 
 app.whenReady().then(() => {
   registerSmartSegmentationIpc();
-  registerOpenSlideIpc();
-  const zarrRoots = new Map<string, string>();
-  ipcMain.removeHandler("image:register-zarr");
-  ipcMain.removeHandler("image:release-zarr");
-  ipcMain.handle("image:register-zarr", async (_event, rootPath: unknown) => {
-    if (typeof rootPath !== "string" || !path.isAbsolute(rootPath)) {
-      throw new Error("OME-Zarr path must be absolute");
+  registerOpenSlideIpc((id, ownerId) => {
+    const resource = localResourceForOwner(id, ownerId);
+    if (!resource || resource.kind !== "file") {
+      throw new Error("OpenSlide file registration is invalid or expired");
     }
-    const resolved = await realpath(rootPath);
-    const info = await stat(resolved);
-    if (!info.isDirectory()) throw new Error("OME-Zarr dataset must be a directory");
-    const lower = path.basename(resolved).toLowerCase();
-    if (!lower.endsWith(".zarr")) {
-      throw new Error("Selected directory must end in .zarr");
-    }
-    const id = randomUUID();
-    zarrRoots.set(id, resolved);
-    return { id, url: `viv-zarr://${id}/` };
+    return resource.path;
   });
-  ipcMain.handle("image:release-zarr", (_event, id: unknown) => {
-    if (typeof id === "string") zarrRoots.delete(id);
+  ipcMain.removeHandler("local-resource:register-dropped");
+  ipcMain.removeHandler("local-resource:release");
+  ipcMain.handle(
+    "local-resource:register-dropped",
+    (event, selectedPath: unknown) => {
+      if (
+        typeof selectedPath !== "string" ||
+        !win ||
+        event.sender !== win.webContents
+      ) {
+        throw new Error("Invalid local resource registration");
+      }
+      return registerLocalResource(selectedPath, event.sender.id);
+    },
+  );
+  ipcMain.handle("local-resource:release", (event, id: unknown) => {
+    if (typeof id === "string") releaseLocalResource(id, event.sender.id);
   });
   ipcMain.removeAllListeners("image:pick-zarr");
   ipcMain.on("image:pick-zarr", () => {
@@ -636,8 +750,11 @@ app.whenReady().then(() => {
   protocol.handle("viv-zarr", async (request) => {
     try {
       const url = new URL(request.url);
-      const root = zarrRoots.get(url.host);
-      if (!root) return new Response("OME-Zarr dataset is no longer open", { status: 404 });
+      const resource = localResources.get(url.host);
+      if (!resource || resource.kind !== "zarr") {
+        return new Response("OME-Zarr dataset is no longer open", { status: 404 });
+      }
+      const root = resource.path;
       const relativePath = decodeURIComponent(url.pathname.slice(1));
       const candidate = path.resolve(root, relativePath);
       if (candidate !== root && !candidate.startsWith(root + path.sep)) {
@@ -671,10 +788,16 @@ app.whenReady().then(() => {
     // menu-opened files as fast as drag-dropped ones. We do it with fs
     // directly rather than net.fetch('file://') because the latter returns
     // ERR_FILE_NOT_FOUND for these URLs.
-    // URL shape is viv-file://local/<encodeURIComponent(absPath)>. The path
-    // is a single opaque segment (slashes were %2F-encoded) so we just strip
-    // the leading slash and decode to recover the original absolute path.
-    const filePath = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    // The URL host is an unguessable capability registered only after a
+    // native file pick or a real disk-backed File crosses the preload bridge.
+    // Renderer-controlled path strings are never resolved here.
+    const resource = localResources.get(new URL(request.url).host);
+    if (!resource || resource.kind !== "file") {
+      return new Response("File registration is invalid or expired", {
+        status: 404,
+      });
+    }
+    const filePath = resource.path;
 
     let fileSize: number;
     try {
@@ -691,15 +814,14 @@ app.whenReady().then(() => {
     };
 
     if (rangeHeader) {
-      const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
-      const start = m && m[1] ? parseInt(m[1], 10) : 0;
-      const end = m && m[2] ? parseInt(m[2], 10) : fileSize - 1;
-      if (start > end || start >= fileSize) {
+      const range = parseByteRange(rangeHeader, fileSize);
+      if (!range) {
         return new Response(null, {
           status: 416,
           headers: { "Content-Range": `bytes */${fileSize}` },
         });
       }
+      const { start, end } = range;
       const stream = createReadStream(filePath, { start, end });
       return new Response(Readable.toWeb(stream) as ReadableStream, {
         status: 206,

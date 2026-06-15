@@ -8,7 +8,7 @@ An Electron + React + Vite desktop app that renders whole-slide microscopy
 images (OME-TIFF / plain TIFF) from **local disk** using [Viv](https://github.com/hms-dbmi/viv)
 (deck.gl + luma.gl under the hood). On top of viewing it adds: a multi-pane
 workspace, channel/contrast controls, QuPath-style GeoJSON segmentation
-overlays, manual ROI annotation + per-channel quantification, and view-only
+overlays, manual annotations + per-channel quantification, and view-only
 image processing (downcast to 8-bit, morphology, thresholding).
 
 ## Commands
@@ -58,7 +58,7 @@ usually touches all three:
 ### Menu ↔ renderer bridge (`src/lib/menuBridge.ts`)
 
 The menu is native (main process) but its enabled/checked state depends on
-renderer state (is an image loaded? which pane is active? is a ROI selected?).
+renderer state (is an image loaded? which pane is active? is an annotation selected?).
 The bridge keeps them in sync:
 
 - **main → renderer**: menu clicks are sent as `menu:*` IPC, re-dispatched on a
@@ -70,7 +70,7 @@ The bridge keeps them in sync:
 - A menu action is broadcast to *every* pane — each pane handler guards on
   `isActiveRef.current` so only the active pane acts.
 - `publish()` **deduplicates** redundant `menu:state` sends. This matters: a
-  ROI vertex drag re-runs the menu-state effect every frame, and without the
+  annotation vertex drag re-runs the menu-state effect every frame, and without the
   dedupe main would rebuild the native menu each frame, making the macOS
   menubar visibly blink. Preserve this when adding menu state fields (extend
   `publishedStateEqual`).
@@ -78,50 +78,58 @@ The bridge keeps them in sync:
 ### `viv-file://` streaming protocol
 
 Local files are **not** read into memory and shipped over IPC. Instead
-`pathToLocalUrl(absPath)` (in `menuBridge.ts`) encodes the path as
-`viv-file://local/<encodeURIComponent(absPath)>`, and the handler in `main.ts`
-streams bytes off disk **honoring HTTP Range requests**. This lets GeoTIFF.js /
-`loadOmeTiff` lazily pull only the IFDs + visible tiles, so menu-opened files
-are as fast as drag-dropped ones. Drag-dropped files with an Electron `.path`
-are re-routed through this same URL path (`App.tsx` `toImageSource`) because the
-Blob/FileReader path serializes tile reads and stalls at high zoom.
+the main process registers each user-selected file under a random UUID and
+returns an opaque `viv-file://<id>/<display-name>` capability. The handler in `main.ts`
+resolves only registered IDs and streams bytes off disk **honoring HTTP Range
+requests**. This lets GeoTIFF.js / `loadOmeTiff` lazily pull only the IFDs +
+visible tiles, so menu-opened files are as fast as drag-dropped ones.
 
-> Security note (intentional, deferred): the protocol handler streams **any**
-> absolute path with no validation — an arbitrary-file-read reachable from the
-> renderer via `fetch()`. This is currently safe only because every
-> `viv-file://` URL traces to an explicit user file-pick. If you build a feature
-> that makes the renderer request paths the user didn't hand-pick (e.g.
-> "auto-open images from the same treatment"), add a directory-scoped allowlist
-> in the protocol handler **first**. The contextBridge is not the boundary here
-> — `fetch()` bypasses it; the protocol handler is.
+Native dialogs are registered directly in main. Drag-dropped files cross a
+dedicated preload API that calls `webUtils.getPathForFile(file)`; synthetic
+renderer-created `File` objects have no path and cannot register arbitrary
+filesystem locations. Registrations are tied to the originating renderer and
+released with the image loader (or immediately after GeoJSON parsing). Keep
+raw paths out of protocol URLs and generic renderer IPC.
 
 ## Renderer architecture
 
 ```
 App (multi-pane manager)
- └─ Pane (per-image state: channels, segmentation, ROIs, processing)
+ └─ Pane (per-image state: channels, segmentation, annotations, processing)
      ├─ LowDprViewer (the actual deck.gl/Viv canvas + overlays + interaction)
      ├─ ControlsPanel / HistogramStrip (channel UI)
-     ├─ SegmentationInspector / RoiInspector (floating panels)
+     ├─ SegmentationInspector / AnnotationInspector (floating panels)
      └─ Modals: HistogramModal, MorphologyModal, ThresholdModal
 ```
 
-- **`App.tsx`** owns the array of panes (`PaneSlot[]`), split/mirror/close,
-  drag-resize, drag-reorder, and pane "linking" (Match-to-First + delta-based
-  Synchronize Movement). Panes are keyed by a stable `id` so per-pane state
-  follows the pane through reorders. Files are routed to panes via one-shot
-  `pendingFile` / `pendingSegmentationFile` / `pendingRois` slots that the pane
+- **`App.tsx`** owns the array of panes (`PaneSlot[]`), layout state,
+  split/mirror/close orchestration, and pane "linking" (Match-to-First +
+  delta-based Synchronize Movement). Pure pane-tree transforms, ordering,
+  resizing, and rectangle geometry live in `lib/paneLayout.ts`. Panes are
+  keyed by a stable `id` so per-pane state follows the pane through reorders.
+  Files are routed to panes via one-shot
+  `pendingFile` / `pendingSegmentationFile` / `pendingAnnotations` slots that the pane
   consumes on mount/change and then clears.
-- **`Pane.tsx`** is the largest file (~2000 lines) and holds essentially all
-  per-image state. It reinitializes channel/contrast/segmentation/ROI state
-  whenever the `image` identity changes. Many handlers read state through
+- **`Pane.tsx`** coordinates the per-image domains and delegates their state
+  and lifecycle to focused controllers. It reinitializes display,
+  segmentation, and annotation state whenever the `image` identity changes.
+  Many handlers read state through
   `*Ref` mirrors so their identity stays stable for the memoized children (the
   Pane re-renders on every pan via `viewState`).
+- Per-image domains with independent state and lifecycle live in focused hooks,
+  including the display controller (`usePaneDisplay`, which owns channels,
+  contrast, histograms, and view processing), annotation, segmentation,
+  smart-segmentation, menu, keyboard, measurement, snapshot-export, drag/drop,
+  and viewport controllers.
+- `ControlsPanel.tsx` is only the sidebar composition shell. Its grouped
+  display, channel, annotation, and segmentation contracts render through the
+  matching components under `components/controls/`; state ownership remains
+  in the pane controllers.
 - **`LowDprViewer.tsx`** drops below Viv's high-level components to `VivViewer`
   specifically to force `useDevicePixels={false}` (Viv hardcodes `true`, which
-  4×'s texture VRAM on Retina). It builds the image layer config, the
-  segmentation layers, and the annotation layers, and implements all
-  pointer/annotation interaction (drawing, vertex editing, right-button pan).
+  4×'s texture VRAM on Retina). It composes the image layer config with
+  `useViewerOverlayLayers`; pointer, selection, annotation editing, and
+  right-button pan state live in `useViewerInteraction`.
 
 ### The loader-wrapper pattern (downcast / morphology / threshold)
 
@@ -131,7 +139,7 @@ each pyramid level's `getTile`/`getRaster` with
 never mutated. Re-wrapping changes the loader array identity, which is exactly
 what makes Viv refetch tiles (its cache key is `[loader, selections]`).
 
-In `Pane.tsx` the chain is: `image.loader` → `processingInputLoader`
+In `usePaneDisplay.ts` the chain is: `image.loader` → `processingInputLoader`
 (downcast wrap, if 8-bit mode) → `activeLoader` (morphology stack + previews
 wrapped outermost).
 Morphology ops **stack** (saved ops chain in order, then the
@@ -145,8 +153,10 @@ toggling off restores `preDowncastLimits`.
   radio-style selection. Inversion uses
   `InvertColorExtension` to flip the final composited image RGB in the fragment
   shader. Applying inversion after channel compositing avoids turning every
-  dark channel into a bright plane. Histograms (`processingInputLoader`) and ROI
-  quantification (`activeLoader`) keep reading the original data.
+  dark channel into a bright plane. Annotation summary statistics, annotation histogram
+  dialogs, and annotation histogram exports always read the original
+  `image.loader`; view processing never changes measurements. Image histograms
+  used by the processing UI continue to read `processingInputLoader`.
 
 - Morphology is a **per-tile** op so it replicate-pads at tile borders → thin
   seams on the ~256px tile grid (documented, accepted). Threshold is pointwise
@@ -178,10 +188,12 @@ The request path crosses all three process boundaries:
    A renderer-global lock prevents concurrent clicks across panes; per-pane
    generation/abort refs discard stale results after image replacement, close,
    or pane destruction.
-4. `electron/smartSegmentation.ts` validates and globally serializes requests,
-   owns one persistent sidecar process, and communicates through
-   length-prefixed stdin/stdout frames. Never send the WSI path to Python and
-   do not replace this transport with a localhost server.
+4. `electron/smartSegmentation.ts` validates and globally serializes requests.
+   `electron/smartSegmentationModels.ts` owns checkpoint storage, consent,
+   download, import, and integrity verification;
+   `electron/smartSegmentationSidecar.ts` owns the one persistent process and
+   length-prefixed stdin/stdout protocol. Never send the WSI path to Python
+   and do not replace this transport with a localhost server.
 5. `sidecar/smart_segmentation_sidecar.py` robustly normalizes the selected
    channel, replicates it to RGB, runs the selected SAM checkpoint with one
    positive point, and chooses the highest-score mask containing the click. The
@@ -192,7 +204,7 @@ The request path crosses all three process boundaries:
    back to source crop coordinates. MPS is preferred with CPU fallback.
 
 The returned geometry is committed immediately as a normal `tool: "polygon"`
-ROI named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
+annotation named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
 quantification, cross-pane copy, and GeoJSON export use the existing annotation
 pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
 must remain a polygon. Optional provenance (`mode`, source channel, model,
@@ -214,6 +226,9 @@ are intentionally omitted because the editor supports one exterior ring.
   micro-sam XXH128 is verified after download; a SHA-256 manifest is then
   persisted and checked on later launches. Downloads use a temporary file,
   expose progress to the renderer, and leave no partial model after failure.
+  This lifecycle belongs in `electron/smartSegmentationModels.ts`; protocol
+  framing and process restart behavior belong in
+  `electron/smartSegmentationSidecar.ts`.
 - A valid cached model skips both consent and download. Cancel/failure remains
   retryable from the Smart Segment controls.
 - The Smart Segment controls expose a model library. **Add checkpoint...**
@@ -262,7 +277,7 @@ are intentionally omitted because the editor supports one exterior ring.
 ### Segmentation pipeline (`lib/geojson.ts` + `types.ts`)
 
 GeoJSON (QuPath-style) → `partitionGeoJsonFeatures` splits `objectType:
-"annotation"` features into the ROI path and the rest into segmentation →
+"annotation"` features into the annotation path and the rest into segmentation →
 `geojsonToBinary` pre-triangulates into `BinaryFeatureCollection` (Float32
 positions, polygon indices, earcut triangles) so `GeoJsonLayer` skips JSON
 normalization/earcut on every rebuild. A QuPath feature's `nucleusGeometry`
@@ -314,7 +329,7 @@ this code fights them deliberately:
 - A single app-wide `geotiff` worker `Pool` (`lib/loaders.ts`) decompresses
   tiles off the main thread; never torn down, sized to `hardwareConcurrency-1`
   capped at 8.
-- ROI annotations carry **image-pixel coordinates**, so "copy to other panes"
+- Annotations carry **image-pixel coordinates**, so "copy to other panes"
   assumes the panes show the same tissue (different treatments registered to the
   same frame).
 - The annotate-vs-pan cursor is driven from **CSS** (`.pane.annotating` in

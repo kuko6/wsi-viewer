@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import { Pane } from './components/Pane'
 import type {
-  FreehandRoiAnnotation,
+  ImageAnnotation,
   LoadedImage,
   PaneDropZone,
 } from './types'
@@ -11,17 +10,15 @@ import {
   segmentationMatchKey,
   type SegmentationSource,
 } from './lib/geojson'
-import { isOpenSlideImageName, type ImageSource } from './lib/loaders'
 import { releaseLoadedImage } from './lib/imageLifecycle'
 import {
-  nameFromPath,
   onMenuEvent,
-  pathToLocalUrl,
   reportActivePane,
   reportCanClosePane,
   reportCanLink,
   reportSynchronized,
 } from './lib/menuBridge'
+import { releaseLocalResource } from './lib/localResources'
 import {
   allAnnotationHistogramsToTsv,
   type AnnotationHistogramExporter,
@@ -30,46 +27,40 @@ import {
   CopyBulkAnnotationHistogramsDialog,
   type BulkHistogramImageOption,
 } from './components/CopyBulkAnnotationHistogramsDialog'
+import type { PendingImageLoad } from './lib/paneCommands'
+import {
+  buildLayoutGeometry,
+  insertPanesAtEdge,
+  movePaneToEdge,
+  removePaneFromLayout,
+  reorderPanesForLayout,
+  replacePaneWithSplit,
+  resetLayoutSizes,
+  resizeLayoutSplit,
+  swapLayoutPanes,
+  type LayoutDirection,
+  type LayoutDivider,
+  type LayoutNode,
+  type LayoutRect,
+} from './lib/paneLayout'
 
 // Each pane carries a stable id; React keys by it so internal state
 // (channel visibility/contrast, controls open/close, etc.) follows the pane
 // through drag-reorders instead of staying glued to a position.
-// `pendingFile` is a one-shot "load this file" command; the pane consumes
-// it on mount/change and clears it via `onPendingFileConsumed`.
-// `pendingSegmentationFile` is the same pattern for GeoJSON overlays.
-// `pendingRois` is the same one-shot pattern for annotations copied here from another
-// pane (see copyRoisToOtherPanes): the pane merges them into its own annotation state
+// `pendingImageLoad` is a one-shot image command. A matching GeoJSON source is
+// carried inside the same command so it cannot load against the outgoing image
+// during an asynchronous replacement. `pendingSegmentationFile` is reserved
+// for standalone GeoJSON loads onto the current image.
+// `pendingAnnotations` is the same one-shot pattern for annotations copied here from another
+// pane (see copyAnnotationsToOtherPanes): the pane merges them into its own annotation state
 // and re-quantifies against its own image, then clears the slot.
 type PaneSlot = {
   id: string
   image: LoadedImage | null
   viewState: any | null
-  pendingFile?: ImageSource
+  pendingImageLoad?: PendingImageLoad
   pendingSegmentationFile?: SegmentationSource
-  pendingRois?: FreehandRoiAnnotation[]
-}
-
-type LayoutDirection = 'row' | 'column'
-type LayoutNode =
-  | { type: 'pane'; paneId: string }
-  | {
-      type: 'split'
-      id: string
-      direction: LayoutDirection
-      children: LayoutNode[]
-      sizes: number[]
-    }
-
-const MIN_LAYOUT_SIZE = 0.05
-const DIVIDER_SIZE = 6
-
-type LayoutRect = { x: number; y: number; width: number; height: number }
-type LayoutDivider = LayoutRect & {
-  key: string
-  splitId: string
-  dividerIndex: number
-  direction: LayoutDirection
-  parentExtent: number
+  pendingAnnotations?: ImageAnnotation[]
 }
 
 function Divider({
@@ -109,257 +100,6 @@ function Divider({
   )
 }
 
-function replacePaneWithSplit(
-  node: LayoutNode,
-  paneId: string,
-  newPaneIds: string[],
-  direction: LayoutDirection,
-  splitId: string,
-): LayoutNode {
-  if (node.type === 'pane') {
-    if (node.paneId !== paneId) return node
-    const paneIds = [paneId, ...newPaneIds]
-    return {
-      type: 'split',
-      id: splitId,
-      direction,
-      children: paneIds.map((id) => ({ type: 'pane', paneId: id })),
-      sizes: paneIds.map(() => 1),
-    }
-  }
-
-  const directIndex = node.children.findIndex(
-    (child) => child.type === 'pane' && child.paneId === paneId,
-  )
-  if (node.direction === direction && directIndex !== -1) {
-    const nextChildren = [...node.children]
-    const nextSizes = [...node.sizes]
-    const replacementSize = nextSizes[directIndex] / (newPaneIds.length + 1)
-    nextSizes[directIndex] = replacementSize
-    nextChildren.splice(
-      directIndex + 1,
-      0,
-      ...newPaneIds.map((id) => ({ type: 'pane', paneId: id }) as LayoutNode),
-    )
-    nextSizes.splice(
-      directIndex + 1,
-      0,
-      ...newPaneIds.map(() => replacementSize),
-    )
-    return { ...node, children: nextChildren, sizes: nextSizes }
-  }
-
-  return {
-    ...node,
-    children: node.children.map((child) =>
-      replacePaneWithSplit(child, paneId, newPaneIds, direction, splitId),
-    ),
-  }
-}
-
-function removePaneFromLayout(node: LayoutNode, paneId: string): LayoutNode | null {
-  if (node.type === 'pane') return node.paneId === paneId ? null : node
-
-  const children: LayoutNode[] = []
-  const sizes: number[] = []
-  node.children.forEach((child, index) => {
-    const nextChild = removePaneFromLayout(child, paneId)
-    if (nextChild) {
-      children.push(nextChild)
-      sizes.push(node.sizes[index])
-    }
-  })
-  if (children.length === 0) return null
-  if (children.length === 1) return children[0]
-  return { ...node, children, sizes }
-}
-
-function swapLayoutPanes(node: LayoutNode, idA: string, idB: string): LayoutNode {
-  if (node.type === 'pane') {
-    if (node.paneId === idA) return { ...node, paneId: idB }
-    if (node.paneId === idB) return { ...node, paneId: idA }
-    return node
-  }
-  return {
-    ...node,
-    children: node.children.map((child) => swapLayoutPanes(child, idA, idB)),
-  }
-}
-
-function resetLayoutSizes(node: LayoutNode): LayoutNode {
-  if (node.type === 'pane') return node
-  return {
-    ...node,
-    children: node.children.map(resetLayoutSizes),
-    sizes: node.children.map(() => 1),
-  }
-}
-
-function resizeLayoutSplit(
-  node: LayoutNode,
-  splitId: string,
-  dividerIndex: number,
-  deltaRatio: number,
-): LayoutNode {
-  if (node.type === 'pane') return node
-  if (node.id === splitId) {
-    const sizes = [...node.sizes]
-    const total = sizes.reduce((sum, size) => sum + size, 0)
-    const delta = deltaRatio * total
-    const pairTotal = sizes[dividerIndex] + sizes[dividerIndex + 1]
-    // Deeply nested same-direction splits can make a branch's relative share
-    // smaller than the normal clamp. Cap the minimum at half of the available
-    // pair so resizing can never produce a negative sibling.
-    const minimum = Math.min(MIN_LAYOUT_SIZE, pairTotal / 2)
-    const first = Math.max(
-      minimum,
-      Math.min(pairTotal - minimum, sizes[dividerIndex] + delta),
-    )
-    sizes[dividerIndex] = first
-    sizes[dividerIndex + 1] = pairTotal - first
-    return { ...node, sizes }
-  }
-  return {
-    ...node,
-    children: node.children.map((child) =>
-      resizeLayoutSplit(child, splitId, dividerIndex, deltaRatio),
-    ),
-  }
-}
-
-function paneIdsInLayout(node: LayoutNode): string[] {
-  if (node.type === 'pane') return [node.paneId]
-  return node.children.flatMap(paneIdsInLayout)
-}
-
-function reorderPanesForLayout(panes: PaneSlot[], node: LayoutNode): PaneSlot[] {
-  const byId = new Map(panes.map((pane) => [pane.id, pane]))
-  return paneIdsInLayout(node)
-    .map((id) => byId.get(id))
-    .filter((pane): pane is PaneSlot => pane !== undefined)
-}
-
-function insertPanesAtEdge(
-  node: LayoutNode,
-  targetId: string,
-  paneIds: string[],
-  zone: Exclude<PaneDropZone, 'center'>,
-  splitId: string,
-): LayoutNode {
-  const direction: LayoutDirection =
-    zone === 'left' || zone === 'right' ? 'row' : 'column'
-  const before = zone === 'left' || zone === 'top'
-
-  if (node.type === 'pane') {
-    if (node.paneId !== targetId) return node
-    const children = paneIds.map((paneId) => ({
-      type: 'pane' as const,
-      paneId,
-    }))
-    const target = { type: 'pane' as const, paneId: targetId }
-    return {
-      type: 'split',
-      id: splitId,
-      direction,
-      children: before ? [...children, target] : [target, ...children],
-      sizes: Array(paneIds.length + 1).fill(1),
-    }
-  }
-
-  const targetIndex = node.children.findIndex(
-    (child) => child.type === 'pane' && child.paneId === targetId,
-  )
-  if (node.direction === direction && targetIndex !== -1) {
-    const children = [...node.children]
-    const sizes = [...node.sizes]
-    const inserted = paneIds.map((paneId) => ({
-      type: 'pane' as const,
-      paneId,
-    }))
-    const insertionIndex = before ? targetIndex : targetIndex + 1
-    const share = sizes[targetIndex] / (paneIds.length + 1)
-    sizes[targetIndex] = share
-    children.splice(insertionIndex, 0, ...inserted)
-    sizes.splice(insertionIndex, 0, ...paneIds.map(() => share))
-    return { ...node, children, sizes }
-  }
-
-  return {
-    ...node,
-    children: node.children.map((child) =>
-      insertPanesAtEdge(child, targetId, paneIds, zone, splitId),
-    ),
-  }
-}
-
-function movePaneToEdge(
-  node: LayoutNode,
-  sourceId: string,
-  targetId: string,
-  zone: Exclude<PaneDropZone, 'center'>,
-  splitId: string,
-): LayoutNode {
-  const withoutSource = removePaneFromLayout(node, sourceId)
-  if (!withoutSource) return node
-  return insertPanesAtEdge(withoutSource, targetId, [sourceId], zone, splitId)
-}
-
-function buildLayoutGeometry(
-  node: LayoutNode,
-  rect: LayoutRect,
-  paneRects: Map<string, LayoutRect>,
-  dividers: LayoutDivider[],
-) {
-  if (node.type === 'pane') {
-    paneRects.set(node.paneId, rect)
-    return
-  }
-
-  const horizontal = node.direction === 'row'
-  const extent = horizontal ? rect.width : rect.height
-  const usableExtent = Math.max(0, extent - DIVIDER_SIZE * (node.children.length - 1))
-  const totalSize = node.sizes.reduce((sum, size) => sum + size, 0)
-  let cursor = 0
-  let allocated = 0
-
-  node.children.forEach((child, index) => {
-    const childExtent =
-      index === node.children.length - 1
-        ? usableExtent - allocated
-        : usableExtent * (node.sizes[index] / totalSize)
-    const childRect: LayoutRect = horizontal
-      ? { x: rect.x + cursor, y: rect.y, width: childExtent, height: rect.height }
-      : { x: rect.x, y: rect.y + cursor, width: rect.width, height: childExtent }
-    buildLayoutGeometry(child, childRect, paneRects, dividers)
-    cursor += childExtent
-    allocated += childExtent
-
-    if (index < node.children.length - 1) {
-      dividers.push({
-        key: `${node.id}-${index}`,
-        splitId: node.id,
-        dividerIndex: index,
-        direction: node.direction,
-        parentExtent: extent,
-        ...(horizontal
-          ? {
-              x: rect.x + cursor,
-              y: rect.y,
-              width: DIVIDER_SIZE,
-              height: rect.height,
-            }
-          : {
-              x: rect.x,
-              y: rect.y + cursor,
-              width: rect.width,
-              height: DIVIDER_SIZE,
-            }),
-      })
-      cursor += DIVIDER_SIZE
-    }
-  })
-}
-
 export default function App() {
   const idCounterRef = useRef(0)
   const makeId = useCallback(() => `pane-${idCounterRef.current++}`, [])
@@ -393,6 +133,7 @@ export default function App() {
   const [activePaneId, setActivePaneId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
+  const closingPaneIdsRef = useRef(new Set<string>())
   const annotationHistogramExportersRef =
     useRef(new Map<string, AnnotationHistogramExporter>())
 
@@ -499,23 +240,22 @@ export default function App() {
     )
   }
 
-  const closePane = (id: string) => {
-    // Two-phase close so the deck.gl finalize leak doesn't fire with the
-    // image still attached. Phase 1 swaps the pane's image to null and
-    // flushSync forces React to commit + run effects — LowDprViewer rebuilds
-    // its layerConfig with BLANK_LOADER, deck.gl diffs the MultiscaleImageLayer
-    // (and any segmentation layers) and finalizes their state through the
-    // working diff path, releasing tile cache and segmentation buffers.
-    // Phase 2 (next frame, after deck.gl's animation loop has actually
-    // processed the layer update) actually removes the pane; the unmount
-    // then leaks an empty Deck instead of one full of tiles.
-    flushSync(() => {
-      setPanes((prev) =>
-        prev.map((p) =>
-          p.id === id ? { ...p, image: null, viewState: null } : p,
-        ),
-      )
-    })
+  const closePane = (id: string, prepareClose: () => void) => {
+    const closing = closingPaneIdsRef.current
+    const currentPanes = panesRef.current
+    if (
+      closing.has(id) ||
+      !currentPanes.some((pane) => pane.id === id) ||
+      currentPanes.length - closing.size <= 1
+    ) {
+      return
+    }
+    closing.add(id)
+
+    // Pane owns phase 1 because it must invalidate in-flight image and
+    // segmentation requests before synchronously swapping to BLANK_LOADER.
+    // App owns phase 2 because removing the pane also changes shared layout.
+    prepareClose()
     // Two RAFs: frame 1 lets deck.gl process the layer diff (image →
     // BLANK_LOADER, segmentation layers removed) on its own animation loop;
     // frame 2 lets it actually finalize the layer state from that diff before
@@ -523,6 +263,11 @@ export default function App() {
     // segmentation finalize occasionally lags into the second frame.
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
+        const current = panesRef.current
+        if (current.length <= 1 || !current.some((pane) => pane.id === id)) {
+          closing.delete(id)
+          return
+        }
         setPanes((prev) => {
           const next = prev.filter((p) => p.id !== id)
           if (next.length <= 1) setSynchronized(false)
@@ -653,37 +398,16 @@ export default function App() {
         (imageFiles.length === segmentationFiles.length ? segmentationFiles[fileIndex] : undefined) ??
         (imageFiles.length === 1 ? segmentationFiles[0] : undefined)
 
-      // Drag-dropped / file-picked images arrive as Blob-backed File objects.
-      // Reading tiles out of those goes through the browser's FileReader, which
-      // Chromium serializes per file — so at high zoom tiles trickle in one at a
-      // time (measured: ~1 effective concurrent read with the decode pool idle).
-      // Electron tags local files with an absolute `.path`, so we re-route them
-      // through the same viv-file:// streaming source the menu uses: that adds
-      // GeoTIFF's BlockedSource (block cache + batched range reads) and lets the
-      // worker pool actually parallelize. Files without a path (non-Electron or
-      // unusual sources) fall back to the Blob path.
-      const toImageSource = (file: File): ImageSource => {
-        const path = (file as { path?: string }).path
-        if (!path) return file
-        const lower = file.name.toLowerCase()
-        if (
-          isOpenSlideImageName(lower) ||
-          lower.endsWith('.ome.zarr') ||
-          lower.endsWith('.zarr')
-        ) {
-          return { kind: 'local', path, name: file.name }
-        }
-        return { kind: 'url', url: pathToLocalUrl(path), name: file.name }
-      }
-
       const next = [...prev]
       if (edgeZone) {
         const inserted = imageFiles.map((file, index) => ({
           id: newPaneIds[index],
           image: null,
           viewState: null,
-          pendingFile: toImageSource(file),
-          pendingSegmentationFile: segmentationForImage(file, index),
+          pendingImageLoad: {
+            source: file,
+            segmentation: segmentationForImage(file, index),
+          },
         }))
         const before = edgeZone === 'left' || edgeZone === 'top'
         next.splice(before ? idx : idx + 1, 0, ...inserted)
@@ -692,16 +416,21 @@ export default function App() {
 
       next[idx] = {
         ...next[idx],
-        pendingFile: toImageSource(imageFiles[0]),
-        pendingSegmentationFile: segmentationForImage(imageFiles[0], 0),
+        pendingImageLoad: {
+          source: imageFiles[0],
+          segmentation: segmentationForImage(imageFiles[0], 0),
+        },
+        pendingSegmentationFile: undefined,
       }
       for (let i = 1; i < imageFiles.length; i++) {
         next.splice(idx + i, 0, {
           id: newPaneIds[i - 1],
           image: null,
           viewState: null,
-          pendingFile: toImageSource(imageFiles[i]),
-          pendingSegmentationFile: segmentationForImage(imageFiles[i], i),
+          pendingImageLoad: {
+            source: imageFiles[i],
+            segmentation: segmentationForImage(imageFiles[i], i),
+          },
         })
       }
       return next
@@ -724,9 +453,11 @@ export default function App() {
     }
   }
 
-  const clearPendingFile = (id: string) => {
+  const clearPendingImageLoad = (id: string) => {
     setPanes((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, pendingFile: undefined } : p)),
+      prev.map((p) =>
+        p.id === id ? { ...p, pendingImageLoad: undefined } : p,
+      ),
     )
   }
 
@@ -741,23 +472,23 @@ export default function App() {
   // Copy the source pane's annotations onto every other pane that has an image. The
   // annotations are carried in image-pixel coordinates, so this assumes the panes show
   // the same tissue (e.g. different treatments registered to the same frame) —
-  // the whole point of the feature. Each target consumes `pendingRois`, clones
+  // the whole point of the feature. Each target consumes `pendingAnnotations`, clones
   // the shapes with fresh ids, and re-quantifies them against its own channels.
-  const copyRoisToOtherPanes = (
+  const copyAnnotationsToOtherPanes = (
     sourceId: string,
-    rois: FreehandRoiAnnotation[],
+    annotations: ImageAnnotation[],
   ) => {
-    if (rois.length === 0) return
+    if (annotations.length === 0) return
     setPanes((prev) =>
       prev.map((p) =>
-        p.id !== sourceId && p.image ? { ...p, pendingRois: rois } : p,
+        p.id !== sourceId && p.image ? { ...p, pendingAnnotations: annotations } : p,
       ),
     )
   }
 
-  const clearPendingRois = (id: string) => {
+  const clearPendingAnnotations = (id: string) => {
     setPanes((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, pendingRois: undefined } : p)),
+      prev.map((p) => (p.id === id ? { ...p, pendingAnnotations: undefined } : p)),
     )
   }
 
@@ -768,6 +499,11 @@ export default function App() {
   const activeIdRef = useRef<string | null>(activePaneId)
   useEffect(() => {
     panesRef.current = panes
+    for (const id of closingPaneIdsRef.current) {
+      if (!panes.some((pane) => pane.id === id)) {
+        closingPaneIdsRef.current.delete(id)
+      }
+    }
     reportCanClosePane(panes.length > 1)
   }, [panes])
 
@@ -813,7 +549,7 @@ export default function App() {
     selection: Map<string, number[]>,
   ) => {
     const groups = []
-    // Run pane exporters sequentially: each one already walks every ROI tile,
+    // Run pane exporters sequentially: each one already walks every annotation tile,
     // and parallelizing all panes can create a large burst of tile buffers.
     for (const pane of panesRef.current) {
       const exporter = annotationHistogramExportersRef.current.get(pane.id)
@@ -827,55 +563,36 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const offOpen = onMenuEvent('open-image', (filePath) => {
-      // Build a URL-shaped source so Viv can lazily fetch tile bytes through
-      // the viv-file:// protocol handler rather than us reading the whole
-      // file into memory and shipping it over IPC.
-      const name = nameFromPath(filePath)
-      const lower = name.toLowerCase()
-      const source: ImageSource =
-        isOpenSlideImageName(lower) ||
-        lower.endsWith('.ome.zarr') ||
-        lower.endsWith('.zarr')
-          ? { kind: 'local', path: filePath, name }
-          : { kind: 'url', url: pathToLocalUrl(filePath), name }
+    const offOpen = onMenuEvent('open-image', (source) => {
       const target = activeOr()
-      if (!target) return
+      if (!target) {
+        releaseLocalResource(source.id)
+        return
+      }
       setPanes((prev) =>
         prev.map((p) =>
-          p.id === target.id ? { ...p, pendingFile: source } : p,
+          p.id === target.id
+            ? {
+                ...p,
+                pendingImageLoad: { source },
+                pendingSegmentationFile: undefined,
+              }
+            : p,
         ),
       )
     })
-    const offSeg = onMenuEvent('open-segmentation', (filePath) => {
-      const source: SegmentationSource = {
-        url: pathToLocalUrl(filePath),
-        name: nameFromPath(filePath),
-      }
+    const offSeg = onMenuEvent('open-segmentation', (source) => {
       // Active pane if it has an image, else the first pane that does.
       const target = activeOr((p) => p.image !== null)
-      if (!target) return
+      if (!target) {
+        releaseLocalResource(source.id)
+        return
+      }
       setPanes((prev) =>
         prev.map((p) =>
           p.id === target.id ? { ...p, pendingSegmentationFile: source } : p,
         ),
       )
-    })
-    const offCloseImage = onMenuEvent('close-image', () => {
-      const target = activeOr((p) => p.image !== null)
-      if (!target) return
-      flushSync(() => {
-        setPanes((prev) =>
-          prev.map((p) =>
-            p.id === target.id ? { ...p, image: null, viewState: null } : p,
-          ),
-        )
-      })
-    })
-    const offClosePane = onMenuEvent('close-pane', () => {
-      if (panesRef.current.length <= 1) return
-      const target = activeOr()
-      if (target) closePane(target.id)
     })
     const offSplitRight = onMenuEvent('split-right', () => {
       const target = activeOr()
@@ -904,8 +621,6 @@ export default function App() {
     return () => {
       offOpen()
       offSeg()
-      offCloseImage()
-      offClosePane()
       offSplitRight()
       offSplitBelow()
       offMirror()
@@ -972,7 +687,7 @@ export default function App() {
           seen.add(pane.image.loader)
           others.push(pane.image)
         }
-        const canCopyRois = panes.some(
+        const canCopyAnnotations = panes.some(
           (pane) => pane.id !== slot.id && pane.image,
         )
         return (
@@ -997,20 +712,22 @@ export default function App() {
               isActive={slot.id === activePaneId}
               showActive={panes.length > 1}
               onActivate={() => setActivePaneId(slot.id)}
-              pendingFile={slot.pendingFile}
+              pendingImageLoad={slot.pendingImageLoad}
               pendingSegmentationFile={slot.pendingSegmentationFile}
-              pendingRois={slot.pendingRois}
-              canCopyRois={canCopyRois}
+              pendingAnnotations={slot.pendingAnnotations}
+              canCopyAnnotations={canCopyAnnotations}
               onLoadFiles={(files, zone) =>
                 loadFilesIntoPanes(slot.id, files, zone)
               }
-              onPendingFileConsumed={() => clearPendingFile(slot.id)}
+              onPendingImageLoadConsumed={() =>
+                clearPendingImageLoad(slot.id)
+              }
               onPendingSegmentationFileConsumed={() =>
                 clearPendingSegmentationFile(slot.id)
               }
-              onPendingRoisConsumed={() => clearPendingRois(slot.id)}
-              onCopyRoisToOtherPanes={(rois) =>
-                copyRoisToOtherPanes(slot.id, rois)
+              onPendingAnnotationsConsumed={() => clearPendingAnnotations(slot.id)}
+              onCopyAnnotationsToOtherPanes={(annotations) =>
+                copyAnnotationsToOtherPanes(slot.id, annotations)
               }
               onAnnotationHistogramExporterChange={
                 setAnnotationHistogramExporter
@@ -1025,7 +742,9 @@ export default function App() {
                 handlePaneDrop(sourceId, slot.id, zone)
               }
               onClosePane={
-                panes.length > 1 ? () => closePane(slot.id) : undefined
+                panes.length > 1
+                  ? (prepareClose) => closePane(slot.id, prepareClose)
+                  : undefined
               }
             />
           </div>

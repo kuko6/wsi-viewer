@@ -598,7 +598,7 @@ html, body, #root {
   margin-bottom: 8px;
 }
 
-.roi-list {
+.annotation-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -607,13 +607,13 @@ html, body, #root {
   overflow-y: auto;
 }
 
-.roi-row {
+.annotation-row {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.roi-select {
+.annotation-select {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   flex: 1;
@@ -631,23 +631,23 @@ html, body, #root {
   text-align: left;
 }
 
-.roi-select:hover {
+.annotation-select:hover {
   background: #222;
 }
 
-.roi-row.active .roi-select {
+.annotation-row.active .annotation-select {
   border-color: rgba(74, 222, 128, 0.65);
   background: rgba(74, 222, 128, 0.12);
 }
 
-.roi-swatch {
+.annotation-swatch {
   width: 10px;
   height: 10px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 2px;
 }
 
-.roi-name {
+.annotation-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -656,22 +656,22 @@ html, body, #root {
 
 /* Only the error state is surfaced in the annotation list now (quantification is fast
    enough that pending/running/done badges were just noise). */
-.roi-status {
+.annotation-status {
   font-size: 0.65rem;
   font-variant-numeric: tabular-nums;
 }
 
-.roi-status.error {
+.annotation-status.error {
   color: #f87171;
 }
 
-.roi-delete {
+.annotation-delete {
   flex: 0 0 22px;
   width: 22px;
   padding: 0;
 }
 
-.roi-stats-grid {
+.annotation-stats-grid {
   display: grid;
   grid-template-columns: minmax(70px, 1fr) minmax(0, 1.4fr);
   gap: 3px 8px;
@@ -680,7 +680,7 @@ html, body, #root {
   font-size: 0.72rem;
 }
 
-.roi-stats-grid strong {
+.annotation-stats-grid strong {
   min-width: 0;
   color: #eee;
   font-weight: 500;
@@ -688,21 +688,21 @@ html, body, #root {
   overflow-wrap: anywhere;
 }
 
-.roi-channel-actions {
+.annotation-channel-actions {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 2px 0 8px;
 }
 
-.roi-channel-action-row {
+.annotation-channel-action-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 4px;
   align-items: center;
 }
 
-.roi-channel-action-row > span {
+.annotation-channel-action-row > span {
   min-width: 0;
   overflow: hidden;
   color: #bbb;
@@ -711,18 +711,18 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.roi-channel-action-row .btn-compact {
+.annotation-channel-action-row .btn-compact {
   min-width: 48px;
   padding: 3px 6px;
   font-size: 0.68rem;
 }
 
-.roi-channel-stats {
+.annotation-channel-stats {
   overflow-x: hidden;
 }
 
-.roi-channel-header,
-.roi-channel-row {
+.annotation-channel-header,
+.annotation-channel-row {
   display: grid;
   /* Fixed fr tracks (not max-content): the header and every row are separate
      grids, so content-sized tracks would each compute their own widths and
@@ -737,26 +737,26 @@ html, body, #root {
 
 /* Right-align the numeric columns (everything past the channel name) so the
    digits stack into clean columns. */
-.roi-channel-header > span:not(:first-child),
-.roi-channel-row > span:not(:first-child) {
+.annotation-channel-header > span:not(:first-child),
+.annotation-channel-row > span:not(:first-child) {
   overflow: hidden;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.roi-channel-header {
+.annotation-channel-header {
   padding-bottom: 3px;
   color: #888;
   font-weight: 600;
 }
 
-.roi-channel-row {
+.annotation-channel-row {
   padding: 2px 0;
   color: #ddd;
 }
 
-.roi-channel-row span:first-child {
+.annotation-channel-row span:first-child {
   min-width: 0;
   overflow: hidden;
   color: #bbb;
@@ -1121,18 +1121,18 @@ html, body, #root {
 /* Annotation inspector reuses the cell-inspector chrome but is wider to fit the
    5-column channel stats table; capped to the pane so it doesn't overflow when
    many panes are open. Its header carries the annotation color swatch. */
-.roi-inspector {
+.annotation-inspector {
   width: 340px;
   max-width: calc(100% - 24px);
 }
 
-.roi-inspector .seg-inspector-header .roi-swatch {
+.annotation-inspector .seg-inspector-header .annotation-swatch {
   flex: 0 0 12px;
 }
 
 /* Name reads like a title but is an inline text field — borderless until
    hover/focus so the edit affordance is discoverable without adding chrome. */
-.roi-inspector-name {
+.annotation-inspector-name {
   flex: 1;
   min-width: 0;
   padding: 2px 4px;
@@ -1145,11 +1145,11 @@ html, body, #root {
   font-weight: 600;
 }
 
-.roi-inspector-name:hover {
+.annotation-inspector-name:hover {
   border-color: #333;
 }
 
-.roi-inspector-name:focus {
+.annotation-inspector-name:focus {
   border-color: #4ade80;
   background: #181818;
   outline: none;
