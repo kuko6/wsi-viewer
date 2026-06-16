@@ -28,6 +28,7 @@ import { ControlsPanel } from './ControlsPanel'
 import { SegmentationInspector } from './SegmentationInspector'
 import { AnnotationInspector } from './AnnotationInspector'
 import { PaneDialogs } from './PaneDialogs'
+import { SmartSegmentationModelControl } from './SmartSegmentationModelControl'
 import type { PendingImageLoad } from '../lib/paneCommands'
 
 export function Pane(props: {
@@ -103,6 +104,10 @@ export function Pane(props: {
   const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [controlsOpen, setControlsOpen] = useState(true)
+  const [
+    smartSegmentationModelChooserOpen,
+    setSmartSegmentationModelChooserOpen,
+  ] = useState(false)
 
   const {
     activeCount,
@@ -443,10 +448,13 @@ export function Pane(props: {
   const {
     addModel: addSmartSegmentationModel,
     channel: smartSegmentationChannel,
+    downloadModel: downloadSmartSegmentationModel,
     globallyBusy: smartSegmentationGlobalBusy,
+    hardware: smartSegmentationHardware,
     modelBusy: smartSegmentationModelBusy,
     modelId: smartSegmentationModelId,
     models: smartSegmentationModels,
+    modelStatus: smartSegmentationModelStatus,
     mode: smartSegmentationMode,
     removeSelectedModel: removeSelectedSmartSegmentationModel,
     retry: retrySmartSegmentation,
@@ -545,6 +553,20 @@ export function Pane(props: {
   })
 
   const hasImage = image !== null
+  const selectedSmartSegmentationModel =
+    smartSegmentationModels.find(
+      (model) => model.id === smartSegmentationModelId,
+    ) ?? null
+  const smartSegmentationModelName =
+    selectedSmartSegmentationModel?.name ?? 'Choose model'
+  const smartSegmentationModelState =
+    selectedSmartSegmentationModel?.available
+      ? 'Ready'
+      : selectedSmartSegmentationModel?.source === 'download'
+        ? 'Not downloaded'
+        : selectedSmartSegmentationModel
+          ? 'Missing'
+          : 'Choose model'
 
   const selectedAnnotation = selectedAnnotationId
     ? annotations.find((annotation) => annotation.id === selectedAnnotationId) ?? null
@@ -695,6 +717,28 @@ export function Pane(props: {
         />
       )}
 
+      <SmartSegmentationModelControl
+        visible={hasImage && annotationTool === 'smart'}
+        open={smartSegmentationModelChooserOpen}
+        hardware={smartSegmentationHardware}
+        models={smartSegmentationModels}
+        modelId={smartSegmentationModelId}
+        modelBusy={smartSegmentationModelBusy}
+        modelStatus={smartSegmentationModelStatus}
+        smartSegmentationBusy={smartSegmentationGlobalBusy}
+        onOpenChange={setSmartSegmentationModelChooserOpen}
+        onSetModel={selectSmartSegmentationModel}
+        onDownloadModel={(modelId) => {
+          void downloadSmartSegmentationModel(modelId)
+        }}
+        onAddModel={() => {
+          void addSmartSegmentationModel()
+        }}
+        onRemoveSelectedModel={() => {
+          void removeSelectedSmartSegmentationModel()
+        }}
+      />
+
       {hasImage && segmentation && pickedSegmentation && (
         <SegmentationInspector
           picked={pickedSegmentation}
@@ -825,8 +869,8 @@ export function Pane(props: {
             annotationTool,
             smartSegmentationMode,
             smartSegmentationChannel,
-            smartSegmentationModels,
-            smartSegmentationModelId,
+            smartSegmentationModelName,
+            smartSegmentationModelState,
             smartSegmentationModelBusy,
             smartSegmentationBusy: smartSegmentationGlobalBusy,
             smartSegmentationMessage: smartSegmentationUi.message,
@@ -839,12 +883,8 @@ export function Pane(props: {
             onSetAnnotationTool: setAnnotationToolActive,
             onSetSmartSegmentationMode: setSmartSegmentationMode,
             onSetSmartSegmentationChannel: setSmartSegmentationChannel,
-            onSetSmartSegmentationModel: selectSmartSegmentationModel,
-            onAddSmartSegmentationModel: () => {
-              void addSmartSegmentationModel()
-            },
-            onRemoveSmartSegmentationModel: () => {
-              void removeSelectedSmartSegmentationModel()
+            onOpenSmartSegmentationModels: () => {
+              setSmartSegmentationModelChooserOpen(true)
             },
             onRetrySmartSegmentation: retrySmartSegmentation,
             onSelectAnnotation: selectAnnotationFromList,

@@ -42,12 +42,29 @@ export type SmartSegmentationModel = {
   modelType: 'vit_b' | 'vit_l' | 'vit_h'
   source: 'download' | 'custom'
   available: boolean
+  description?: string
+  recommendation: {
+    level: 'recommended' | 'compatible' | 'caution'
+    label: string
+    detail: string
+  }
   downloadUrl?: string
+}
+
+export type SmartSegmentationHardwareProfile = {
+  systemMemoryGb: number
+  acceleration: 'apple-silicon-gpu' | 'renderer-gpu' | 'cpu'
+  summary: string
 }
 
 export type SmartSegmentationModelImportResult = {
   models: SmartSegmentationModel[]
   selectedModelId: string | null
+}
+
+export type SmartSegmentationModelDownloadResult = {
+  models: SmartSegmentationModel[]
+  selectedModelId: string
 }
 
 export type SmartSegmentationResponse = {
@@ -143,6 +160,13 @@ export async function listSmartSegmentationModels(): Promise<
   return ipc.invoke<SmartSegmentationModel[]>('smart-segmentation:list-models')
 }
 
+export async function getSmartSegmentationHardware(): Promise<SmartSegmentationHardwareProfile | null> {
+  if (!ipc) return null
+  return ipc.invoke<SmartSegmentationHardwareProfile>(
+    'smart-segmentation:hardware',
+  )
+}
+
 export function onSmartSegmentationModelsChange(
   handler: (models: SmartSegmentationModel[]) => void,
 ): () => void {
@@ -161,6 +185,26 @@ export async function importSmartSegmentationModel(): Promise<
   }
   const result = await ipc.invoke<SmartSegmentationModelImportResult>(
     'smart-segmentation:import-model',
+  )
+  modelTarget.dispatchEvent(
+    new CustomEvent<SmartSegmentationModel[]>('models', {
+      detail: result.models,
+    }),
+  )
+  return result
+}
+
+export async function downloadSmartSegmentationModel(
+  modelId: string,
+  requestId: string,
+): Promise<SmartSegmentationModelDownloadResult> {
+  if (!ipc) {
+    throw new Error('Smart segmentation is available only in Electron')
+  }
+  const result = await ipc.invoke<SmartSegmentationModelDownloadResult>(
+    'smart-segmentation:download-model',
+    modelId,
+    requestId,
   )
   modelTarget.dispatchEvent(
     new CustomEvent<SmartSegmentationModel[]>('models', {

@@ -1,5 +1,7 @@
 import { ipcMain, type WebContents } from 'electron'
 import {
+  downloadSmartSegmentationModel,
+  getSmartSegmentationHardwareProfile,
   importSmartSegmentationModel,
   listSmartSegmentationModels,
   removeSmartSegmentationModel,
@@ -156,11 +158,33 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 
 export function registerSmartSegmentationIpc() {
   ipcMain.removeHandler('smart-segmentation:list-models')
+  ipcMain.removeHandler('smart-segmentation:hardware')
+  ipcMain.removeHandler('smart-segmentation:download-model')
   ipcMain.removeHandler('smart-segmentation:import-model')
   ipcMain.removeHandler('smart-segmentation:remove-model')
   ipcMain.removeHandler('smart-segmentation:segment')
   ipcMain.handle('smart-segmentation:list-models', () =>
     listSmartSegmentationModels(),
+  )
+  ipcMain.handle('smart-segmentation:hardware', () =>
+    getSmartSegmentationHardwareProfile(),
+  )
+  ipcMain.handle(
+    'smart-segmentation:download-model',
+    (event, modelId: unknown, requestId: unknown) =>
+      enqueue(async () => {
+        if (typeof modelId !== 'string' || typeof requestId !== 'string') {
+          throw new Error(
+            'Invalid smart-segmentation model download request',
+          )
+        }
+        return downloadSmartSegmentationModel(
+          event.sender,
+          modelId,
+          requestId,
+          sendStatus,
+        )
+      }),
   )
   ipcMain.handle('smart-segmentation:import-model', (event) =>
     enqueue(() => importSmartSegmentationModel(event.sender)),

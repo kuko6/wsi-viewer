@@ -6,7 +6,6 @@ import type {
   LoadedImage,
   SmartSegmentationMode,
 } from '../../types'
-import type { SmartSegmentationModel } from '../../lib/smartSegmentation'
 import { hexToRgb, rgbToHex } from '../../lib/color'
 
 const ANNOTATION_TOOLS: {
@@ -25,8 +24,8 @@ export type AnnotationControlsProps = {
   annotationTool: ActiveAnnotationTool | null
   smartSegmentationMode: SmartSegmentationMode
   smartSegmentationChannel: number
-  smartSegmentationModels: SmartSegmentationModel[]
-  smartSegmentationModelId: string
+  smartSegmentationModelName: string
+  smartSegmentationModelState: string
   smartSegmentationModelBusy: boolean
   smartSegmentationBusy: boolean
   smartSegmentationMessage: string | null
@@ -39,9 +38,7 @@ export type AnnotationControlsProps = {
   onSetAnnotationTool: (tool: ActiveAnnotationTool | null) => void
   onSetSmartSegmentationMode: (mode: SmartSegmentationMode) => void
   onSetSmartSegmentationChannel: (channel: number) => void
-  onSetSmartSegmentationModel: (modelId: string) => void
-  onAddSmartSegmentationModel: () => void
-  onRemoveSmartSegmentationModel: () => void
+  onOpenSmartSegmentationModels: () => void
   onRetrySmartSegmentation: () => void
   onSelectAnnotation: (id: string | null) => void
   onSetAnnotationColor: (
@@ -60,8 +57,8 @@ export function AnnotationControls({
   annotationTool,
   smartSegmentationMode,
   smartSegmentationChannel,
-  smartSegmentationModels,
-  smartSegmentationModelId,
+  smartSegmentationModelName,
+  smartSegmentationModelState,
   smartSegmentationModelBusy,
   smartSegmentationBusy,
   smartSegmentationMessage,
@@ -74,9 +71,7 @@ export function AnnotationControls({
   onSetAnnotationTool,
   onSetSmartSegmentationMode,
   onSetSmartSegmentationChannel,
-  onSetSmartSegmentationModel,
-  onAddSmartSegmentationModel,
-  onRemoveSmartSegmentationModel,
+  onOpenSmartSegmentationModels,
   onRetrySmartSegmentation,
   onSelectAnnotation,
   onSetAnnotationColor,
@@ -88,6 +83,7 @@ export function AnnotationControls({
 }: AnnotationControlsProps) {
   const importInputRef = useRef<HTMLInputElement>(null)
   const [copiedToPanes, setCopiedToPanes] = useState(false)
+
   const copyToPanes = () => {
     onCopyAnnotationsToPanes()
     setCopiedToPanes(true)
@@ -160,64 +156,22 @@ export function AnnotationControls({
               )}
             </select>
           </label>
-          <label>
-            Model
-            <select
-              value={smartSegmentationModelId}
-              disabled={
-                smartSegmentationBusy || smartSegmentationModelBusy
-              }
-              onChange={(event) =>
-                onSetSmartSegmentationModel(event.target.value)
-              }
-            >
-              {smartSegmentationModels.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.name} (
-                  {model.modelType.replace('_', '-').toUpperCase()})
-                  {!model.available && model.source === 'download'
-                    ? ' - downloads on first use'
-                    : ''}
-                  {!model.available && model.source === 'custom'
-                    ? ' - missing'
-                    : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="smart-segmentation-model-actions">
+          <div className="smart-segmentation-model-picker">
+            <span>Model</span>
             <button
               type="button"
-              className="btn btn-compact"
-              onClick={onAddSmartSegmentationModel}
+              className="smart-segmentation-model-button"
+              onClick={onOpenSmartSegmentationModels}
               disabled={
                 smartSegmentationBusy || smartSegmentationModelBusy
               }
             >
-              {smartSegmentationModelBusy
-                ? 'Inspecting...'
-                : 'Add checkpoint...'}
+              <strong>{smartSegmentationModelName}</strong>
+              <span>{smartSegmentationModelState}</span>
             </button>
-            {smartSegmentationModels.some(
-              (model) =>
-                model.id === smartSegmentationModelId &&
-                model.source === 'custom',
-            ) && (
-              <button
-                type="button"
-                className="btn btn-compact"
-                onClick={onRemoveSmartSegmentationModel}
-                disabled={
-                  smartSegmentationBusy || smartSegmentationModelBusy
-                }
-              >
-                Remove
-              </button>
-            )}
           </div>
           <div className="smart-segmentation-hint">
-            Checkpoints must be SAM or micro-sam ViT-B, ViT-L, or ViT-H
-            files.
+            Click a point in the image to create an editable polygon.
           </div>
           {smartSegmentationBusy && (
             <div className="smart-segmentation-status">

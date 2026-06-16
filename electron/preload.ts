@@ -38,6 +38,8 @@ const SEND_CHANNELS = new Set([
 const INVOKE_CHANNELS = new Set([
   'image:close-slide',
   'image:open-slide',
+  'smart-segmentation:download-model',
+  'smart-segmentation:hardware',
   'smart-segmentation:import-model',
   'smart-segmentation:list-models',
   'smart-segmentation:remove-model',

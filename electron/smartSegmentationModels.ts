@@ -17,10 +17,27 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
+import { totalmem } from 'node:os'
 import path from 'node:path'
 import { smartSegmentationSidecarPath } from './smartSegmentationSidecar'
 
 type SmartSegmentationModelType = 'vit_b' | 'vit_l' | 'vit_h'
+type SmartSegmentationRecommendationLevel =
+  | 'recommended'
+  | 'compatible'
+  | 'caution'
+
+export type SmartSegmentationHardwareProfile = {
+  systemMemoryGb: number
+  acceleration: 'apple-silicon-gpu' | 'renderer-gpu' | 'cpu'
+  summary: string
+}
+
+export type SmartSegmentationModelRecommendation = {
+  level: SmartSegmentationRecommendationLevel
+  label: string
+  detail: string
+}
 
 export type SmartSegmentationModel = {
   id: string
@@ -28,6 +45,8 @@ export type SmartSegmentationModel = {
   modelType: SmartSegmentationModelType
   source: 'download' | 'custom'
   available: boolean
+  description?: string
+  recommendation: SmartSegmentationModelRecommendation
   downloadUrl?: string
 }
 
@@ -55,6 +74,16 @@ type ModelManifest = {
   downloadedAt: string
 }
 
+type BuiltInSmartSegmentationModel = {
+  id: string
+  name: string
+  modelType: SmartSegmentationModelType
+  fileName: string
+  url: string
+  officialXxh128: string
+  description: string
+}
+
 export type SmartSegmentationModelStatus = {
   stage:
     | 'awaiting-model-consent'
@@ -71,28 +100,179 @@ type ReportModelStatus = (
 ) => void
 
 const DEFAULT_MODEL_ID = 'builtin:vit_b_lm'
-const DEFAULT_MODEL_NAME = 'MicroSAM ViT-B LM'
-const MODEL_FILE_NAME = 'vit_b_lm-1.2.pt'
-const MODEL_URL =
-  'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
-  'diplomatic-bug/1.2/files/vit_b.pt'
 // micro-sam's registry pins xxh128 rather than SHA-256. Verify that
 // authoritative hash once, then persist SHA-256 for later launches.
-const MODEL_OFFICIAL_XXH128 = 'fe9252a29f3f4ea53c15a06de471e186'
+const BUILT_IN_MODELS: readonly BuiltInSmartSegmentationModel[] = [
+  {
+    id: DEFAULT_MODEL_ID,
+    name: 'MicroSAM ViT-B LM',
+    modelType: 'vit_b',
+    fileName: 'vit_b_lm-1.2.pt',
+    url:
+      'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+      'diplomatic-bug/1.2/files/vit_b.pt',
+    officialXxh128: 'fe9252a29f3f4ea53c15a06de471e186',
+    description:
+      'Microscopy-tuned generalist model. Fastest supported built-in option.',
+  },
+  {
+    id: 'builtin:vit_l_lm',
+    name: 'MicroSAM ViT-L LM',
+    modelType: 'vit_l',
+    fileName: 'vit_l_lm-1.2.pt',
+    url:
+      'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+      'idealistic-rat/1.2/files/vit_l.pt',
+    officialXxh128: '017f20677997d628426dec80a8018f9d',
+    description:
+      'Larger microscopy-tuned model. Uses more unified memory and loads slower.',
+  },
+  {
+    id: 'builtin:sam_vit_h',
+    name: 'SAM ViT-H',
+    modelType: 'vit_h',
+    fileName: 'sam_vit_h_4b8939.pth',
+    url:
+      'https://dl.fbaipublicfiles.com/segment_anything/' +
+      'sam_vit_h_4b8939.pth',
+    officialXxh128: '97698fac30bd929c2e6d8d8cc15933c2',
+    description:
+      'Largest generic SAM checkpoint. Not microscopy-tuned; use only on high-memory systems.',
+  },
+]
 const MODEL_TOOL_TIMEOUT_MS = 2 * 60 * 1000
+const BYTES_PER_GIB = 1024 ** 3
 
 const verifiedCustomModels = new Set<string>()
+const defaultModel = BUILT_IN_MODELS[0]
+
+function getGpuFeatureStatus(): Record<string, string> {
+  try {
+    return app.getGPUFeatureStatus() as unknown as Record<string, string>
+  } catch {
+    return {}
+  }
+}
+
+function rendererGpuAvailable(): boolean {
+  const status = getGpuFeatureStatus()
+  return ['gpu_compositing', 'webgl', 'webgl2'].some((key) => {
+    const value = status[key]
+    return (
+      value !== undefined &&
+      value !== 'disabled' &&
+      value !== 'unavailable' &&
+      value !== 'off'
+    )
+  })
+}
+
+export function getSmartSegmentationHardwareProfile(): SmartSegmentationHardwareProfile {
+  const systemMemoryGb = Math.max(
+    1,
+    Math.round(totalmem() / BYTES_PER_GIB),
+  )
+  const appleSilicon =
+    process.platform === 'darwin' && process.arch === 'arm64'
+  const acceleration = appleSilicon
+    ? 'apple-silicon-gpu'
+    : rendererGpuAvailable()
+      ? 'renderer-gpu'
+      : 'cpu'
+  const gpuSummary =
+    acceleration === 'apple-silicon-gpu'
+      ? 'Apple Silicon GPU acceleration expected'
+      : acceleration === 'renderer-gpu'
+        ? 'renderer GPU features enabled; model runtime may still fall back to CPU'
+        : 'GPU acceleration not detected; CPU fallback likely'
+
+  return {
+    systemMemoryGb,
+    acceleration,
+    summary: `${systemMemoryGb} GB system RAM; ${gpuSummary}`,
+  }
+}
+
+function modelRecommendation(
+  modelType: SmartSegmentationModelType,
+  hardware: SmartSegmentationHardwareProfile,
+): SmartSegmentationModelRecommendation {
+  const hasMps = hardware.acceleration === 'apple-silicon-gpu'
+  const memoryGb = hardware.systemMemoryGb
+
+  if (modelType === 'vit_b') {
+    if (memoryGb < 8) {
+      return {
+        level: 'caution',
+        label: 'Smallest supported model',
+        detail:
+          'Use this first, but close other apps because system memory is low.',
+      }
+    }
+    return {
+      level: 'recommended',
+      label: 'Recommended for this computer',
+      detail: hasMps
+        ? 'Best default for interactive clicks on Apple Silicon.'
+        : 'Best default when GPU acceleration is uncertain or unavailable.',
+    }
+  }
+
+  if (modelType === 'vit_l') {
+    if (hasMps && memoryGb >= 24) {
+      return {
+        level: 'compatible',
+        label: 'Higher-memory option',
+        detail:
+          'Try this if ViT-B misses objects and you can spare more unified memory.',
+      }
+    }
+    return {
+      level: 'caution',
+      label: 'Use with caution',
+      detail:
+        'Usually a better fit for 24 GB or more with GPU acceleration.',
+    }
+  }
+
+  if (hasMps && memoryGb >= 48) {
+    return {
+      level: 'compatible',
+      label: 'Highest-memory option',
+      detail:
+        'Reserve this for high-memory GPU systems where accuracy matters more than latency.',
+    }
+  }
+  return {
+    level: 'caution',
+    label: 'Not recommended for this computer',
+    detail:
+      'ViT-H is very memory-heavy; prefer ViT-B unless this machine has much more RAM.',
+  }
+}
 
 function modelPaths() {
   const directory = path.join(app.getPath('userData'), 'models')
   return {
     directory,
-    model: path.join(directory, MODEL_FILE_NAME),
-    temporary: path.join(directory, `${MODEL_FILE_NAME}.download`),
-    manifest: path.join(directory, `${MODEL_FILE_NAME}.json`),
     customDirectory: path.join(directory, 'custom'),
     customLibrary: path.join(directory, 'custom-models.json'),
   }
+}
+
+function builtInModelPaths(model: BuiltInSmartSegmentationModel) {
+  const paths = modelPaths()
+  return {
+    model: path.join(paths.directory, model.fileName),
+    temporary: path.join(paths.directory, `${model.fileName}.download`),
+    manifest: path.join(paths.directory, `${model.fileName}.json`),
+  }
+}
+
+function findBuiltInModel(
+  modelId: string,
+): BuiltInSmartSegmentationModel | null {
+  return BUILT_IN_MODELS.find((model) => model.id === modelId) ?? null
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -184,17 +364,21 @@ function customModelPath(record: CustomModelRecord): string {
 export async function listSmartSegmentationModels(): Promise<
   SmartSegmentationModel[]
 > {
-  const paths = modelPaths()
   const customModels = await readCustomModels()
+  const hardware = getSmartSegmentationHardwareProfile()
   return [
-    {
-      id: DEFAULT_MODEL_ID,
-      name: DEFAULT_MODEL_NAME,
-      modelType: 'vit_b',
-      source: 'download',
-      available: await fileExists(paths.model),
-      downloadUrl: MODEL_URL,
-    },
+    ...await Promise.all(
+      BUILT_IN_MODELS.map(async (model) => ({
+        id: model.id,
+        name: model.name,
+        modelType: model.modelType,
+        source: 'download' as const,
+        available: await fileExists(builtInModelPaths(model).model),
+        description: model.description,
+        recommendation: modelRecommendation(model.modelType, hardware),
+        downloadUrl: model.url,
+      })),
+    ),
     ...await Promise.all(
       customModels.map(async (record) => ({
         id: record.id,
@@ -202,6 +386,7 @@ export async function listSmartSegmentationModels(): Promise<
         modelType: record.modelType,
         source: 'custom' as const,
         available: await fileExists(customModelPath(record)),
+        recommendation: modelRecommendation(record.modelType, hardware),
       })),
     ),
   ]
@@ -345,6 +530,7 @@ export async function importSmartSegmentationModel(
 }
 
 async function readModelManifest(
+  model: BuiltInSmartSegmentationModel,
   filePath: string,
 ): Promise<ModelManifest | null> {
   try {
@@ -352,8 +538,8 @@ async function readModelManifest(
       await readFile(filePath, 'utf8'),
     ) as ModelManifest
     if (
-      parsed.url !== MODEL_URL ||
-      parsed.officialXxh128 !== MODEL_OFFICIAL_XXH128 ||
+      parsed.url !== model.url ||
+      parsed.officialXxh128 !== model.officialXxh128 ||
       !/^[a-f0-9]{64}$/.test(parsed.sha256)
     ) {
       return null
@@ -364,7 +550,10 @@ async function readModelManifest(
   }
 }
 
-function verifyOfficialModelHash(filePath: string): Promise<void> {
+function verifyOfficialModelHash(
+  filePath: string,
+  expectedXxh128: string,
+): Promise<void> {
   const executable = smartSegmentationSidecarPath()
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -373,7 +562,7 @@ function verifyOfficialModelHash(filePath: string): Promise<void> {
         '--verify-model',
         filePath,
         '--expected-xxh128',
-        MODEL_OFFICIAL_XXH128,
+        expectedXxh128,
       ],
       { stdio: ['ignore', 'ignore', 'pipe'] },
     )
@@ -419,10 +608,11 @@ function verifyOfficialModelHash(filePath: string): Promise<void> {
 async function downloadModel(
   sender: WebContents,
   requestId: string,
+  model: BuiltInSmartSegmentationModel,
   temporaryPath: string,
   reportStatus: ReportModelStatus,
 ): Promise<string> {
-  const response = await net.fetch(MODEL_URL, { redirect: 'follow' })
+  const response = await net.fetch(model.url, { redirect: 'follow' })
   if (!response.ok || !response.body) {
     throw new Error(
       `Model download failed with HTTP ${response.status}`,
@@ -452,10 +642,10 @@ async function downloadModel(
         stage: 'downloading-model',
         message:
           total > 0
-            ? `Downloading smart-segmentation model (${Math.round(
+            ? `Downloading ${model.name} (${Math.round(
                 received / 1048576,
               )} / ${Math.round(total / 1048576)} MB)...`
-            : `Downloading smart-segmentation model (${Math.round(
+            : `Downloading ${model.name} (${Math.round(
                 received / 1048576,
               )} MB)...`,
         progress:
@@ -476,6 +666,7 @@ async function downloadModel(
 async function confirmModelDownload(
   sender: WebContents,
   requestId: string,
+  model: BuiltInSmartSegmentationModel,
   reportStatus: ReportModelStatus,
 ): Promise<void> {
   if (sender.isDestroyed()) {
@@ -487,13 +678,21 @@ async function confirmModelDownload(
     stage: 'awaiting-model-consent',
     message: 'Waiting for model download confirmation...',
   })
+  const hardware = getSmartSegmentationHardwareProfile()
+  const recommendation = modelRecommendation(model.modelType, hardware)
   const options: Electron.MessageBoxOptions = {
     type: 'question',
     title: 'Download Smart Segmentation Model?',
-    message: 'Smart Segment requires the vit_b_lm model weights.',
+    message: 'Smart Segment needs model weights before the first click.',
     detail:
+      `Detected hardware: ${hardware.summary}.\n\n` +
+      `Selected model: ${model.name}. ` +
+      `${recommendation.detail}\n\n` +
+      'You can change models later from the Smart Segment controls. ' +
+      'Add checkpoint... supports SAM or micro-sam ViT-B, ViT-L, ' +
+      'and ViT-H files; larger checkpoints need more RAM / unified GPU memory.\n\n' +
       "The model will be downloaded once and stored in this app's data directory.\n\n" +
-      `Download source:\n${MODEL_URL}\n\n` +
+      `Download source:\n${model.url}\n\n` +
       'Do you want to download it now?',
     buttons: ['Download Model', 'Cancel'],
     defaultId: 0,
@@ -511,10 +710,12 @@ async function confirmModelDownload(
   }
 }
 
-async function ensureDefaultModel(
+async function ensureBuiltInModel(
   sender: WebContents,
   requestId: string,
+  model: BuiltInSmartSegmentationModel,
   reportStatus: ReportModelStatus,
+  options: { confirmDownload: boolean },
 ): Promise<ResolvedSmartSegmentationModel> {
   const executable = smartSegmentationSidecarPath()
   if (!(await fileExists(executable))) {
@@ -525,34 +726,38 @@ async function ensureDefaultModel(
   }
 
   const paths = modelPaths()
+  const builtInPaths = builtInModelPaths(model)
   await mkdir(paths.directory, { recursive: true })
-  const manifest = await readModelManifest(paths.manifest)
-  if (await fileExists(paths.model)) {
+  const manifest = await readModelManifest(model, builtInPaths.manifest)
+  if (await fileExists(builtInPaths.model)) {
     reportStatus(sender, requestId, {
       stage: 'verifying-model',
-      message: 'Verifying cached smart-segmentation model...',
+      message: `Verifying cached ${model.name}...`,
     })
     if (
       manifest &&
-      (await sha256File(paths.model)) === manifest.sha256
+      (await sha256File(builtInPaths.model)) === manifest.sha256
     ) {
       return {
-        id: DEFAULT_MODEL_ID,
-        name: DEFAULT_MODEL_NAME,
-        modelType: 'vit_b',
-        path: paths.model,
+        id: model.id,
+        name: model.name,
+        modelType: model.modelType,
+        path: builtInPaths.model,
         allowUnsafeCheckpoint: true,
       }
     }
     try {
-      await verifyOfficialModelHash(paths.model)
-      const sha256 = await sha256File(paths.model)
+      await verifyOfficialModelHash(
+        builtInPaths.model,
+        model.officialXxh128,
+      )
+      const sha256 = await sha256File(builtInPaths.model)
       await writeFile(
-        paths.manifest,
+        builtInPaths.manifest,
         JSON.stringify(
           {
-            url: MODEL_URL,
-            officialXxh128: MODEL_OFFICIAL_XXH128,
+            url: model.url,
+            officialXxh128: model.officialXxh128,
             sha256,
             downloadedAt: new Date().toISOString(),
           } satisfies ModelManifest,
@@ -561,44 +766,50 @@ async function ensureDefaultModel(
         ),
       )
       return {
-        id: DEFAULT_MODEL_ID,
-        name: DEFAULT_MODEL_NAME,
-        modelType: 'vit_b',
-        path: paths.model,
+        id: model.id,
+        name: model.name,
+        modelType: model.modelType,
+        path: builtInPaths.model,
         allowUnsafeCheckpoint: true,
       }
     } catch {
-      await unlinkIfPresent(paths.model)
-      await unlinkIfPresent(paths.manifest)
+      await unlinkIfPresent(builtInPaths.model)
+      await unlinkIfPresent(builtInPaths.manifest)
     }
   }
 
-  await unlinkIfPresent(paths.temporary)
-  await confirmModelDownload(sender, requestId, reportStatus)
+  await unlinkIfPresent(builtInPaths.temporary)
+  if (options.confirmDownload) {
+    await confirmModelDownload(sender, requestId, model, reportStatus)
+  }
   reportStatus(sender, requestId, {
     stage: 'downloading-model',
-    message: 'Downloading smart-segmentation model...',
+    message: `Downloading ${model.name}...`,
     progress: 0,
   })
   try {
     const sha256 = await downloadModel(
       sender,
       requestId,
-      paths.temporary,
+      model,
+      builtInPaths.temporary,
       reportStatus,
     )
     reportStatus(sender, requestId, {
       stage: 'verifying-model',
-      message: 'Verifying downloaded model...',
+      message: `Verifying ${model.name}...`,
     })
-    await verifyOfficialModelHash(paths.temporary)
-    await rename(paths.temporary, paths.model)
+    await verifyOfficialModelHash(
+      builtInPaths.temporary,
+      model.officialXxh128,
+    )
+    await rename(builtInPaths.temporary, builtInPaths.model)
     await writeFile(
-      paths.manifest,
+      builtInPaths.manifest,
       JSON.stringify(
         {
-          url: MODEL_URL,
-          officialXxh128: MODEL_OFFICIAL_XXH128,
+          url: model.url,
+          officialXxh128: model.officialXxh128,
           sha256,
           downloadedAt: new Date().toISOString(),
         } satisfies ModelManifest,
@@ -607,14 +818,14 @@ async function ensureDefaultModel(
       ),
     )
     return {
-      id: DEFAULT_MODEL_ID,
-      name: DEFAULT_MODEL_NAME,
-      modelType: 'vit_b',
-      path: paths.model,
+      id: model.id,
+      name: model.name,
+      modelType: model.modelType,
+      path: builtInPaths.model,
       allowUnsafeCheckpoint: true,
     }
   } catch (error) {
-    await unlinkIfPresent(paths.temporary)
+    await unlinkIfPresent(builtInPaths.temporary)
     throw error
   }
 }
@@ -625,8 +836,16 @@ export async function resolveSmartSegmentationModel(
   modelId: string,
   reportStatus: ReportModelStatus,
 ): Promise<ResolvedSmartSegmentationModel> {
-  if (!modelId || modelId === DEFAULT_MODEL_ID) {
-    return ensureDefaultModel(sender, requestId, reportStatus)
+  const builtInModel =
+    findBuiltInModel(modelId || DEFAULT_MODEL_ID) ?? defaultModel
+  if (!modelId || builtInModel.id === modelId) {
+    return ensureBuiltInModel(
+      sender,
+      requestId,
+      builtInModel,
+      reportStatus,
+      { confirmDownload: true },
+    )
   }
   const record = (await readCustomModels()).find(
     (candidate) => candidate.id === modelId,
@@ -658,6 +877,28 @@ export async function resolveSmartSegmentationModel(
     modelType: record.modelType,
     path: modelPath,
     allowUnsafeCheckpoint: false,
+  }
+}
+
+export async function downloadSmartSegmentationModel(
+  sender: WebContents,
+  modelId: string,
+  requestId: string,
+  reportStatus: ReportModelStatus,
+): Promise<{
+  models: SmartSegmentationModel[]
+  selectedModelId: string
+}> {
+  const model = findBuiltInModel(modelId)
+  if (!model) {
+    throw new Error('Only built-in Smart Segment models can be downloaded')
+  }
+  await ensureBuiltInModel(sender, requestId, model, reportStatus, {
+    confirmDownload: false,
+  })
+  return {
+    models: await listSmartSegmentationModels(),
+    selectedModelId: model.id,
   }
 }
 

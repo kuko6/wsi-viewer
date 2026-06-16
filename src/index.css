@@ -403,11 +403,8 @@ html, body, #root {
   border-color: #333;
 }
 
-.controls-close-image {
-  position: absolute;
-  top: 6px;
-  right: 40px;
-  z-index: 30;
+.controls-close-image,
+.smart-model-dialog-close {
   width: 28px;
   height: 28px;
   border: 1px solid #333;
@@ -422,7 +419,19 @@ html, body, #root {
   justify-content: center;
 }
 
-.controls-close-image:hover {
+.controls-close-image {
+  position: absolute;
+  top: 6px;
+  right: 40px;
+  z-index: 30;
+}
+
+.smart-model-dialog-close {
+  flex: none;
+}
+
+.controls-close-image:hover,
+.smart-model-dialog-close:hover {
   background: rgba(248, 113, 113, 0.15);
   border-color: #f87171;
   color: #f87171;
@@ -541,10 +550,57 @@ html, body, #root {
   font: inherit;
 }
 
-.smart-segmentation-model-actions {
-  display: flex;
+.smart-segmentation-model-picker {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  color: #bbb;
+  font-size: 0.72rem;
+}
+
+.smart-segmentation-model-button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 7px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #202020;
+  color: #eee;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.smart-segmentation-model-button:hover {
+  border-color: #555;
+  background: #272727;
+}
+
+.smart-segmentation-model-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.smart-segmentation-model-button strong,
+.smart-segmentation-model-button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smart-segmentation-model-button span {
+  color: #999;
+  font-size: 0.68rem;
+}
+
+.smart-segmentation-model-button strong {
+  color: #eee;
+  font-weight: 600;
 }
 
 .smart-segmentation-hint,
@@ -1599,6 +1655,156 @@ html, body, #root {
 .export-dialog-actions .btn-primary:hover {
   background: #6ee7a0;
   border-color: #6ee7a0;
+}
+
+.smart-model-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 32px));
+  display: flex;
+  flex-direction: column;
+}
+
+.smart-model-dialog-body {
+  overflow: auto;
+  gap: 14px;
+}
+
+.smart-model-hardware,
+.smart-model-note,
+.smart-model-empty {
+  color: #aaa;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.smart-model-hardware {
+  padding: 8px 10px;
+  border: 1px solid #303030;
+  border-radius: 6px;
+  background: #171717;
+}
+
+.smart-model-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.smart-model-section-title {
+  color: #bbb;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.smart-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  padding: 10px;
+  border: 1px solid #303030;
+  border-radius: 6px;
+  background: #151515;
+}
+
+.smart-model-row.selected {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(74, 222, 128, 0.07);
+}
+
+.smart-model-main,
+.smart-model-actions {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.smart-model-actions {
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+
+.smart-model-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.smart-model-title strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #eee;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smart-model-title span,
+.smart-model-availability {
+  flex: none;
+  padding: 2px 5px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  color: #aaa;
+  font-size: 0.66rem;
+}
+
+.smart-model-availability.ready {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+}
+
+.smart-model-description,
+.smart-model-recommendation,
+.smart-model-status,
+.smart-model-error {
+  color: #aaa;
+  font-size: 0.73rem;
+  line-height: 1.35;
+}
+
+.smart-model-recommendation {
+  border-left: 2px solid #444;
+  padding-left: 7px;
+}
+
+.smart-model-recommendation span {
+  display: block;
+  color: #ddd;
+  font-weight: 600;
+}
+
+.smart-model-recommendation.recommended {
+  border-color: rgba(74, 222, 128, 0.8);
+}
+
+.smart-model-recommendation.compatible {
+  border-color: rgba(96, 165, 250, 0.8);
+}
+
+.smart-model-recommendation.caution {
+  border-color: rgba(251, 191, 36, 0.85);
+}
+
+.smart-model-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #ddd;
+}
+
+.smart-model-status progress {
+  width: 100%;
+}
+
+.smart-model-error {
+  color: #fca5a5;
+}
+
+.smart-model-dialog-actions {
+  flex-wrap: wrap;
 }
 
 .copy-channels-dialog {

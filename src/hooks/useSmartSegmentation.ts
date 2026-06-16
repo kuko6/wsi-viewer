@@ -13,6 +13,8 @@ import type {
 import {
   acquireSmartSegmentationLock,
   DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+  downloadSmartSegmentationModel,
+  getSmartSegmentationHardware,
   importSmartSegmentationModel,
   listSmartSegmentationModels,
   onSmartSegmentationBusyChange,
@@ -21,6 +23,7 @@ import {
   releaseSmartSegmentationLock,
   removeSmartSegmentationModel,
   requestSmartSegmentation,
+  type SmartSegmentationHardwareProfile,
   type SmartSegmentationModel,
 } from '../lib/smartSegmentation'
 import { extractSmartSegmentationCrop } from '../lib/smartSegmentationCrop'
@@ -29,6 +32,13 @@ const MIN_POLYGON_VERTEX_COUNT = 3
 
 type SmartSegmentationUiState = {
   busy: boolean
+  message: string | null
+  progress: number | null
+  error: string | null
+}
+
+type SmartSegmentationModelUiState = {
+  modelId: string | null
   message: string | null
   progress: number | null
   error: string | null
@@ -55,6 +65,13 @@ const INITIAL_UI_STATE: SmartSegmentationUiState = {
   error: null,
 }
 
+const INITIAL_MODEL_UI_STATE: SmartSegmentationModelUiState = {
+  modelId: null,
+  message: null,
+  progress: null,
+  error: null,
+}
+
 export function useSmartSegmentation({
   image,
   visibleChannelIndices,
@@ -65,17 +82,22 @@ export function useSmartSegmentation({
   const [mode, setMode] = useState<SmartSegmentationMode>('nucleus')
   const [channel, setChannel] = useState(0)
   const [models, setModels] = useState<SmartSegmentationModel[]>([])
+  const [hardware, setHardware] =
+    useState<SmartSegmentationHardwareProfile | null>(null)
   const [modelId, setModelId] = useState(
     () =>
       localStorage.getItem('smart-segmentation:model-id') ??
       DEFAULT_SMART_SEGMENTATION_MODEL_ID,
   )
   const [modelBusy, setModelBusy] = useState(false)
+  const [modelStatus, setModelStatus] =
+    useState<SmartSegmentationModelUiState>(INITIAL_MODEL_UI_STATE)
   const [ui, setUi] = useState<SmartSegmentationUiState>(INITIAL_UI_STATE)
   const [globallyBusy, setGloballyBusy] = useState(false)
 
   const generationRef = useRef(0)
   const requestIdRef = useRef<string | null>(null)
+  const modelDownloadRequestIdRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const lastPointRef = useRef<AnnotationPoint | null>(null)
   const visibleChannelSignature = visibleChannelIndices.join(',')
@@ -109,6 +131,17 @@ export function useSmartSegmentation({
     })
   }, [])
 
+  useEffect(() => {
+    return onSmartSegmentationStatus((status) => {
+      if (status.requestId !== modelDownloadRequestIdRef.current) return
+      setModelStatus((current) => ({
+        ...current,
+        message: status.message,
+        progress: status.progress ?? null,
+      }))
+    })
+  }, [])
+
   useEffect(
     () => onSmartSegmentationBusyChange(setGloballyBusy),
     [],
@@ -128,6 +161,13 @@ export function useSmartSegmentation({
       })
     }
     const unsubscribe = onSmartSegmentationModelsChange(updateModels)
+    void getSmartSegmentationHardware()
+      .then((nextHardware) => {
+        if (active) setHardware(nextHardware)
+      })
+      .catch(() => {
+        if (active) setHardware(null)
+      })
     void listSmartSegmentationModels()
       .then(updateModels)
       .catch((error) => {
@@ -165,6 +205,7 @@ export function useSmartSegmentation({
 
   const addModel = useCallback(async () => {
     setModelBusy(true)
+    setModelStatus(INITIAL_MODEL_UI_STATE)
     try {
       const result = await importSmartSegmentationModel()
       setModels(result.models)
@@ -179,6 +220,48 @@ export function useSmartSegmentation({
       }))
     } finally {
       setModelBusy(false)
+    }
+  }, [selectModel])
+
+  const downloadModel = useCallback(async (targetModelId: string) => {
+    const requestId = crypto.randomUUID()
+    modelDownloadRequestIdRef.current = requestId
+    setModelBusy(true)
+    setModelStatus({
+      modelId: targetModelId,
+      message: 'Preparing model download...',
+      progress: null,
+      error: null,
+    })
+    try {
+      const result = await downloadSmartSegmentationModel(
+        targetModelId,
+        requestId,
+      )
+      setModels(result.models)
+      selectModel(result.selectedModelId)
+      setModelStatus({
+        modelId: result.selectedModelId,
+        message: 'Model ready',
+        progress: null,
+        error: null,
+      })
+      setUi((current) => ({ ...current, error: null }))
+    } catch (error) {
+      setModelStatus({
+        modelId: targetModelId,
+        message: null,
+        progress: null,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Could not download model',
+      })
+    } finally {
+      setModelBusy(false)
+      if (modelDownloadRequestIdRef.current === requestId) {
+        modelDownloadRequestIdRef.current = null
+      }
     }
   }, [selectModel])
 
@@ -352,10 +435,13 @@ export function useSmartSegmentation({
   return {
     addModel,
     channel,
+    downloadModel,
     globallyBusy,
+    hardware,
     modelBusy,
     modelId,
     models,
+    modelStatus,
     mode,
     removeSelectedModel,
     retry,
