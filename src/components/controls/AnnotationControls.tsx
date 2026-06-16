@@ -7,6 +7,7 @@ import type {
   SmartSegmentationMode,
 } from '../../types'
 import type { SmartSegmentationModel } from '../../lib/smartSegmentation'
+import { hexToRgb, rgbToHex } from '../../lib/color'
 
 const ANNOTATION_TOOLS: {
   tool: ActiveAnnotationTool
@@ -43,6 +44,10 @@ export type AnnotationControlsProps = {
   onRemoveSmartSegmentationModel: () => void
   onRetrySmartSegmentation: () => void
   onSelectAnnotation: (id: string | null) => void
+  onSetAnnotationColor: (
+    id: string,
+    color: [number, number, number],
+  ) => void
   onDeleteAnnotation: (id: string) => void
   onSetAnnotationFillMode: (mode: AnnotationFillMode) => void
   onCopyAnnotationsToPanes: () => void
@@ -74,6 +79,7 @@ export function AnnotationControls({
   onRemoveSmartSegmentationModel,
   onRetrySmartSegmentation,
   onSelectAnnotation,
+  onSetAnnotationColor,
   onDeleteAnnotation,
   onSetAnnotationFillMode,
   onCopyAnnotationsToPanes,
@@ -246,6 +252,9 @@ export function AnnotationControls({
         <div className="annotations-empty">No annotations</div>
       ) : (
         <div className="annotation-list">
+          <div className="annotation-list-title">
+            Annotations <span>{annotations.length}</span>
+          </div>
           {annotations.map((annotation) => {
             const selected = annotation.id === selectedAnnotationId
             return (
@@ -255,18 +264,30 @@ export function AnnotationControls({
                   selected ? ' active' : ''
                 }`}
               >
+                <label
+                  className="color-swatch"
+                  style={{
+                    background: `rgb(${annotation.color[0]}, ${annotation.color[1]}, ${annotation.color[2]})`,
+                  }}
+                >
+                  <input
+                    type="color"
+                    value={rgbToHex(annotation.color)}
+                    onChange={(event) =>
+                      onSetAnnotationColor(
+                        annotation.id,
+                        hexToRgb(event.target.value),
+                      )
+                    }
+                    aria-label={`Color for ${annotation.name}`}
+                  />
+                </label>
                 <button
                   type="button"
                   className="annotation-select"
                   onClick={() => onSelectAnnotation(annotation.id)}
                   title={annotation.name}
                 >
-                  <span
-                    className="annotation-swatch"
-                    style={{
-                      background: `rgb(${annotation.color[0]}, ${annotation.color[1]}, ${annotation.color[2]})`,
-                    }}
-                  />
                   <span className="annotation-name">
                     {annotation.name}
                   </span>

@@ -267,6 +267,17 @@ export function usePaneAnnotations({
     )
   }, [])
 
+  const setAnnotationColor = useCallback((
+    id: string,
+    color: [number, number, number],
+  ) => {
+    setAnnotations((current) =>
+      current.map((annotation) =>
+        annotation.id === id ? { ...annotation, color } : annotation,
+      ),
+    )
+  }, [])
+
   const deleteAnnotation = useCallback((id: string) => {
     const currentAnnotations = annotationsRef.current
     const index = currentAnnotations.findIndex((annotation) => annotation.id === id)
@@ -450,6 +461,7 @@ export function usePaneAnnotations({
     setCopyPaneChannels,
     addAnnotation,
     renameAnnotation,
+    setAnnotationColor,
     deleteAnnotation,
     undo,
     updateAnnotationPoints,
