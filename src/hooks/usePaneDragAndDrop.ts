@@ -14,6 +14,34 @@ function isPaneDrag(event: DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes(PANE_DRAG_MIME)
 }
 
+function isOverlayFile(file: File): boolean {
+  const name = file.name.toLowerCase()
+  return name.endsWith('.geojson') || name.endsWith('.json')
+}
+
+function isOverlayMime(type: string): boolean {
+  const lower = type.toLowerCase()
+  return lower === 'application/json' ||
+    lower === 'application/geo+json' ||
+    lower === 'application/vnd.geo+json'
+}
+
+function isOverlayOnlyFileDrop(event: DragEvent): boolean {
+  const files = Array.from(event.dataTransfer.files ?? [])
+  if (files.length > 0) return files.every(isOverlayFile)
+
+  const fileItems = Array.from(event.dataTransfer.items ?? []).filter(
+    (item) => item.kind === 'file',
+  )
+  if (fileItems.length === 0) return false
+
+  return fileItems.every((item) => {
+    const file = item.getAsFile()
+    if (file && file.name) return isOverlayFile(file)
+    return isOverlayMime(item.type)
+  })
+}
+
 function dropZoneAt(event: DragEvent): PaneDropZone {
   const rect = event.currentTarget.getBoundingClientRect()
   const x = (event.clientX - rect.left) / rect.width
@@ -48,8 +76,9 @@ export function usePaneDragAndDrop({
   const resolveDropZone = useCallback(
     (event: DragEvent): PaneDropZone =>
       // An empty pane is already the destination; edge docking would create a
-      // sibling while needlessly leaving the original pane empty.
-      hasImage ? dropZoneAt(event) : 'center',
+      // sibling while needlessly leaving the original pane empty. Overlay-only
+      // files also apply to the target image rather than creating panes.
+      hasImage && !isOverlayOnlyFileDrop(event) ? dropZoneAt(event) : 'center',
     [hasImage],
   )
 
