@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@cornerstonejs/codec-openjpeg": "^1.3.0",
     "@hms-dbmi/viv": "^0.21.0",
     "@luma.gl/core": "^9.2.6",
     "deck.gl": "^9.2.11",

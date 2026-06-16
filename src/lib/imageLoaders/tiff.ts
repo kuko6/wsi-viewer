@@ -20,7 +20,18 @@ function getTilePool(): Pool {
       (typeof navigator !== 'undefined' &&
         navigator.hardwareConcurrency) ||
       4
-    tilePool = new Pool(Math.max(1, Math.min(cores - 1, 8)))
+    const workerCount = Math.max(1, Math.min(cores - 1, 8))
+    tilePool = new Pool(
+      workerCount,
+      () =>
+        new Worker(
+          new URL(
+            '../../workers/geotiffDecoder.worker.ts',
+            import.meta.url,
+          ),
+          { type: 'module' },
+        ),
+    )
   }
   return tilePool
 }
