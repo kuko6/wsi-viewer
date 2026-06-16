@@ -472,7 +472,6 @@ export function useViewerOverlayLayers(args: {
       const draftPath =
         annotationTool &&
         annotationTool !== 'freehand' &&
-        annotationTool !== 'smart' &&
         draftPoints.length > 2
           ? [...draftPoints, draftPoints[0]]
           : draftPoints

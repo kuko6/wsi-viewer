@@ -27,6 +27,13 @@ export type SmartSegmentationProvenance = {
   mode: SmartSegmentationMode
   channelIndex: number
   channelName: string
+  prompt?: 'point' | 'box'
+  box?: {
+    minX: number
+    minY: number
+    maxX: number
+    maxY: number
+  }
   model: string
   score: number
   generationTimeMs: number

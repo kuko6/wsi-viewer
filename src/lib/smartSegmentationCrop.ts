@@ -27,6 +27,13 @@ type PixelLevel = {
 
 type ImageMetadata = Parameters<typeof physicalPixelSizeMicrons>[0]
 
+export type SmartSegmentationPromptBox = {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
 type TypedPixels =
   | Uint8Array
   | Int8Array
@@ -164,6 +171,7 @@ export async function extractSmartSegmentationCrop(args: {
   loader: readonly unknown[]
   metadata: ImageMetadata | null | undefined
   point: AnnotationPoint
+  box?: SmartSegmentationPromptBox
   channelIndex: number
   mode: SmartSegmentationMode
   attempt: number
@@ -173,6 +181,7 @@ export async function extractSmartSegmentationCrop(args: {
     loader,
     metadata,
     point,
+    box,
     channelIndex,
     mode,
     attempt,
@@ -186,20 +195,90 @@ export async function extractSmartSegmentationCrop(args: {
   const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
   const fallback = MODE_FALLBACK_PIXELS[mode] * multiplier
   const fieldMicrons = MODE_FIELD_MICRONS[mode] * multiplier
+  const promptBox =
+    box &&
+    Number.isFinite(box.minX) &&
+    Number.isFinite(box.minY) &&
+    Number.isFinite(box.maxX) &&
+    Number.isFinite(box.maxY) &&
+    box.maxX > box.minX &&
+    box.maxY > box.minY
+      ? {
+          minX: Math.max(0, Math.min(shape.imageWidth, box.minX)),
+          minY: Math.max(0, Math.min(shape.imageHeight, box.minY)),
+          maxX: Math.max(0, Math.min(shape.imageWidth, box.maxX)),
+          maxY: Math.max(0, Math.min(shape.imageHeight, box.maxY)),
+        }
+      : null
+  const promptBoxWidth = promptBox ? promptBox.maxX - promptBox.minX : 0
+  const promptBoxHeight = promptBox ? promptBox.maxY - promptBox.minY : 0
   // Keep level-0 extraction bounded as well as model inference. A 4096-square
   // uint16 crop is already 32 MiB before the 1024-pixel model downsample.
   const desiredWidth = Math.min(
     MAX_SOURCE_CROP_SIZE,
-    pixelSizeX ? fieldMicrons / pixelSizeX : fallback,
+    Math.max(
+      pixelSizeX ? fieldMicrons / pixelSizeX : fallback,
+      promptBoxWidth * 1.25,
+    ),
   )
   const desiredHeight = Math.min(
     MAX_SOURCE_CROP_SIZE,
-    pixelSizeY ? fieldMicrons / pixelSizeY : fallback,
+    Math.max(
+      pixelSizeY ? fieldMicrons / pixelSizeY : fallback,
+      promptBoxHeight * 1.25,
+    ),
   )
-  const startX = Math.max(0, Math.floor(point[0] - desiredWidth / 2))
-  const startY = Math.max(0, Math.floor(point[1] - desiredHeight / 2))
-  const endX = Math.min(shape.imageWidth, Math.ceil(point[0] + desiredWidth / 2))
-  const endY = Math.min(shape.imageHeight, Math.ceil(point[1] + desiredHeight / 2))
+  const cropWidth = Math.min(
+    shape.imageWidth,
+    Math.max(2, Math.ceil(desiredWidth)),
+  )
+  const cropHeight = Math.min(
+    shape.imageHeight,
+    Math.max(2, Math.ceil(desiredHeight)),
+  )
+  const clampStart = (start: number, size: number, max: number) =>
+    Math.max(0, Math.min(max - size, start))
+
+  let startX = clampStart(
+    Math.floor(point[0] - cropWidth / 2),
+    cropWidth,
+    shape.imageWidth,
+  )
+  let startY = clampStart(
+    Math.floor(point[1] - cropHeight / 2),
+    cropHeight,
+    shape.imageHeight,
+  )
+  if (promptBox) {
+    const padX = Math.min(promptBoxWidth * 0.125, desiredWidth * 0.1)
+    const padY = Math.min(promptBoxHeight * 0.125, desiredHeight * 0.1)
+    const targetMinX = Math.max(0, Math.floor(promptBox.minX - padX))
+    const targetMinY = Math.max(0, Math.floor(promptBox.minY - padY))
+    const targetMaxX = Math.min(
+      shape.imageWidth,
+      Math.ceil(promptBox.maxX + padX),
+    )
+    const targetMaxY = Math.min(
+      shape.imageHeight,
+      Math.ceil(promptBox.maxY + padY),
+    )
+    if (startX > targetMinX) {
+      startX = targetMinX
+    }
+    if (startX + cropWidth < targetMaxX) {
+      startX = targetMaxX - cropWidth
+    }
+    if (startY > targetMinY) {
+      startY = targetMinY
+    }
+    if (startY + cropHeight < targetMaxY) {
+      startY = targetMaxY - cropHeight
+    }
+    startX = clampStart(startX, cropWidth, shape.imageWidth)
+    startY = clampStart(startY, cropHeight, shape.imageHeight)
+  }
+  const endX = startX + cropWidth
+  const endY = startY + cropHeight
   const width = endX - startX
   const height = endY - startY
   if (width <= 1 || height <= 1) {

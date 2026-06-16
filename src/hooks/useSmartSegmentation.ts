@@ -30,6 +30,16 @@ import { extractSmartSegmentationCrop } from '../lib/smartSegmentationCrop'
 
 const MIN_POLYGON_VERTEX_COUNT = 3
 
+export type SmartSegmentationPrompt = {
+  point: AnnotationPoint
+  box?: {
+    minX: number
+    minY: number
+    maxX: number
+    maxY: number
+  }
+}
+
 type SmartSegmentationUiState = {
   busy: boolean
   message: string | null
@@ -99,7 +109,7 @@ export function useSmartSegmentation({
   const requestIdRef = useRef<string | null>(null)
   const modelDownloadRequestIdRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const lastPointRef = useRef<AnnotationPoint | null>(null)
+  const lastPromptRef = useRef<SmartSegmentationPrompt | null>(null)
   const visibleChannelSignature = visibleChannelIndices.join(',')
 
   useEffect(() => {
@@ -107,7 +117,7 @@ export function useSmartSegmentation({
     abortRef.current?.abort()
     abortRef.current = null
     requestIdRef.current = null
-    lastPointRef.current = null
+    lastPromptRef.current = null
     setUi(INITIAL_UI_STATE)
   }, [image])
 
@@ -287,13 +297,17 @@ export function useSmartSegmentation({
     }
   }, [modelId, models, selectModel])
 
-  const run = useCallback(async (point: AnnotationPoint) => {
+  const run = useCallback(async (prompt: SmartSegmentationPrompt) => {
+    const { point } = prompt
     if (!image || abortRef.current || !acquireSmartSegmentationLock()) return
 
     const generation = ++generationRef.current
     const controller = new AbortController()
     abortRef.current = controller
-    lastPointRef.current = [point[0], point[1]]
+    lastPromptRef.current = {
+      point: [point[0], point[1]],
+      box: prompt.box ? { ...prompt.box } : undefined,
+    }
     const requestId = crypto.randomUUID()
     requestIdRef.current = requestId
     const started = performance.now()
@@ -313,6 +327,7 @@ export function useSmartSegmentation({
           loader: image.loader,
           metadata: image.metadata,
           point,
+          box: prompt.box,
           channelIndex: channel,
           mode,
           attempt,
@@ -332,6 +347,40 @@ export function useSmartSegmentation({
           progress: null,
         }))
 
+        const promptBox = prompt.box
+        const modelBox = promptBox
+          ? {
+              boxX0: Math.max(
+                0,
+                Math.min(
+                  crop.width - 1,
+                  (promptBox.minX - crop.originX) / crop.sourceScaleX,
+                ),
+              ),
+              boxY0: Math.max(
+                0,
+                Math.min(
+                  crop.height - 1,
+                  (promptBox.minY - crop.originY) / crop.sourceScaleY,
+                ),
+              ),
+              boxX1: Math.max(
+                0,
+                Math.min(
+                  crop.width - 1,
+                  (promptBox.maxX - crop.originX) / crop.sourceScaleX,
+                ),
+              ),
+              boxY1: Math.max(
+                0,
+                Math.min(
+                  crop.height - 1,
+                  (promptBox.maxY - crop.originY) / crop.sourceScaleY,
+                ),
+              ),
+            }
+          : undefined
+
         const response = await requestSmartSegmentation({
           requestId,
           modelId,
@@ -342,6 +391,7 @@ export function useSmartSegmentation({
           dtype: crop.dtype,
           clickX: crop.clickX,
           clickY: crop.clickY,
+          ...modelBox,
           sourceScaleX: crop.sourceScaleX,
           sourceScaleY: crop.sourceScaleY,
           attempt,
@@ -376,6 +426,8 @@ export function useSmartSegmentation({
             mode,
             channelIndex: channel,
             channelName,
+            prompt: prompt.box ? 'box' : 'point',
+            box: prompt.box ? { ...prompt.box } : undefined,
             model: response.model,
             score: response.score,
             generationTimeMs: performance.now() - started,
@@ -385,6 +437,7 @@ export function useSmartSegmentation({
         console.info('[smart-segmentation] click timings', {
           mode,
           channelIndex: channel,
+          prompt: prompt.box ? 'box' : 'point',
           cropExtractionMs,
           embeddingMs: response.timings.embeddingMs,
           inferenceMs: response.timings.inferenceMs,
@@ -428,8 +481,8 @@ export function useSmartSegmentation({
   }, [channel, image, mode, modelId, onCommit, onStart])
 
   const retry = useCallback(() => {
-    const point = lastPointRef.current
-    if (point) void run(point)
+    const prompt = lastPromptRef.current
+    if (prompt) void run(prompt)
   }, [run])
 
   return {

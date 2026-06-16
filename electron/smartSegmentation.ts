@@ -137,6 +137,34 @@ function validateRequest(
       'Smart segmentation click is outside the crop',
     )
   }
+  const hasBox =
+    request.boxX0 !== undefined ||
+    request.boxY0 !== undefined ||
+    request.boxX1 !== undefined ||
+    request.boxY1 !== undefined
+  if (hasBox) {
+    const { boxX0, boxY0, boxX1, boxY1 } = request
+    if (
+      typeof boxX0 !== 'number' ||
+      typeof boxY0 !== 'number' ||
+      typeof boxX1 !== 'number' ||
+      typeof boxY1 !== 'number' ||
+      !Number.isFinite(boxX0) ||
+      !Number.isFinite(boxY0) ||
+      !Number.isFinite(boxX1) ||
+      !Number.isFinite(boxY1) ||
+      boxX0 < 0 ||
+      boxY0 < 0 ||
+      boxX1 >= request.width ||
+      boxY1 >= request.height ||
+      boxX1 <= boxX0 ||
+      boxY1 <= boxY0
+    ) {
+      throw new Error(
+        'Smart segmentation box is outside the crop',
+      )
+    }
+  }
   if (
     !Number.isFinite(request.sourceScaleX) ||
     !Number.isFinite(request.sourceScaleY) ||

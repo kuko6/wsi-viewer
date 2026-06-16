@@ -316,11 +316,26 @@ class PredictorRuntime:
 
         click_x = float(header["clickX"])
         click_y = float(header["clickY"])
+        prompt_box = None
+        if all(
+            key in header
+            for key in ("boxX0", "boxY0", "boxX1", "boxY1")
+        ):
+            prompt_box = np.asarray(
+                [
+                    float(header["boxX0"]),
+                    float(header["boxY0"]),
+                    float(header["boxX1"]),
+                    float(header["boxY1"]),
+                ],
+                dtype=np.float32,
+            )
         inference_started = time.perf_counter()
         with self._torch.inference_mode():
             masks, scores, _logits = self.predictor.predict(
                 point_coords=np.asarray([[click_x, click_y]], dtype=np.float32),
                 point_labels=np.asarray([1], dtype=np.int32),
+                box=prompt_box,
                 multimask_output=True,
             )
         inference_ms = (time.perf_counter() - inference_started) * 1000

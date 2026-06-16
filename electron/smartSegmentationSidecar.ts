@@ -19,6 +19,10 @@ export type SidecarSegmentRequest = {
   dtype: string
   clickX: number
   clickY: number
+  boxX0?: number
+  boxY0?: number
+  boxX1?: number
+  boxY1?: number
   sourceScaleX: number
   sourceScaleY: number
   attempt: number
@@ -188,6 +192,10 @@ export class SmartSegmentationSidecar {
         dtype: request.dtype,
         clickX: request.clickX,
         clickY: request.clickY,
+        boxX0: request.boxX0,
+        boxY0: request.boxY0,
+        boxX1: request.boxX1,
+        boxY1: request.boxY1,
         sourceScaleX: request.sourceScaleX,
         sourceScaleY: request.sourceScaleY,
         attempt: request.attempt,

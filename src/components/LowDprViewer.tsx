@@ -20,6 +20,7 @@ import { InvertColorExtension } from '../lib/invert'
 import { calculateViewScaleBar } from '../lib/viewScale'
 import { physicalPixelSizeMicrons } from '../lib/physicalUnits'
 import { useViewerInteraction } from '../hooks/useViewerInteraction'
+import type { SmartSegmentationPrompt } from '../hooks/useViewerInteraction'
 import { useViewerOverlayLayers } from '../hooks/useViewerOverlayLayers'
 
 const IMAGE_TILE_CACHE_SIZE = 64
@@ -84,7 +85,7 @@ export function LowDprViewer(props: {
     points: AnnotationPoint[],
     tool: AnnotationTool,
   ) => void
-  onSmartSegment?: (point: AnnotationPoint) => void
+  onSmartSegment?: (prompt: SmartSegmentationPrompt) => void
   onUpdateAnnotationPoints?: (
     id: string,
     points: AnnotationPoint[],
@@ -208,20 +209,17 @@ export function LowDprViewer(props: {
           onHover: interaction.handleDeckHover,
           onDragStart:
             props.annotationTool &&
-            props.annotationTool !== 'polygon' &&
-            props.annotationTool !== 'smart'
+            props.annotationTool !== 'polygon'
               ? interaction.handleAnnotationDragStart
               : undefined,
           onDrag:
             props.annotationTool &&
-            props.annotationTool !== 'polygon' &&
-            props.annotationTool !== 'smart'
+            props.annotationTool !== 'polygon'
               ? interaction.handleAnnotationDrag
               : undefined,
           onDragEnd:
             props.annotationTool &&
-            props.annotationTool !== 'polygon' &&
-            props.annotationTool !== 'smart'
+            props.annotationTool !== 'polygon'
               ? interaction.handleAnnotationDragEnd
               : undefined,
           onAfterRender: ({ gl }: { gl: WebGL2RenderingContext }) => {

@@ -30,6 +30,10 @@ export type SmartSegmentationRequest = {
   dtype: SmartSegmentationDtype
   clickX: number
   clickY: number
+  boxX0?: number
+  boxY0?: number
+  boxX1?: number
+  boxY1?: number
   sourceScaleX: number
   sourceScaleY: number
   attempt: number

@@ -54,6 +54,16 @@ export type DeckInteractionEvent = {
   srcEvent?: Event
 }
 
+export type SmartSegmentationPrompt = {
+  point: AnnotationPoint
+  box?: {
+    minX: number
+    minY: number
+    maxX: number
+    maxY: number
+  }
+}
+
 function validPoint(coordinate?: number[] | null): AnnotationPoint | null {
   if (
     !coordinate ||
@@ -242,7 +252,7 @@ export function useViewerInteraction(args: {
     points: AnnotationPoint[],
     tool: AnnotationTool,
   ) => void
-  onSmartSegment?: (point: AnnotationPoint) => void
+  onSmartSegment?: (prompt: SmartSegmentationPrompt) => void
   onUpdateAnnotationPoints?: (
     id: string,
     points: AnnotationPoint[],
@@ -378,20 +388,23 @@ export function useViewerInteraction(args: {
         editingHandleRef.current ||
         !annotationTool ||
         annotationTool === 'polygon' ||
-        annotationTool === 'smart' ||
         !loader
       ) {
         return
       }
+      if (annotationTool === 'smart' && smartSegmentationBusy) return
       const point = validPoint(info.coordinate)
       if (!point) return
       event.srcEvent?.preventDefault()
       drawingRef.current = true
       draftStartRef.current = point
-      draftRef.current = annotationTool === 'freehand' ? [point] : []
-      setDraftPoints(annotationTool === 'freehand' ? [point] : [])
+      draftRef.current =
+        annotationTool === 'freehand' || annotationTool === 'smart'
+          ? [point]
+          : []
+      setDraftPoints(draftRef.current)
     },
-    [annotationTool, loader],
+    [annotationTool, loader, smartSegmentationBusy],
   )
 
   const handleAnnotationDrag = useCallback(
@@ -403,8 +416,7 @@ export function useViewerInteraction(args: {
       if (
         !drawingRef.current ||
         !annotationTool ||
-        annotationTool === 'polygon' ||
-        annotationTool === 'smart'
+        annotationTool === 'polygon'
       ) {
         return
       }
@@ -421,7 +433,10 @@ export function useViewerInteraction(args: {
         'shiftKey' in event.srcEvent &&
         event.srcEvent.shiftKey
       )
-      const next = makeShapePoints(annotationTool, start, end, shiftKey)
+      const next =
+        annotationTool === 'smart'
+          ? makeRectanglePoints(start, end, shiftKey)
+          : makeShapePoints(annotationTool, start, end, shiftKey)
       draftRef.current = next
       setDraftPoints(next)
     },
@@ -440,8 +455,7 @@ export function useViewerInteraction(args: {
         appendDraftPoint(info.coordinate)
       } else if (
         annotationTool &&
-        annotationTool !== 'polygon' &&
-        annotationTool !== 'smart'
+        annotationTool !== 'polygon'
       ) {
         const start = draftStartRef.current
         const end = validPoint(info.coordinate)
@@ -451,7 +465,10 @@ export function useViewerInteraction(args: {
             'shiftKey' in event.srcEvent &&
             event.srcEvent.shiftKey
           )
-          const next = makeShapePoints(annotationTool, start, end, shiftKey)
+          const next =
+            annotationTool === 'smart'
+              ? makeRectanglePoints(start, end, shiftKey)
+              : makeShapePoints(annotationTool, start, end, shiftKey)
           draftRef.current = next
           setDraftPoints(next)
         }
@@ -461,7 +478,23 @@ export function useViewerInteraction(args: {
       const completed = draftRef.current
       draftRef.current = []
       setDraftPoints([])
-      if (
+      if (completed.length >= 3 && annotationTool === 'smart') {
+        const xs = completed.map((point) => point[0])
+        const ys = completed.map((point) => point[1])
+        const box = {
+          minX: Math.min(...xs),
+          minY: Math.min(...ys),
+          maxX: Math.max(...xs),
+          maxY: Math.max(...ys),
+        }
+        onSmartSegment?.({
+          point: [
+            (box.minX + box.maxX) / 2,
+            (box.minY + box.maxY) / 2,
+          ],
+          box,
+        })
+      } else if (
         completed.length >= 3 &&
         annotationTool &&
         annotationTool !== 'smart'
@@ -469,7 +502,7 @@ export function useViewerInteraction(args: {
         onCreateAnnotation?.(completed, annotationTool)
       }
     },
-    [annotationTool, appendDraftPoint, onCreateAnnotation],
+    [annotationTool, appendDraftPoint, onCreateAnnotation, onSmartSegment],
   )
 
   const finishPolygonDraft = useCallback(() => {
@@ -768,7 +801,7 @@ export function useViewerInteraction(args: {
         const point = validPoint(info.coordinate)
         if (!point || !loader) return
         event?.srcEvent?.preventDefault()
-        onSmartSegment?.(point)
+        onSmartSegment?.({ point })
       }
     }
     if (annotationTool === 'polygon') {

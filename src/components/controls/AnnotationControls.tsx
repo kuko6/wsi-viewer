@@ -171,7 +171,7 @@ export function AnnotationControls({
             </button>
           </div>
           <div className="smart-segmentation-hint">
-            Click a point in the image to create an editable polygon.
+            Click an object, or drag a box around a difficult cluster.
           </div>
           {smartSegmentationBusy && (
             <div className="smart-segmentation-status">
