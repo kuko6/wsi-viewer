@@ -10,8 +10,8 @@ import {
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { realpath, stat, writeFile } from "node:fs/promises";
+import { createReadStream, type Dirent } from "node:fs";
+import { readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import {
   disposeSmartSegmentation,
@@ -93,6 +93,29 @@ type LocalResourceRecord = {
 
 const localResources = new Map<string, LocalResourceRecord>();
 
+type ImageDirectoryEntry = {
+  kind: "file" | "zarr";
+  id: string;
+  name: string;
+  relativePath: string;
+};
+
+type ImageDirectoryListing = {
+  id: string;
+  name: string;
+  entries: ImageDirectoryEntry[];
+  truncated: boolean;
+};
+
+type ImageDirectoryRecord = {
+  root: string;
+  ownerId: number;
+  entries: Map<string, { kind: ImageDirectoryEntry["kind"]; path: string }>;
+};
+
+const imageDirectories = new Map<string, ImageDirectoryRecord>();
+const MAX_IMAGE_DIRECTORY_ENTRIES = 5000;
+
 async function registerLocalResource(
   selectedPath: string,
   ownerId: number,
@@ -140,6 +163,159 @@ function releaseLocalResourcesForOwner(ownerId: number) {
   for (const [id, resource] of localResources) {
     if (resource.ownerId === ownerId) localResources.delete(id);
   }
+  for (const [id, directory] of imageDirectories) {
+    if (directory.ownerId === ownerId) imageDirectories.delete(id);
+  }
+}
+
+function isInsideRoot(candidate: string, root: string): boolean {
+  return candidate === root || candidate.startsWith(root + path.sep);
+}
+
+function relativeDisplayPath(relativePath: string): string {
+  return relativePath.split(path.sep).join("/");
+}
+
+function isSupportedImageFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return IMAGE_FILTERS[0].extensions.some((extension) =>
+    lower.endsWith(`.${extension.toLowerCase()}`),
+  );
+}
+
+function isSupportedImageDirectoryName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.endsWith(".zarr");
+}
+
+async function scanImageDirectory(
+  selectedPath: string,
+  ownerId: number,
+): Promise<ImageDirectoryListing> {
+  if (!path.isAbsolute(selectedPath)) {
+    throw new Error("Image directory path must be absolute");
+  }
+  const root = await realpath(selectedPath);
+  const rootInfo = await stat(root);
+  if (!rootInfo.isDirectory()) {
+    throw new Error("Selected image folder must be a directory");
+  }
+
+  const id = randomUUID();
+  const entriesById = new Map<
+    string,
+    { kind: ImageDirectoryEntry["kind"]; path: string }
+  >();
+  const entries: ImageDirectoryEntry[] = [];
+  let truncated = false;
+
+  const addEntry = (
+    kind: ImageDirectoryEntry["kind"],
+    absolutePath: string,
+    relativePath: string,
+  ) => {
+    const entryId = randomUUID();
+    entriesById.set(entryId, { kind, path: absolutePath });
+    entries.push({
+      kind,
+      id: entryId,
+      name: path.basename(relativePath),
+      relativePath: relativeDisplayPath(relativePath),
+    });
+  };
+
+  const visit = async (directory: string, relativeDirectory: string) => {
+    if (entries.length >= MAX_IMAGE_DIRECTORY_ENTRIES) {
+      truncated = true;
+      return;
+    }
+
+    let dirents: Dirent[];
+    try {
+      dirents = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      console.warn(
+        "[image-directory] skipping unreadable directory:",
+        directory,
+        error,
+      );
+      return;
+    }
+
+    dirents.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
+
+    for (const dirent of dirents) {
+      if (entries.length >= MAX_IMAGE_DIRECTORY_ENTRIES) {
+        truncated = true;
+        return;
+      }
+      // Do not let a directory browse silently expand outside the user's
+      // chosen root. Opening re-validates real paths as well, in case the
+      // filesystem changes after this scan.
+      if (dirent.isSymbolicLink()) continue;
+
+      const relativePath = relativeDirectory
+        ? path.join(relativeDirectory, dirent.name)
+        : dirent.name;
+      const absolutePath = path.join(directory, dirent.name);
+
+      if (dirent.isDirectory()) {
+        if (isSupportedImageDirectoryName(dirent.name)) {
+          addEntry("zarr", absolutePath, relativePath);
+        } else {
+          await visit(absolutePath, relativePath);
+        }
+      } else if (dirent.isFile() && isSupportedImageFileName(dirent.name)) {
+        addEntry("file", absolutePath, relativePath);
+      }
+    }
+  };
+
+  await visit(root, "");
+  imageDirectories.set(id, { root, ownerId, entries: entriesById });
+
+  return {
+    id,
+    name: path.basename(root),
+    entries,
+    truncated,
+  };
+}
+
+function releaseImageDirectory(id: string, ownerId: number) {
+  const directory = imageDirectories.get(id);
+  if (directory?.ownerId === ownerId) imageDirectories.delete(id);
+}
+
+async function registerImageDirectoryEntry(
+  directoryId: string,
+  entryId: string,
+  ownerId: number,
+): Promise<LocalResourceRegistration> {
+  const directory = imageDirectories.get(directoryId);
+  if (!directory || directory.ownerId !== ownerId) {
+    throw new Error("Image directory is no longer available");
+  }
+  const entry = directory.entries.get(entryId);
+  if (!entry) throw new Error("Image directory entry is no longer available");
+
+  const resolved = await realpath(entry.path);
+  if (!isInsideRoot(resolved, directory.root)) {
+    throw new Error("Image directory entry escapes the selected folder");
+  }
+  const info = await stat(resolved);
+  if (entry.kind === "file" && !info.isFile()) {
+    throw new Error("Image directory entry is no longer a file");
+  }
+  if (entry.kind === "zarr" && !info.isDirectory()) {
+    throw new Error("Image directory entry is no longer a directory");
+  }
+  return registerLocalResource(resolved, ownerId);
 }
 
 // Mirror of what the renderer reports via 'menu:state'. The menu is rebuilt
@@ -369,6 +545,10 @@ function buildMenu() {
         label: "Open Image…",
         accelerator: "CmdOrCtrl+O",
         click: () => pickAndSend("menu:open-image", IMAGE_FILTERS),
+      },
+      {
+        label: "Open Image Folder…",
+        click: () => win?.webContents.send("menu:open-image-folder"),
       },
       {
         label: "Open OME-Zarr Dataset…",
@@ -708,6 +888,7 @@ app.on("before-quit", () => {
   disposeSmartSegmentation();
   disposeOpenSlide();
   localResources.clear();
+  imageDirectories.clear();
 });
 
 app.on("activate", () => {
@@ -727,6 +908,9 @@ app.whenReady().then(() => {
   });
   ipcMain.removeHandler("local-resource:register-dropped");
   ipcMain.removeHandler("local-resource:release");
+  ipcMain.removeHandler("image-directory:pick");
+  ipcMain.removeHandler("image-directory:open-entry");
+  ipcMain.removeHandler("image-directory:close");
   ipcMain.handle(
     "local-resource:register-dropped",
     (event, selectedPath: unknown) => {
@@ -742,6 +926,44 @@ app.whenReady().then(() => {
   );
   ipcMain.handle("local-resource:release", (event, id: unknown) => {
     if (typeof id === "string") releaseLocalResource(id, event.sender.id);
+  });
+  ipcMain.handle("image-directory:pick", async (event) => {
+    if (!win || event.sender !== win.webContents) {
+      throw new Error("Invalid image directory request");
+    }
+    const result = await dialog.showOpenDialog(win, {
+      properties: ["openDirectory"],
+      title: "Open Image Folder",
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return scanImageDirectory(result.filePaths[0], event.sender.id);
+  });
+  ipcMain.handle(
+    "image-directory:open-entry",
+    (
+      event,
+      directoryId: unknown,
+      entryId: unknown,
+    ) => {
+      if (
+        typeof directoryId !== "string" ||
+        typeof entryId !== "string" ||
+        !win ||
+        event.sender !== win.webContents
+      ) {
+        throw new Error("Invalid image directory entry request");
+      }
+      return registerImageDirectoryEntry(
+        directoryId,
+        entryId,
+        event.sender.id,
+      );
+    },
+  );
+  ipcMain.handle("image-directory:close", (event, directoryId: unknown) => {
+    if (typeof directoryId === "string") {
+      releaseImageDirectory(directoryId, event.sender.id);
+    }
   });
   ipcMain.removeAllListeners("image:pick-zarr");
   ipcMain.on("image:pick-zarr", () => {

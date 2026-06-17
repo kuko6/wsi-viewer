@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import type { PaneDropZone } from '../types'
+import {
+  decodeImageDirectoryDragPayload,
+  IMAGE_DIRECTORY_ENTRY_DRAG_MIME,
+  type ImageDirectoryDragPayload,
+} from '../lib/imageDirectory'
 
 const PANE_DRAG_MIME = 'application/x-pane-id'
 
@@ -7,11 +12,21 @@ type UsePaneDragAndDropArgs = {
   paneId: string
   hasImage: boolean
   onLoadFiles: (files: File[], zone: PaneDropZone) => void
+  onLoadImageDirectoryEntry: (
+    payload: ImageDirectoryDragPayload,
+    zone: PaneDropZone,
+  ) => void
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
 }
 
 function isPaneDrag(event: DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes(PANE_DRAG_MIME)
+}
+
+function isImageDirectoryEntryDrag(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer.types).includes(
+    IMAGE_DIRECTORY_ENTRY_DRAG_MIME,
+  )
 }
 
 function isOverlayFile(file: File): boolean {
@@ -62,6 +77,7 @@ export function usePaneDragAndDrop({
   paneId,
   hasImage,
   onLoadFiles,
+  onLoadImageDirectoryEntry,
   onPaneDrop,
 }: UsePaneDragAndDropArgs) {
   const [dragOver, setDragOver] = useState(false)
@@ -94,12 +110,13 @@ export function usePaneDragAndDrop({
   const onDragOver = useCallback((event: DragEvent) => {
     event.preventDefault()
     const paneDrag = isPaneDrag(event)
+    const directoryEntryDrag = isImageDirectoryEntryDrag(event)
     event.dataTransfer.dropEffect = paneDrag ? 'move' : 'copy'
     if (paneDrag && isDragSource) {
       clearDropState()
       return
     }
-    setDragOver(!paneDrag)
+    setDragOver(!paneDrag || directoryEntryDrag)
     setDropZone(resolveDropZone(event))
   }, [clearDropState, isDragSource, resolveDropZone])
 
@@ -118,9 +135,23 @@ export function usePaneDragAndDrop({
       if (sourceId !== paneId) onPaneDrop(sourceId, zone)
       return
     }
+    const directoryEntryPayload = decodeImageDirectoryDragPayload(
+      event.dataTransfer.getData(IMAGE_DIRECTORY_ENTRY_DRAG_MIME),
+    )
+    if (directoryEntryPayload) {
+      onLoadImageDirectoryEntry(directoryEntryPayload, zone)
+      return
+    }
     const files = Array.from(event.dataTransfer.files ?? [])
     if (files.length > 0) onLoadFiles(files, zone)
-  }, [clearDropState, onLoadFiles, onPaneDrop, paneId, resolveDropZone])
+  }, [
+    clearDropState,
+    onLoadFiles,
+    onLoadImageDirectoryEntry,
+    onPaneDrop,
+    paneId,
+    resolveDropZone,
+  ])
 
   const onLabelDragStart = useCallback((event: DragEvent) => {
     event.dataTransfer.setData(PANE_DRAG_MIME, paneId)

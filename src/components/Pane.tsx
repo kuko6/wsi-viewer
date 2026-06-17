@@ -19,6 +19,7 @@ import { usePaneSegmentation } from '../hooks/usePaneSegmentation'
 import { usePaneSnapshotExport } from '../hooks/usePaneSnapshotExport'
 import { usePaneViewport } from '../hooks/usePaneViewport'
 import { useAnnotationMeasurements } from '../hooks/useAnnotationMeasurements'
+import type { ImageDirectoryDragPayload } from '../lib/imageDirectory'
 import {
   useSmartSegmentation,
   type SmartSegmentationCommit,
@@ -53,6 +54,10 @@ export function Pane(props: {
   // panes" affordance, which is meaningless with nowhere to copy to.
   canCopyAnnotations: boolean
   onLoadFiles: (files: File[], zone: PaneDropZone) => void
+  onLoadImageDirectoryEntry: (
+    payload: ImageDirectoryDragPayload,
+    zone: PaneDropZone,
+  ) => void
   onPendingImageLoadConsumed: () => void
   onPendingSegmentationFileConsumed: () => void
   onPendingAnnotationsConsumed: () => void
@@ -84,6 +89,7 @@ export function Pane(props: {
     pendingAnnotations,
     canCopyAnnotations,
     onLoadFiles,
+    onLoadImageDirectoryEntry,
     onPendingImageLoadConsumed,
     onPendingSegmentationFileConsumed,
     onPendingAnnotationsConsumed,
@@ -249,6 +255,7 @@ export function Pane(props: {
     paneId,
     hasImage: image !== null,
     onLoadFiles,
+    onLoadImageDirectoryEntry,
     onPaneDrop,
   })
   const {

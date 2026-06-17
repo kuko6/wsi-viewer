@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pane } from './components/Pane'
+import { ImageDirectoryBrowser } from './components/ImageDirectoryBrowser'
 import type {
   ImageAnnotation,
   LoadedImage,
@@ -19,6 +20,14 @@ import {
   reportSynchronized,
 } from './lib/menuBridge'
 import { releaseLocalResource } from './lib/localResources'
+import {
+  closeImageDirectory,
+  openImageDirectoryEntry,
+  pickImageDirectory,
+  type ImageDirectoryDragPayload,
+  type ImageDirectoryEntry,
+  type ImageDirectoryListing,
+} from './lib/imageDirectory'
 import {
   allAnnotationHistogramsToTsv,
   type AnnotationHistogramExporter,
@@ -127,12 +136,23 @@ export default function App() {
   const [synchronized, setSynchronized] = useState(false)
   const [bulkHistogramImages, setBulkHistogramImages] =
     useState<BulkHistogramImageOption[] | null>(null)
+  const [imageDirectory, setImageDirectory] =
+    useState<ImageDirectoryListing | null>(null)
+  const [imageDirectoryExpanded, setImageDirectoryExpanded] = useState(false)
+  const [isPickingImageDirectory, setIsPickingImageDirectory] = useState(false)
+  const [openingImageDirectoryEntryId, setOpeningImageDirectoryEntryId] =
+    useState<string | null>(null)
+  const [imageDirectoryError, setImageDirectoryError] = useState<string | null>(
+    null,
+  )
   // The pane the user last clicked. Pane-scoped menu actions (Open Image,
   // Image ▸ Type, Mirror, Close Pane, …) target this one. Kept valid by the
   // effect below: if the active pane is removed, it falls back to the first.
   const [activePaneId, setActivePaneId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const previousImagesRef = useRef<LoadedImage[]>([])
+  const imageDirectoryRef = useRef<ImageDirectoryListing | null>(null)
+  const layoutRef = useRef(layout)
   const closingPaneIdsRef = useRef(new Set<string>())
   const annotationHistogramExportersRef =
     useRef(new Map<string, AnnotationHistogramExporter>())
@@ -150,6 +170,19 @@ export default function App() {
     const observer = new ResizeObserver(updateSize)
     observer.observe(element)
     return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    imageDirectoryRef.current = imageDirectory
+  }, [imageDirectory])
+
+  useEffect(() => {
+    layoutRef.current = layout
+  }, [layout])
+
+  useEffect(() => () => {
+    const current = imageDirectoryRef.current
+    if (current) void closeImageDirectory(current.id)
   }, [])
 
   const setAnnotationHistogramExporter = useCallback(
@@ -529,6 +562,127 @@ export default function App() {
     return active ?? list[0] ?? null
   }, [])
 
+  const closeImageDirectoryBrowser = useCallback(() => {
+    const current = imageDirectoryRef.current
+    if (current) void closeImageDirectory(current.id)
+    setImageDirectory(null)
+    setImageDirectoryError(null)
+    setOpeningImageDirectoryEntryId(null)
+    setImageDirectoryExpanded(false)
+  }, [])
+
+  const pickImageDirectoryBrowser = useCallback(async () => {
+    setImageDirectoryExpanded(true)
+    setIsPickingImageDirectory(true)
+    setImageDirectoryError(null)
+    try {
+      const listing = await pickImageDirectory()
+      if (!listing) return
+      const previous = imageDirectoryRef.current
+      if (previous) void closeImageDirectory(previous.id)
+      setImageDirectory(listing)
+      setOpeningImageDirectoryEntryId(null)
+    } catch (error) {
+      setImageDirectoryError(
+        error instanceof Error ? error.message : 'Failed to open image folder',
+      )
+    } finally {
+      setIsPickingImageDirectory(false)
+    }
+  }, [])
+
+  const loadImageDirectoryEntryIntoPane = useCallback(async (
+    originId: string,
+    payload: ImageDirectoryDragPayload,
+    zone: PaneDropZone = 'center',
+    entryName = 'image',
+  ) => {
+    if (openingImageDirectoryEntryId) return
+
+    let source: Awaited<ReturnType<typeof openImageDirectoryEntry>> | null = null
+    setOpeningImageDirectoryEntryId(payload.entryId)
+    setImageDirectoryError(null)
+    try {
+      const openedSource = await openImageDirectoryEntry(
+        payload.directoryId,
+        payload.entryId,
+      )
+      source = openedSource
+      const target = panesRef.current.find((pane) => pane.id === originId)
+      if (!target) {
+        releaseLocalResource(openedSource.id)
+        return
+      }
+
+      const edgeZone = zone === 'center' ? null : zone
+      if (edgeZone) {
+        const newPaneId = makeId()
+        const splitId = makeSplitId()
+        setPanes((prev) => {
+          const idx = prev.findIndex((p) => p.id === originId)
+          if (idx === -1) return prev
+          const next = [...prev]
+          const before = edgeZone === 'left' || edgeZone === 'top'
+          next.splice(before ? idx : idx + 1, 0, {
+            id: newPaneId,
+            image: null,
+            viewState: null,
+            pendingImageLoad: { source: openedSource },
+          })
+          return next
+        })
+        const nextLayout = insertPanesAtEdge(
+          layoutRef.current,
+          originId,
+          [newPaneId],
+          edgeZone,
+          splitId,
+        )
+        setLayout(nextLayout)
+        setPanes((current) => reorderPanesForLayout(current, nextLayout))
+        setActivePaneId(newPaneId)
+      } else {
+        setPanes((prev) =>
+          prev.map((p) =>
+            p.id === originId
+              ? {
+                  ...p,
+                  pendingImageLoad: { source: openedSource },
+                  pendingSegmentationFile: undefined,
+                }
+              : p,
+          ),
+        )
+        setActivePaneId(originId)
+      }
+    } catch (error) {
+      if (source) releaseLocalResource(source.id)
+      setImageDirectoryError(
+        error instanceof Error ? error.message : `Failed to open ${entryName}`,
+      )
+    } finally {
+      setOpeningImageDirectoryEntryId(null)
+    }
+  }, [
+    makeId,
+    makeSplitId,
+    openingImageDirectoryEntryId,
+  ])
+
+  const openImageDirectoryBrowserEntry = useCallback(async (
+    entry: ImageDirectoryEntry,
+  ) => {
+    const directory = imageDirectoryRef.current
+    const target = activeOr()
+    if (!directory || !target) return
+    await loadImageDirectoryEntryIntoPane(
+      target.id,
+      { directoryId: directory.id, entryId: entry.id },
+      'center',
+      entry.name,
+    )
+  }, [activeOr, loadImageDirectoryEntryIntoPane])
+
   const openBulkHistogramDialog = useCallback(() => {
     const images: BulkHistogramImageOption[] = []
     for (const pane of panesRef.current) {
@@ -581,6 +735,9 @@ export default function App() {
         ),
       )
     })
+    const offOpenFolder = onMenuEvent('open-image-folder', () => {
+      void pickImageDirectoryBrowser()
+    })
     const offSeg = onMenuEvent('open-segmentation', (source) => {
       // Active pane if it has an image, else the first pane that does.
       const target = activeOr((p) => p.image !== null)
@@ -620,6 +777,7 @@ export default function App() {
     )
     return () => {
       offOpen()
+      offOpenFolder()
       offSeg()
       offSplitRight()
       offSplitBelow()
@@ -629,7 +787,7 @@ export default function App() {
       offCopyAllHistograms()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOr, openBulkHistogramDialog])
+  }, [activeOr, openBulkHistogramDialog, pickImageDirectoryBrowser])
 
   const resetPaneSizes = () => setLayout((prev) => resetLayoutSizes(prev))
 
@@ -670,11 +828,27 @@ export default function App() {
   }, [containerSize, layout])
 
   return (
-    <div
-      ref={containerRef}
-      className="app-layout"
-    >
-      {panes.map((slot) => {
+    <div className="app-shell">
+      <ImageDirectoryBrowser
+        listing={imageDirectory}
+        expanded={imageDirectoryExpanded}
+        picking={isPickingImageDirectory}
+        openingEntryId={openingImageDirectoryEntryId}
+        error={imageDirectoryError}
+        onExpandedChange={setImageDirectoryExpanded}
+        onPickDirectory={() => {
+          void pickImageDirectoryBrowser()
+        }}
+        onCloseDirectory={closeImageDirectoryBrowser}
+        onOpenEntry={(entry) => {
+          void openImageDirectoryBrowserEntry(entry)
+        }}
+      />
+      <div
+        ref={containerRef}
+        className="app-layout"
+      >
+        {panes.map((slot) => {
         const rect = geometry.paneRects.get(slot.id)
         if (!rect) return null
         // Deduplicate by loader so mirrored copies don't show up as separate
@@ -719,6 +893,9 @@ export default function App() {
               onLoadFiles={(files, zone) =>
                 loadFilesIntoPanes(slot.id, files, zone)
               }
+              onLoadImageDirectoryEntry={(payload, zone) => {
+                void loadImageDirectoryEntryIntoPane(slot.id, payload, zone)
+              }}
               onPendingImageLoadConsumed={() =>
                 clearPendingImageLoad(slot.id)
               }
@@ -750,64 +927,65 @@ export default function App() {
           </div>
         )
       })}
-      {geometry.dividers.map((divider) => (
-        <div
-          key={divider.key}
-          className="pane-divider-position"
-          style={{
-            left: divider.x,
-            top: divider.y,
-            width: divider.width,
-            height: divider.height,
-          }}
-        >
-          <Divider
-            direction={divider.direction}
-            onResize={(deltaPx) => {
-              if (!divider.parentExtent) return
-              setLayout((prev) =>
-                resizeLayoutSplit(
-                  prev,
-                  divider.splitId,
-                  divider.dividerIndex,
-                  deltaPx / divider.parentExtent,
-                ),
-              )
+        {geometry.dividers.map((divider) => (
+          <div
+            key={divider.key}
+            className="pane-divider-position"
+            style={{
+              left: divider.x,
+              top: divider.y,
+              width: divider.width,
+              height: divider.height,
             }}
-            onReset={resetPaneSizes}
+          >
+            <Divider
+              direction={divider.direction}
+              onResize={(deltaPx) => {
+                if (!divider.parentExtent) return
+                setLayout((prev) =>
+                  resizeLayoutSplit(
+                    prev,
+                    divider.splitId,
+                    divider.dividerIndex,
+                    deltaPx / divider.parentExtent,
+                  ),
+                )
+              }}
+              onReset={resetPaneSizes}
+            />
+          </div>
+        ))}
+        {canLink && (
+          <>
+            <button
+              className="split-fab match-fab"
+              onClick={matchToFirst}
+              title="Snap all panes to the leftmost pane's current view"
+            >
+              Match to first
+            </button>
+            <button
+              className={`split-fab link-fab${synchronized ? ' active' : ''}`}
+              onClick={() => setSynchronized((p) => !p)}
+              title={synchronized ? 'Unlink pane movement' : 'Mirror pan/zoom across panes (deltas)'}
+            >
+              {synchronized ? 'Synchronized' : 'Synchronize movement'}
+            </button>
+          </>
+        )}
+        {bulkHistogramImages && (
+          <CopyBulkAnnotationHistogramsDialog
+            images={bulkHistogramImages}
+            onCopy={(selection) => {
+              setBulkHistogramImages(null)
+              void copyAllAnnotationHistograms(selection).catch((error) => {
+                console.warn('Copy all annotation histograms failed:', error)
+              })
+            }}
+            onClose={() => setBulkHistogramImages(null)}
           />
-        </div>
-      ))}
-      {canLink && (
-        <>
-          <button
-            className="split-fab match-fab"
-            onClick={matchToFirst}
-            title="Snap all panes to the leftmost pane's current view"
-          >
-            Match to first
-          </button>
-          <button
-            className={`split-fab link-fab${synchronized ? ' active' : ''}`}
-            onClick={() => setSynchronized((p) => !p)}
-            title={synchronized ? 'Unlink pane movement' : 'Mirror pan/zoom across panes (deltas)'}
-          >
-            {synchronized ? 'Synchronized' : 'Synchronize movement'}
-          </button>
-        </>
-      )}
-      {bulkHistogramImages && (
-        <CopyBulkAnnotationHistogramsDialog
-          images={bulkHistogramImages}
-          onCopy={(selection) => {
-            setBulkHistogramImages(null)
-            void copyAllAnnotationHistograms(selection).catch((error) => {
-              console.warn('Copy all annotation histograms failed:', error)
-            })
-          }}
-          onClose={() => setBulkHistogramImages(null)}
-        />
-      )}
+        )}
+      </div>
     </div>
   )
 }

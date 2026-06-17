@@ -13,11 +13,214 @@ html, body, #root {
   color: #eee;
 }
 
-.app-layout {
-  position: relative;
+.app-shell {
+  --floating-panel-top: 52px;
   width: 100vw;
   height: 100vh;
+  display: flex;
+  gap: 12px;
   overflow: hidden;
+  background: #111;
+}
+
+.app-layout {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.image-browser {
+  position: relative;
+  flex: none;
+  margin: var(--floating-panel-top) 0 12px 12px;
+  color: #eee;
+  z-index: 35;
+}
+
+.image-browser.collapsed {
+  width: 28px;
+  height: 92px;
+}
+
+.image-browser.open {
+  width: 260px;
+  max-height: calc(100vh - var(--floating-panel-top) - 12px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+  border: 1px solid #333;
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 0.85rem;
+}
+
+.image-browser-tab {
+  inset: 0 auto auto 0;
+}
+
+.image-browser-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-right: 32px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #333;
+}
+
+.image-browser-header > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.image-browser-header h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.image-browser-header span {
+  display: block;
+  color: #9ca3af;
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-browser-toggle-inside {
+  left: auto;
+  right: 6px;
+}
+
+.image-browser-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.image-browser-actions .btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.image-browser-search {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border: 1px solid #333;
+  border-radius: 5px;
+  background: #101010;
+  color: #eee;
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.image-browser-search:focus {
+  outline: none;
+  border-color: rgba(74, 222, 128, 0.75);
+}
+
+.image-browser-error,
+.image-browser-note,
+.image-browser-empty {
+  padding: 8px;
+  border: 1px solid #333;
+  border-radius: 5px;
+  color: #bbb;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.image-browser-error {
+  margin-bottom: 8px;
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fecaca;
+}
+
+.image-browser-note {
+  margin-bottom: 8px;
+  border-color: rgba(250, 204, 21, 0.35);
+  background: rgba(250, 204, 21, 0.08);
+  color: #fde68a;
+}
+
+.image-browser-list {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.image-browser-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.image-browser-group + .image-browser-group {
+  padding-top: 8px;
+  border-top: 1px solid #333;
+}
+
+.image-browser-group-heading {
+  min-width: 0;
+  padding: 0 4px 3px;
+  color: #aaa;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-browser-item {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid #2a2a2a;
+  border-radius: 4px;
+  background: #181818;
+  color: #bbb;
+  cursor: grab;
+  font: inherit;
+  text-align: left;
+}
+
+.image-browser-item:active {
+  cursor: grabbing;
+}
+
+.image-browser-item:hover {
+  background: #222;
+  color: #eee;
+}
+
+.image-browser-item:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.image-browser-item.opening {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.image-browser-item-name {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pane-position,
@@ -376,7 +579,7 @@ html, body, #root {
 
 .controls-toggle {
   position: absolute;
-  top: 12px;
+  top: var(--floating-panel-top, 52px);
   right: 12px;
   z-index: 30;
   width: 28px;
@@ -401,6 +604,26 @@ html, body, #root {
   right: 6px;
   background: transparent;
   border-color: #333;
+}
+
+.image-browser-tab {
+  top: 0;
+  right: auto;
+  left: 0;
+  width: 28px;
+  height: 92px;
+  padding: 8px 4px;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: lowercase;
+}
+
+.image-browser-toggle-inside {
+  top: 6px;
+  right: 6px;
+  left: auto;
 }
 
 .controls-close-image,
@@ -439,10 +662,10 @@ html, body, #root {
 
 .controls {
   position: absolute;
-  top: 12px;
+  top: var(--floating-panel-top, 52px);
   right: 12px;
   width: 260px;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - var(--floating-panel-top, 52px) - 12px);
   overflow-y: auto;
   background: rgba(0, 0, 0, 0.85);
   backdrop-filter: blur(4px);

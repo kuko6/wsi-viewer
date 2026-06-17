@@ -17,6 +17,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:morphology',
   'menu:open-channel-histogram',
   'menu:open-image',
+  'menu:open-image-folder',
   'menu:open-segmentation',
   'menu:open-selected-annotation-channel-histogram',
   'menu:set-annotation-tool',
@@ -37,6 +38,9 @@ const SEND_CHANNELS = new Set([
 
 const INVOKE_CHANNELS = new Set([
   'image:close-slide',
+  'image-directory:close',
+  'image-directory:open-entry',
+  'image-directory:pick',
   'image:open-slide',
   'smart-segmentation:download-model',
   'smart-segmentation:hardware',
@@ -86,5 +90,17 @@ contextBridge.exposeInMainWorld('localFileAccess', {
   },
   release(id: string) {
     return ipcRenderer.invoke('local-resource:release', id)
+  },
+})
+
+contextBridge.exposeInMainWorld('imageDirectory', {
+  pick() {
+    return ipcRenderer.invoke('image-directory:pick')
+  },
+  openEntry(directoryId: string, entryId: string) {
+    return ipcRenderer.invoke('image-directory:open-entry', directoryId, entryId)
+  },
+  close(directoryId: string) {
+    return ipcRenderer.invoke('image-directory:close', directoryId)
   },
 })

@@ -199,6 +199,9 @@ const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
 ipc?.on('menu:open-image', (source: LocalResourceRegistration) => {
   target.dispatchEvent(new CustomEvent('open-image', { detail: source }))
 })
+ipc?.on('menu:open-image-folder', () => {
+  target.dispatchEvent(new Event('open-image-folder'))
+})
 ipc?.on('menu:open-segmentation', (source: LocalFileRegistration) => {
   target.dispatchEvent(new CustomEvent('open-segmentation', { detail: source }))
 })
@@ -285,6 +288,7 @@ ipc?.on('menu:export-view-options', (scale: SnapshotScale) => {
 
 export type MenuEventMap = {
   'open-image': LocalResourceRegistration
+  'open-image-folder': void
   'open-segmentation': LocalFileRegistration
   'close-segmentation': void
   'close-image': void
