@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream, type Dirent } from "node:fs";
 import { readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
+import { fromFile } from "geotiff";
 import {
   disposeSmartSegmentation,
   registerSmartSegmentationIpc,
@@ -52,6 +53,17 @@ protocol.registerSchemesAsPrivileged([
     },
   },
   {
+    scheme: "viv-ome-companion",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+  {
     scheme: "viv-openslide",
     privileges: {
       standard: true,
@@ -79,17 +91,24 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
 let win: BrowserWindow | null;
 
 type LocalResourceRegistration = {
-  kind: "file" | "zarr";
+  kind: "file" | "zarr" | "ome-companion";
   id: string;
   url: string;
   name: string;
 };
 
-type LocalResourceRecord = {
-  kind: LocalResourceRegistration["kind"];
-  path: string;
-  ownerId: number;
-};
+type LocalResourceRecord =
+  | {
+      kind: "file" | "zarr";
+      path: string;
+      ownerId: number;
+    }
+  | {
+      kind: "ome-companion";
+      metadata: string;
+      files: Map<string, string>;
+      ownerId: number;
+    };
 
 const localResources = new Map<string, LocalResourceRecord>();
 
@@ -144,6 +163,116 @@ async function registerLocalResource(
         ? `viv-file://${id}/${encodeURIComponent(name)}`
         : `viv-zarr://${id}/`,
     name,
+  };
+}
+
+function decodeXmlAttribute(value: string): string {
+  return value.replace(
+    /&(?:#(\d+)|#x([\da-f]+)|amp|apos|gt|lt|quot);/gi,
+    (entity, decimal: string | undefined, hex: string | undefined) => {
+      if (decimal) return String.fromCodePoint(Number(decimal));
+      if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+      switch (entity.toLowerCase()) {
+        case "&amp;":
+          return "&";
+        case "&apos;":
+          return "'";
+        case "&gt;":
+          return ">";
+        case "&lt;":
+          return "<";
+        case "&quot;":
+          return '"';
+        default:
+          return entity;
+      }
+    },
+  );
+}
+
+async function declaredOmeCompanionFiles(
+  filePath: string,
+): Promise<{ metadata: string; fileNames: string[] }> {
+  const tiff = await fromFile(filePath);
+  try {
+    const image = await tiff.getImage(0);
+    const description = image.fileDirectory.ImageDescription;
+    if (
+      typeof description !== "string" ||
+      !/<(?:[\w-]+:)?OME\b/.test(description)
+    ) {
+      throw new Error("Selected TIFF has no OME-XML metadata");
+    }
+    const fileNames = Array.from(
+      description.matchAll(/\bFileName\s*=\s*(["'])(.*?)\1/g),
+      (match) => decodeXmlAttribute(match[2]),
+    );
+    return { metadata: description, fileNames };
+  } finally {
+    await tiff.close();
+  }
+}
+
+async function registerOmeCompanionSet(
+  parentId: string,
+  ownerId: number,
+): Promise<LocalResourceRegistration> {
+  const parent = localResourceForOwner(parentId, ownerId);
+  if (!parent || parent.kind !== "file") {
+    throw new Error("Parent file registration is invalid or expired");
+  }
+  const { metadata, fileNames } = await declaredOmeCompanionFiles(
+    parent.path,
+  );
+  if (
+    fileNames.length <= 1 ||
+    fileNames.length > 64 ||
+    new Set(fileNames).size !== fileNames.length
+  ) {
+    throw new Error("OME companion file list is invalid");
+  }
+
+  const parentDirectory = path.dirname(parent.path);
+  const files = new Map<string, string>();
+  for (const fileName of fileNames) {
+    if (
+      !fileName ||
+      fileName === "." ||
+      fileName === ".." ||
+      path.isAbsolute(fileName) ||
+      /[\\/]/.test(fileName)
+    ) {
+      throw new Error("OME companion names must be basenames");
+    }
+    const siblingPath = await realpath(
+      path.join(parentDirectory, fileName),
+    );
+    // OME metadata comes from the selected file, but it is still untrusted
+    // renderer input by the time it reaches IPC. Resolve symlinks and require
+    // every requested companion to remain beside the authorized parent file.
+    if (path.dirname(siblingPath) !== parentDirectory) {
+      throw new Error("Sibling file escapes the selected directory");
+    }
+    const info = await stat(siblingPath);
+    if (!info.isFile()) throw new Error("OME companion is not a file");
+    files.set(fileName, siblingPath);
+  }
+  if (!files.has(path.basename(parent.path))) {
+    throw new Error("OME companion metadata does not include the selected file");
+  }
+
+  const id = randomUUID();
+  localResources.set(id, {
+    kind: "ome-companion",
+    metadata,
+    files,
+    ownerId,
+  });
+  return {
+    kind: "ome-companion",
+    id,
+    url: `viv-ome-companion://${id}/metadata.companion.ome`,
+    name: path.basename(parent.path),
   };
 }
 
@@ -329,6 +458,7 @@ type RendererMenuState = {
   hasSegmentation: boolean;
   downcastEnabled: boolean;
   canDowncast: boolean;
+  isEightBit: boolean;
   annotationTool: AnnotationTool | null;
   freehandMode: boolean;
   hasAnnotations: boolean;
@@ -363,6 +493,7 @@ let menuState: RendererMenuState = {
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
+  isEightBit: false,
   annotationTool: null,
   freehandMode: false,
   hasAnnotations: false,
@@ -491,6 +622,49 @@ function parseByteRange(
   return { start, end: Math.min(requestedEnd, fileSize - 1) };
 }
 
+async function streamLocalFile(
+  request: Request,
+  filePath: string,
+): Promise<Response> {
+  let fileSize: number;
+  try {
+    fileSize = (await stat(filePath)).size;
+  } catch {
+    return new Response("Not found", { status: 404 });
+  }
+
+  const rangeHeader = request.headers.get("Range");
+  const baseHeaders: Record<string, string> = {
+    "Accept-Ranges": "bytes",
+    "Content-Type": "application/octet-stream",
+  };
+  if (rangeHeader) {
+    const range = parseByteRange(rangeHeader, fileSize);
+    if (!range) {
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${fileSize}` },
+      });
+    }
+    const { start, end } = range;
+    const stream = createReadStream(filePath, { start, end });
+    return new Response(Readable.toWeb(stream) as ReadableStream, {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+        "Content-Length": String(end - start + 1),
+      },
+    });
+  }
+
+  const stream = createReadStream(filePath);
+  return new Response(Readable.toWeb(stream) as ReadableStream, {
+    status: 200,
+    headers: { ...baseHeaders, "Content-Length": String(fileSize) },
+  });
+}
+
 function buildMenu() {
   const isMac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [];
@@ -604,16 +778,16 @@ function buildMenu() {
           {
             label: "8-bit",
             type: "radio",
-            checked: menuState.downcastEnabled,
+            checked: menuState.hasImage && menuState.isEightBit,
             enabled: menuState.hasImage &&
-              (menuState.canDowncast || menuState.downcastEnabled),
+              (menuState.canDowncast || menuState.isEightBit),
             click: () => void requestImageType("uint8"),
           },
           {
             label: "16-bit",
             type: "radio",
-            checked: !menuState.downcastEnabled,
-            enabled: menuState.hasImage,
+            checked: menuState.hasImage && !menuState.isEightBit,
+            enabled: menuState.hasImage && menuState.canDowncast,
             click: () => void requestImageType("uint16"),
           },
         ],
@@ -907,6 +1081,7 @@ app.whenReady().then(() => {
     return resource.path;
   });
   ipcMain.removeHandler("local-resource:register-dropped");
+  ipcMain.removeHandler("local-resource:register-ome-companion");
   ipcMain.removeHandler("local-resource:release");
   ipcMain.removeHandler("image-directory:pick");
   ipcMain.removeHandler("image-directory:open-entry");
@@ -922,6 +1097,19 @@ app.whenReady().then(() => {
         throw new Error("Invalid local resource registration");
       }
       return registerLocalResource(selectedPath, event.sender.id);
+    },
+  );
+  ipcMain.handle(
+    "local-resource:register-ome-companion",
+    (event, parentId: unknown) => {
+      if (
+        typeof parentId !== "string" ||
+        !win ||
+        event.sender !== win.webContents
+      ) {
+        throw new Error("Invalid OME companion registration");
+      }
+      return registerOmeCompanionSet(parentId, event.sender.id);
     },
   );
   ipcMain.handle("local-resource:release", (event, id: unknown) => {
@@ -1003,6 +1191,28 @@ app.whenReady().then(() => {
     }
   });
   protocol.handle("viv-openslide", handleOpenSlideProtocol);
+  protocol.handle("viv-ome-companion", async (request) => {
+    const url = new URL(request.url);
+    const resource = localResources.get(url.host);
+    if (!resource || resource.kind !== "ome-companion") {
+      return new Response("OME companion registration is invalid or expired", {
+        status: 404,
+      });
+    }
+    const fileName = decodeURIComponent(url.pathname.slice(1));
+    if (fileName === "metadata.companion.ome") {
+      return new Response(resource.metadata, {
+        status: 200,
+        headers: { "Content-Type": "application/xml; charset=utf-8" },
+      });
+    }
+    const filePath = resource.files.get(fileName);
+    return filePath
+      ? streamLocalFile(request, filePath)
+      : new Response("OME companion file is not registered", {
+          status: 404,
+        });
+  });
   protocol.handle("viv-file", async (request) => {
     // Stream the file straight off disk, honoring Range requests so
     // GeoTIFF.js / loadOmeTiff lazily pull only the bytes they need (IFDs +
@@ -1019,47 +1229,7 @@ app.whenReady().then(() => {
         status: 404,
       });
     }
-    const filePath = resource.path;
-
-    let fileSize: number;
-    try {
-      fileSize = (await stat(filePath)).size;
-    } catch {
-      console.warn("[viv-file] not found:", filePath);
-      return new Response("Not found", { status: 404 });
-    }
-
-    const rangeHeader = request.headers.get("Range");
-    const baseHeaders: Record<string, string> = {
-      "Accept-Ranges": "bytes",
-      "Content-Type": "application/octet-stream",
-    };
-
-    if (rangeHeader) {
-      const range = parseByteRange(rangeHeader, fileSize);
-      if (!range) {
-        return new Response(null, {
-          status: 416,
-          headers: { "Content-Range": `bytes */${fileSize}` },
-        });
-      }
-      const { start, end } = range;
-      const stream = createReadStream(filePath, { start, end });
-      return new Response(Readable.toWeb(stream) as ReadableStream, {
-        status: 206,
-        headers: {
-          ...baseHeaders,
-          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-          "Content-Length": String(end - start + 1),
-        },
-      });
-    }
-
-    const stream = createReadStream(filePath);
-    return new Response(Readable.toWeb(stream) as ReadableStream, {
-      status: 200,
-      headers: { ...baseHeaders, "Content-Length": String(fileSize) },
-    });
+    return streamLocalFile(request, resource.path);
   });
   buildMenu();
   createWindow();

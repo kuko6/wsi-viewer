@@ -31,6 +31,8 @@ export type AnnotationHistogramModalState = {
 type UseAnnotationMeasurementsArgs = {
   paneId: string
   image: LoadedImage | null
+  measurementLoader: LoadedImage['loader'] | null
+  measurementPixelType: string
   annotations: ImageAnnotation[]
   setAnnotations: Dispatch<SetStateAction<ImageAnnotation[]>>
   visibleChannelIndices: number[]
@@ -46,6 +48,8 @@ type UseAnnotationMeasurementsArgs = {
 export function useAnnotationMeasurements({
   paneId,
   image,
+  measurementLoader,
+  measurementPixelType,
   annotations,
   setAnnotations,
   visibleChannelIndices,
@@ -64,16 +68,15 @@ export function useAnnotationMeasurements({
   const [annotationModalHistogram, setAnnotationModalHistogram] =
     useState<ChannelHistogram | null>(null)
 
-  // Measurements are scientific data, not view exports. Always read the
-  // original loader and source domain so display-only processing cannot change
-  // quantification, histogram dialogs, or clipboard output.
-  const measurementLoader = image?.loader ?? null
-  const sourcePixelType = image?.metadata?.Pixels?.Type ?? 'uint16'
-  const measurementDomainMax = getDomainMax(sourcePixelType)
-  const normalizedSourcePixelType = sourcePixelType.toLowerCase()
+  // Image type casting changes the pixel domain, so annotation statistics,
+  // histogram dialogs, and clipboard exports must read the same cast-aware
+  // loader as channel histograms. Morphology, thresholding, grayscale, and
+  // inversion remain excluded by the caller.
+  const measurementDomainMax = getDomainMax(measurementPixelType)
+  const normalizedMeasurementPixelType = measurementPixelType.toLowerCase()
   const measurementIntegerValues =
     !['float', 'double', 'float32', 'float64'].includes(
-      normalizedSourcePixelType,
+      normalizedMeasurementPixelType,
     )
   const visibleChannelSignature = visibleChannelIndices.join(',')
 
@@ -110,10 +113,6 @@ export function useAnnotationMeasurements({
       { length: sizeC },
       (_, index) => sourceChannels[index]?.Name ?? `Channel ${index}`,
     )
-    const pixelType =
-      image.metadata?.Pixels?.Type ??
-      ((image.loader[0] as { dtype?: string } | undefined)?.dtype ?? undefined)
-
     setAnnotations((current) =>
       current.map((annotation) => ({
         ...annotation,
@@ -129,7 +128,7 @@ export function useAnnotationMeasurements({
             points: sourceAnnotation.points,
             visibleChannels,
             channelNames,
-            pixelType,
+            pixelType: measurementPixelType,
             signal: controller.signal,
           })
           if (controller.signal.aborted) return
@@ -180,6 +179,7 @@ export function useAnnotationMeasurements({
   }, [
     image,
     measurementLoader,
+    measurementPixelType,
     annotationGeometrySignature,
     setAnnotations,
     visibleChannelSignature,

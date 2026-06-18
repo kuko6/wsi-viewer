@@ -77,12 +77,14 @@ export function usePaneDisplay(image: LoadedImage | null) {
   channelsVisibleRef.current = channelsVisible
   loadedChannelsRef.current = loadedChannels
 
-  const sourcePixelType: string =
+  const sourcePixelType: string = (
     image?.metadata?.Pixels?.Type ?? 'uint16'
+  ).toLowerCase()
   const effectiveDomainMax = downcastEnabled
     ? 255
     : getDomainMax(sourcePixelType)
   const canDowncast = !!image && sourcePixelType !== 'uint8'
+  const isEightBit = !!image && (sourcePixelType === 'uint8' || downcastEnabled)
 
   const visibleChannelIndices = useMemo(
     () =>
@@ -229,8 +231,10 @@ export function usePaneDisplay(image: LoadedImage | null) {
     return () => controller.abort()
   }, [image])
 
-  // Histograms and automatic thresholds include downcast but exclude live
-  // morphology/threshold previews.
+  // Histograms, annotation measurements, and automatic thresholds include the
+  // selected image type cast but exclude morphology/threshold processing.
+  // Keeping this loader separate from activeLoader prevents view-only filters
+  // from changing measured pixel values.
   const processingInputLoader = useMemo(() => {
     if (!image) return null
     if (downcastEnabled && downcastWindows) {
@@ -569,6 +573,7 @@ export function usePaneDisplay(image: LoadedImage | null) {
     histogramModalChannel,
     histograms,
     invertEnabled,
+    isEightBit,
     morphologyAppliedCount: morphologyStack.length,
     morphologyOpen,
     morphologyPreviewEnabled,
@@ -576,6 +581,7 @@ export function usePaneDisplay(image: LoadedImage | null) {
     openMorphology,
     openThresholding,
     preDowncastLimits,
+    processingInputLoader,
     renderTime,
     resetChannelContrast,
     resetMorphology,
