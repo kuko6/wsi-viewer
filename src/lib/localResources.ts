@@ -12,6 +12,13 @@ export type LocalZarrRegistration = {
   name: string
 }
 
+export type LocalOmeCompanionRegistration = {
+  kind: 'ome-companion'
+  id: string
+  url: string
+  name: string
+}
+
 export type LocalResourceRegistration =
   | LocalFileRegistration
   | LocalZarrRegistration
@@ -22,6 +29,35 @@ export async function registerDroppedResource(
   return window.localFileAccess?.register(file) ?? null
 }
 
+export async function registerOmeCompanion(
+  parentId: string,
+): Promise<LocalOmeCompanionRegistration | null> {
+  return (
+    (await window.localFileAccess?.registerOmeCompanion(parentId)) ??
+    null
+  )
+}
+
 export function releaseLocalResource(id: string) {
   void window.localFileAccess?.release(id)
+}
+
+export function attachLocalResourceReleases(
+  loader: unknown[],
+  registrationIds: string[],
+) {
+  const disposableLoader = loader as typeof loader & {
+    dispose?: () => void | Promise<void>
+  }
+  const previousDispose = disposableLoader.dispose
+  let released = false
+  Object.defineProperty(disposableLoader, 'dispose', {
+    configurable: true,
+    value() {
+      previousDispose?.call(disposableLoader)
+      if (released) return
+      released = true
+      for (const id of registrationIds) releaseLocalResource(id)
+    },
+  })
 }

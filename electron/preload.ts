@@ -82,6 +82,12 @@ contextBridge.exposeInMainWorld('localFileAccess', {
     if (!filePath) return null
     return ipcRenderer.invoke('local-resource:register-dropped', filePath)
   },
+  registerOmeCompanion(parentId: string) {
+    return ipcRenderer.invoke(
+      'local-resource:register-ome-companion',
+      parentId,
+    )
+  },
   release(id: string) {
     return ipcRenderer.invoke('local-resource:release', id)
   },

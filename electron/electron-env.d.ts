@@ -49,8 +49,18 @@ type LocalResourceRegistration =
       name: string
     }
 
+type LocalOmeCompanionRegistration = {
+  kind: 'ome-companion'
+  id: string
+  url: string
+  name: string
+}
+
 interface LocalFileAccess {
   register(file: File): Promise<LocalResourceRegistration | null>
+  registerOmeCompanion(
+    parentId: string,
+  ): Promise<LocalOmeCompanionRegistration>
   release(id: string): Promise<void>
 }
 

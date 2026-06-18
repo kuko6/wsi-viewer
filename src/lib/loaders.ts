@@ -1,4 +1,5 @@
 import {
+  attachLocalResourceReleases,
   registerDroppedResource,
   releaseLocalResource,
 } from './localResources'
@@ -36,26 +37,6 @@ function extensionKind(name: string): ImageKind {
   return 'tiff'
 }
 
-function attachRegistrationRelease(
-  loader: unknown[],
-  registrationId: string,
-) {
-  const disposableLoader = loader as typeof loader & {
-    dispose?: () => void | Promise<void>
-  }
-  const previousDispose = disposableLoader.dispose
-  let released = false
-  Object.defineProperty(disposableLoader, 'dispose', {
-    configurable: true,
-    value() {
-      previousDispose?.call(disposableLoader)
-      if (released) return
-      released = true
-      releaseLocalResource(registrationId)
-    },
-  })
-}
-
 async function loadResolvedImage(source: ImageSource) {
   const kind = extensionKind(sourceName(source))
   if (kind === 'bitmap') return loadBitmap(source)
@@ -87,7 +68,7 @@ export async function loadImage(source: ImageSource) {
   try {
     const result = await loadResolvedImage(resolvedSource)
     if (registered) {
-      attachRegistrationRelease(result.data, registered.id)
+      attachLocalResourceReleases(result.data, [registered.id])
     }
     return result
   } catch (error) {
