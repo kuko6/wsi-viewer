@@ -229,8 +229,10 @@ export function usePaneDisplay(image: LoadedImage | null) {
     return () => controller.abort()
   }, [image])
 
-  // Histograms and automatic thresholds include downcast but exclude live
-  // morphology/threshold previews.
+  // Histograms, annotation measurements, and automatic thresholds include the
+  // selected image type cast but exclude morphology/threshold processing.
+  // Keeping this loader separate from activeLoader prevents view-only filters
+  // from changing measured pixel values.
   const processingInputLoader = useMemo(() => {
     if (!image) return null
     if (downcastEnabled && downcastWindows) {
@@ -576,6 +578,7 @@ export function usePaneDisplay(image: LoadedImage | null) {
     openMorphology,
     openThresholding,
     preDowncastLimits,
+    processingInputLoader,
     renderTime,
     resetChannelContrast,
     resetMorphology,

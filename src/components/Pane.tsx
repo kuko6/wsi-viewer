@@ -134,6 +134,7 @@ export function Pane(props: {
     openMorphology,
     openThresholding,
     preDowncastLimits,
+    processingInputLoader,
     renderTime,
     resetChannelContrast,
     resetMorphology: handleMorphologyReset,
@@ -409,6 +410,8 @@ export function Pane(props: {
   } = useAnnotationMeasurements({
     paneId,
     image,
+    measurementLoader: processingInputLoader,
+    measurementPixelType: downcastEnabled ? 'uint8' : sourcePixelType,
     annotations,
     setAnnotations,
     visibleChannelIndices,
