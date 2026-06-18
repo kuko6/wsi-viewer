@@ -77,12 +77,14 @@ export function usePaneDisplay(image: LoadedImage | null) {
   channelsVisibleRef.current = channelsVisible
   loadedChannelsRef.current = loadedChannels
 
-  const sourcePixelType: string =
+  const sourcePixelType: string = (
     image?.metadata?.Pixels?.Type ?? 'uint16'
+  ).toLowerCase()
   const effectiveDomainMax = downcastEnabled
     ? 255
     : getDomainMax(sourcePixelType)
   const canDowncast = !!image && sourcePixelType !== 'uint8'
+  const isEightBit = !!image && (sourcePixelType === 'uint8' || downcastEnabled)
 
   const visibleChannelIndices = useMemo(
     () =>
@@ -571,6 +573,7 @@ export function usePaneDisplay(image: LoadedImage | null) {
     histogramModalChannel,
     histograms,
     invertEnabled,
+    isEightBit,
     morphologyAppliedCount: morphologyStack.length,
     morphologyOpen,
     morphologyPreviewEnabled,

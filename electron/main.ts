@@ -153,6 +153,7 @@ type RendererMenuState = {
   hasSegmentation: boolean;
   downcastEnabled: boolean;
   canDowncast: boolean;
+  isEightBit: boolean;
   annotationTool: AnnotationTool | null;
   freehandMode: boolean;
   hasAnnotations: boolean;
@@ -187,6 +188,7 @@ let menuState: RendererMenuState = {
   hasSegmentation: false,
   downcastEnabled: false,
   canDowncast: false,
+  isEightBit: false,
   annotationTool: null,
   freehandMode: false,
   hasAnnotations: false,
@@ -424,16 +426,16 @@ function buildMenu() {
           {
             label: "8-bit",
             type: "radio",
-            checked: menuState.downcastEnabled,
+            checked: menuState.hasImage && menuState.isEightBit,
             enabled: menuState.hasImage &&
-              (menuState.canDowncast || menuState.downcastEnabled),
+              (menuState.canDowncast || menuState.isEightBit),
             click: () => void requestImageType("uint8"),
           },
           {
             label: "16-bit",
             type: "radio",
-            checked: !menuState.downcastEnabled,
-            enabled: menuState.hasImage,
+            checked: menuState.hasImage && !menuState.isEightBit,
+            enabled: menuState.hasImage && menuState.canDowncast,
             click: () => void requestImageType("uint16"),
           },
         ],

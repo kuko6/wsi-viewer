@@ -39,6 +39,7 @@ type UsePaneMenuArgs = {
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  isEightBit: boolean
   canClosePane: boolean
   annotationTool: ActiveAnnotationTool | null
   annotations: ImageAnnotation[]
@@ -58,6 +59,7 @@ export function usePaneMenu({
   hasSegmentation,
   downcastEnabled,
   canDowncast,
+  isEightBit,
   canClosePane,
   annotationTool,
   annotations,
@@ -112,6 +114,7 @@ export function usePaneMenu({
       hasSegmentation,
       downcastEnabled,
       canDowncast,
+      isEightBit,
       annotationTool,
       freehandMode: annotationTool === 'freehand',
       hasAnnotations: annotations.length > 0,
@@ -148,6 +151,7 @@ export function usePaneMenu({
     hasSegmentation,
     image,
     imageChannels,
+    isEightBit,
     paneId,
     pickedSegmentation,
     annotations.length,

@@ -28,6 +28,7 @@ type PaneMenuState = {
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  isEightBit: boolean
   annotationTool: ActiveAnnotationTool | null
   freehandMode: boolean
   hasAnnotations: boolean
@@ -61,6 +62,7 @@ type PublishedMenuState = {
   hasSegmentation: boolean
   downcastEnabled: boolean
   canDowncast: boolean
+  isEightBit: boolean
   annotationTool: ActiveAnnotationTool | null
   freehandMode: boolean
   hasAnnotations: boolean
@@ -88,6 +90,7 @@ function publishedStateEqual(a: PublishedMenuState, b: PublishedMenuState): bool
     a.hasSegmentation === b.hasSegmentation &&
     a.downcastEnabled === b.downcastEnabled &&
     a.canDowncast === b.canDowncast &&
+    a.isEightBit === b.isEightBit &&
     a.annotationTool === b.annotationTool &&
     a.freehandMode === b.freehandMode &&
     a.hasAnnotations === b.hasAnnotations &&
@@ -125,6 +128,7 @@ function publish() {
     hasSegmentation: active?.hasSegmentation ?? false,
     downcastEnabled: active?.downcastEnabled ?? false,
     canDowncast: active?.canDowncast ?? false,
+    isEightBit: active?.isEightBit ?? false,
     annotationTool: active?.annotationTool ?? null,
     freehandMode: active?.freehandMode ?? false,
     hasAnnotations: active?.hasAnnotations ?? false,
