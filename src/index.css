@@ -577,6 +577,33 @@ html, body, #root {
   color: #f4fff7;
 }
 
+.display-rotation {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #333;
+}
+
+.display-rotation-label {
+  margin-bottom: 6px;
+  color: #aaa;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.display-rotation-label span {
+  color: #eee;
+}
+
+.display-rotation-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.display-rotation-actions .btn {
+  width: 100%;
+}
+
 .controls-toggle {
   position: absolute;
   top: var(--floating-panel-top, 52px);

@@ -72,6 +72,49 @@ type PaneSlot = {
   pendingAnnotations?: ImageAnnotation[]
 }
 
+function normalizeRotation(rotation: number): number {
+  return ((rotation % 360) + 360) % 360
+}
+
+function applyPaneViewStateChange(
+  panes: PaneSlot[],
+  id: string,
+  viewState: any,
+  synchronized: boolean,
+): PaneSlot[] {
+  const index = panes.findIndex((pane) => pane.id === id)
+  if (index === -1) return panes
+  const previousViewState = panes[index].viewState
+  const next = [...panes]
+  next[index] = { ...next[index], viewState }
+  if (!synchronized || !previousViewState) return next
+
+  const previousTarget = previousViewState.target ?? [0, 0, 0]
+  const nextTarget = viewState.target ?? [0, 0, 0]
+  const dx = (nextTarget[0] ?? 0) - (previousTarget[0] ?? 0)
+  const dy = (nextTarget[1] ?? 0) - (previousTarget[1] ?? 0)
+  const dz = (viewState.zoom ?? 0) - (previousViewState.zoom ?? 0)
+  for (let paneIndex = 0; paneIndex < next.length; paneIndex++) {
+    if (paneIndex === index) continue
+    const current = next[paneIndex].viewState
+    if (!current) continue
+    const target = current.target ?? [0, 0, 0]
+    next[paneIndex] = {
+      ...next[paneIndex],
+      viewState: {
+        ...current,
+        target: [
+          target[0] + dx,
+          target[1] + dy,
+          target[2] ?? 0,
+        ],
+        zoom: (current.zoom ?? 0) + dz,
+      },
+    }
+  }
+  return next
+}
+
 function Divider({
   direction,
   onResize,
@@ -134,6 +177,8 @@ export default function App() {
   }))
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   const [synchronized, setSynchronized] = useState(false)
+  const synchronizedRef = useRef(synchronized)
+  synchronizedRef.current = synchronized
   const [bulkHistogramImages, setBulkHistogramImages] =
     useState<BulkHistogramImageOption[] | null>(null)
   const [imageDirectory, setImageDirectory] =
@@ -349,37 +394,29 @@ export default function App() {
     setActivePaneId(sourceId)
   }
 
-  // When `synchronized` is on, broadcast the delta (Δtarget, Δzoom) from this
+  // When `synchronized` is on, broadcast the pan/zoom delta from this
   // pane to all others, so panes that were aligned to different points keep
-  // their offsets and move together. Not coordinate-mirroring.
+  // their offsets and move together. Rotation remains pane-specific.
   const handleViewStateChange = (id: string, vs: any) => {
+    setPanes((prev) =>
+      applyPaneViewStateChange(prev, id, vs, synchronizedRef.current),
+    )
+  }
+
+  const rotatePane = (id: string, degrees: -90 | 90) => {
     setPanes((prev) => {
-      const idx = prev.findIndex((p) => p.id === id)
-      if (idx === -1) return prev
-      const prevForThis = prev[idx].viewState
-      const next = [...prev]
-      next[idx] = { ...next[idx], viewState: vs }
-      if (synchronized && prevForThis) {
-        const t0 = prevForThis.target ?? [0, 0, 0]
-        const t1 = vs.target ?? [0, 0, 0]
-        const dx = (t1[0] ?? 0) - (t0[0] ?? 0)
-        const dy = (t1[1] ?? 0) - (t0[1] ?? 0)
-        const dz = (vs.zoom ?? 0) - (prevForThis.zoom ?? 0)
-        for (let j = 0; j < next.length; j++) {
-          if (j === idx) continue
-          const cur = next[j].viewState
-          if (!cur) continue
-          const t = cur.target ?? [0, 0, 0]
-          next[j] = {
-            ...next[j],
-            viewState: {
-              ...cur,
-              target: [t[0] + dx, t[1] + dy, t[2] ?? 0],
-              zoom: (cur.zoom ?? 0) + dz,
-            },
-          }
-        }
+      const index = prev.findIndex((candidate) => candidate.id === id)
+      if (index === -1) return prev
+      const pane = prev[index]
+      if (!pane?.image || !pane.viewState) return prev
+      const nextViewState = {
+        ...pane.viewState,
+        rotationOrbit: normalizeRotation(
+          (pane.viewState.rotationOrbit ?? 0) + degrees,
+        ),
       }
+      const next = [...prev]
+      next[index] = { ...next[index], viewState: nextViewState }
       return next
     })
   }
@@ -763,6 +800,10 @@ export default function App() {
       const target = activeOr((p) => p.image !== null)
       if (target) mirrorPane(target.id)
     })
+    const offRotate = onMenuEvent('rotate', (degrees) => {
+      const target = activeOr((p) => p.image !== null)
+      if (target) rotatePane(target.id, degrees)
+    })
     const offMatch = onMenuEvent('match-to-first', () => {
       matchToFirst()
     })
@@ -782,6 +823,7 @@ export default function App() {
       offSplitRight()
       offSplitBelow()
       offMirror()
+      offRotate()
       offMatch()
       offSync()
       offCopyAllHistograms()
@@ -910,6 +952,7 @@ export default function App() {
                 setAnnotationHistogramExporter
               }
               onViewStateChange={(vs) => handleViewStateChange(slot.id, vs)}
+              onRotate={(degrees) => rotatePane(slot.id, degrees)}
               onComputedViewState={(vs) =>
                 handleComputedViewState(slot.id, vs)
               }

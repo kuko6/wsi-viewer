@@ -7,7 +7,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { DetailView, DETAIL_VIEW_ID } from '@hms-dbmi/viv'
-import { OrthographicView } from 'deck.gl'
 import type {
   ActiveAnnotationTool,
   AnnotationPoint,
@@ -19,13 +18,16 @@ import type {
 } from '../types'
 import { hitTestPolygon } from '../lib/geojson'
 import { isPointInAnnotationPolygon } from '../lib/annotationQuantification'
+import { RotatableOrthographicView } from '../lib/rotatableOrthographicView'
 
 const INTERACTION_SETTLE_MS = 150
+const DEGREES_TO_RADIANS = Math.PI / 180
 const BLANK_VIEW_STATE = { target: [0, 0, 0], zoom: 0 }
 
 type ViewerViewState = {
   target?: unknown
   zoom?: number
+  rotationOrbit?: number
   [key: string]: unknown
 }
 
@@ -182,11 +184,20 @@ function panViewStateByScreenDelta(
   const target = viewState?.target
   if (!Array.isArray(target)) return viewState
   const scale = Math.pow(2, viewState?.zoom ?? 0)
+  const rotation =
+    (viewState.rotationOrbit ?? 0) * DEGREES_TO_RADIANS
+  const cos = Math.cos(rotation)
+  const sin = Math.sin(rotation)
+  // Right-button panning bypasses deck.gl's controller while annotating.
+  // Rotate the screen-space drag back into image coordinates so it follows
+  // the cursor at 90/180/270 degrees just like normal left-button panning.
+  const imageDx = cos * dx + sin * dy
+  const imageDy = -sin * dx + cos * dy
   return {
     ...viewState,
     target: [
-      (target[0] ?? 0) - dx / scale,
-      (target[1] ?? 0) - dy / scale,
+      (target[0] ?? 0) - imageDx / scale,
+      (target[1] ?? 0) - imageDy / scale,
       target[2] ?? 0,
     ],
   }
@@ -207,7 +218,7 @@ class AnnotatableDetailView extends DetailView {
   }
 
   getDeckGlView() {
-    return new OrthographicView({
+    return new RotatableOrthographicView({
       controller: this.annotationMode
         ? {
             dragPan: false,

@@ -14,6 +14,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:export-view-options',
   'menu:match-to-first',
   'menu:mirror',
+  'menu:rotate',
   'menu:morphology',
   'menu:open-channel-histogram',
   'menu:open-image',

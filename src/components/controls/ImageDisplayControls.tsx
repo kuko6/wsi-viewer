@@ -4,6 +4,7 @@ import type { LoadedImage } from '../../types'
 type ViewerViewState = {
   zoom?: number
   target?: number[]
+  rotationOrbit?: number
 }
 
 type LoaderLevelMeta = {
@@ -23,6 +24,8 @@ export type ImageDisplayControlsProps = {
   castType: string
   onToggleGrayscale: () => void
   onToggleInvert: () => void
+  onRotateLeft: () => void
+  onRotateRight: () => void
 }
 
 // performance.memory is Chromium-only and unprefixed in Electron's renderer.
@@ -67,11 +70,14 @@ export function ImageDisplayControls({
   castType,
   onToggleGrayscale,
   onToggleInvert,
+  onRotateLeft,
+  onRotateRight,
 }: ImageDisplayControlsProps) {
   const heap = useHeapSample()
   const levels = image.loader.length
   const zoom = viewState?.zoom ?? 0
   const scale = Math.pow(2, zoom)
+  const rotation = ((viewState?.rotationOrbit ?? 0) % 360 + 360) % 360
   const level = Math.min(levels - 1, Math.max(0, Math.round(-zoom)))
   const baseLevel = image.loader[0] as LoaderLevelMeta | undefined
   const currentLevel = image.loader[level] as LoaderLevelMeta | undefined
@@ -192,6 +198,29 @@ export function ImageDisplayControls({
         >
           Invert background
         </button>
+      </div>
+      <div className="display-rotation">
+        <div className="display-rotation-label">
+          Rotation: <span>{rotation}°</span>
+        </div>
+        <div className="display-rotation-actions">
+          <button
+            type="button"
+            className="btn btn-compact"
+            onClick={onRotateLeft}
+            title="Rotate the image and overlays 90 degrees counterclockwise"
+          >
+            Rotate left
+          </button>
+          <button
+            type="button"
+            className="btn btn-compact"
+            onClick={onRotateRight}
+            title="Rotate the image and overlays 90 degrees clockwise"
+          >
+            Rotate right
+          </button>
+        </div>
       </div>
     </>
   )

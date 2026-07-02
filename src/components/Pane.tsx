@@ -67,6 +67,7 @@ export function Pane(props: {
     exporter: AnnotationHistogramExporter | null,
   ) => void
   onViewStateChange: (vs: any) => void
+  onRotate: (degrees: -90 | 90) => void
   onComputedViewState: (vs: any) => void
   onSplitRight: () => void
   onSplitBelow: () => void
@@ -96,6 +97,7 @@ export function Pane(props: {
     onCopyAnnotationsToOtherPanes,
     onAnnotationHistogramExporterChange,
     onViewStateChange,
+    onRotate,
     onComputedViewState,
     onSplitRight,
     onSplitBelow,
@@ -860,6 +862,8 @@ export function Pane(props: {
               'Uint8',
             onToggleGrayscale: toggleGrayscale,
             onToggleInvert: toggleInvert,
+            onRotateLeft: () => onRotate(-90),
+            onRotateRight: () => onRotate(90),
           }}
           channels={{
             image,

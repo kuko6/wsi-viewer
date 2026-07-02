@@ -4,7 +4,7 @@
 //   * main → renderer: 'menu:open-image' / 'menu:open-segmentation' /
 //     'menu:close-segmentation' / 'menu:close-image' / 'menu:close-pane' /
 //     'menu:set-type' / pane splitting / 'menu:morphology' / 'menu:thresholding' /
-//     'menu:mirror' / 'menu:match-to-first' /
+//     'menu:mirror' / 'menu:rotate' / 'menu:match-to-first' /
 //     'menu:toggle-sync' plus annotation commands. These are re-emitted on a local EventTarget so
 //     multiple React components can subscribe without each touching
 //     ipcRenderer directly.
@@ -244,6 +244,9 @@ ipc?.on('menu:split-below', () => {
 ipc?.on('menu:mirror', () => {
   target.dispatchEvent(new Event('mirror'))
 })
+ipc?.on('menu:rotate', (degrees: -90 | 90) => {
+  target.dispatchEvent(new CustomEvent('rotate', { detail: degrees }))
+})
 ipc?.on('menu:match-to-first', () => {
   target.dispatchEvent(new Event('match-to-first'))
 })
@@ -306,6 +309,7 @@ export type MenuEventMap = {
   'split-right': void
   'split-below': void
   'mirror': void
+  'rotate': -90 | 90
   'match-to-first': void
   'toggle-sync': void
   'set-freehand-mode': boolean

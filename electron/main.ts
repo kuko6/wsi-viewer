@@ -805,6 +805,17 @@ function buildMenu() {
       },
       { type: 'separator' },
       {
+        label: 'Rotate Left 90°',
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:rotate', -90),
+      },
+      {
+        label: 'Rotate Right 90°',
+        enabled: menuState.hasImage,
+        click: () => win?.webContents.send('menu:rotate', 90),
+      },
+      { type: 'separator' },
+      {
         label: 'Expand Histogram',
         enabled: menuState.hasImage && menuState.imageChannels.length > 0,
         submenu: imageChannelItems,
