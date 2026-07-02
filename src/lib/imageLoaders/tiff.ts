@@ -1,5 +1,5 @@
 import { loadMultiTiff, loadOmeTiff } from '@hms-dbmi/viv'
-import { Pool } from 'geotiff'
+import { GeoTIFFImage, Pool } from 'geotiff'
 import {
   attachLocalResourceReleases,
   registerOmeCompanion,
@@ -55,6 +55,52 @@ type OmeTiffData = {
 }
 
 const RGB_CHANNEL_NAMES = ['Red', 'Green', 'Blue'] as const
+
+type TiffSampleFormatDirectory = {
+  SamplesPerPixel?: number
+  SampleFormat?: ArrayLike<number>
+}
+
+const SAMPLE_FORMAT_PATCH_FLAG =
+  '__electronVivNormalizesShortSampleFormat' as const
+
+type PatchedGeoTiffPrototype = typeof GeoTIFFImage.prototype & {
+  [SAMPLE_FORMAT_PATCH_FLAG]?: true
+}
+
+function installSampleFormatCompatibility() {
+  const prototype =
+    GeoTIFFImage.prototype as PatchedGeoTiffPrototype
+  if (prototype[SAMPLE_FORMAT_PATCH_FLAG]) return
+
+  const readRasters = prototype.readRasters
+  prototype.readRasters = function (
+    this: GeoTIFFImage,
+    options?: Parameters<GeoTIFFImage['readRasters']>[0],
+  ) {
+    const directory =
+      this.fileDirectory as TiffSampleFormatDirectory
+    const samplesPerPixel = directory.SamplesPerPixel ?? 1
+    const sampleFormat = directory.SampleFormat
+    if (sampleFormat && sampleFormat.length < samplesPerPixel) {
+      const fallback = sampleFormat[0] ?? 1
+      // Some OME writers store one SampleFormat value for an RGB IFD and
+      // expect readers to apply it to every sample. GeoTIFF.js indexes the
+      // short array directly, so samples 1/2 otherwise fail as "unsupported"
+      // even though all samples are ordinary uint8/uint16 data.
+      directory.SampleFormat = Array.from(
+        { length: samplesPerPixel },
+        (_, index) => sampleFormat[index] ?? fallback,
+      )
+    }
+    return readRasters.call(this, options)
+  }
+  Object.defineProperty(prototype, SAMPLE_FORMAT_PATCH_FLAG, {
+    value: true,
+  })
+}
+
+installSampleFormatCompatibility()
 
 // One app-wide worker pool keeps TIFF decompression off the renderer thread.
 // It is intentionally never torn down: recreating workers per image adds
