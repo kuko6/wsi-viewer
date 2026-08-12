@@ -61,6 +61,7 @@ type ImageDirectoryListing = {
   name: string
   entries: ImageDirectoryEntry[]
   truncated: boolean
+}
 
 type LocalOmeCompanionRegistration = {
   kind: 'ome-companion'
