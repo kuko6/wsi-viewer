@@ -46,11 +46,11 @@ export function MinimalVivViewer(props: {
   colors: [number, number, number][]
   contrastLimits: [number, number][]
   channelsVisible: boolean[]
-  viewState: object | null
-  onViewStateChange: (viewState: object) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
+  const [viewState, setViewState] = useState<object | null>(null)
+  const sessionIdRef = useRef<string | null>(null)
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
 
   useLayoutEffect(() => {
@@ -90,7 +90,14 @@ export function MinimalVivViewer(props: {
     [dimensions.height, dimensions.width],
   )
 
-  const { onViewStateChange, session, viewState } = props
+  const { session } = props
+
+  useLayoutEffect(() => {
+    const sessionId = session?.id ?? null
+    if (sessionIdRef.current === sessionId) return
+    sessionIdRef.current = sessionId
+    setViewState(null)
+  }, [session])
 
   useLayoutEffect(() => {
     if (
@@ -101,14 +108,14 @@ export function MinimalVivViewer(props: {
     ) {
       return
     }
-    onViewStateChange(
+    setViewState(
       getDefaultInitialViewState(
         session.loader,
         dimensions,
         0.5,
       ),
     )
-  }, [dimensions, onViewStateChange, session, viewState])
+  }, [dimensions, session, viewState])
 
   const hasImage = session !== null
   const layerConfig = {
@@ -134,7 +141,7 @@ export function MinimalVivViewer(props: {
           },
         ]}
         onViewStateChange={({ viewState }) => {
-          if (session) onViewStateChange(viewState)
+          if (session) setViewState(viewState)
         }}
         // @ts-expect-error VivViewer accepts useDevicePixels but omits it from its .d.ts
         useDevicePixels={false}

@@ -26,6 +26,13 @@ input {
   background: #09090b;
 }
 
+.minimal-pane {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+}
+
 .minimal-stage {
   position: relative;
   flex: 1;
