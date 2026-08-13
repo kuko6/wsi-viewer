@@ -20,6 +20,7 @@ export type MinimalChannelControls = {
   colors: Rgb[]
   contrastLimits: ContrastWindow[]
   domainMax: number
+  channelDomainMax: number[]
   loadedCount: number
   activeSelections: VivSelection[]
   activeColors: Rgb[]
@@ -60,6 +61,11 @@ function initialColor(
   return COLOR_PALETTE[index % COLOR_PALETTE.length]
 }
 
+function isRgbChannel(metadata: OmeLikeMetadata, index: number): boolean {
+  const name = metadata.Pixels?.Channels?.[index]?.Name
+  return name === 'Red' || name === 'Green' || name === 'Blue'
+}
+
 function normalizedWindow(
   window: ContrastWindow,
   edge: 'low' | 'high',
@@ -93,6 +99,16 @@ export function useMinimalChannels(
   const metadata = session ? metadataFor(session) : null
   const pixelType = metadata?.Pixels?.Type ?? 'uint16'
   const domainMax = getDomainMax(pixelType)
+  const channelDomainMax = useMemo(
+    () =>
+      metadata
+        ? Array.from(
+            { length: channelCount(metadata) },
+            (_, index) => (isRgbChannel(metadata, index) ? 255 : domainMax),
+          )
+        : [],
+    [domainMax, metadata],
+  )
 
   useEffect(() => {
     if (!session) {
@@ -123,10 +139,13 @@ export function useMinimalChannels(
       )
     if (sizeC === 1) nextColors[0] = [255, 255, 255]
 
-    const preserveRgbWindow = isRgb && pixelType.toLowerCase() === 'uint8'
     const fallbackLimits = Array.from(
       { length: sizeC },
-      () => [0, domainMax] as ContrastWindow,
+      (_, index) =>
+        [
+          0,
+          isRgbChannel(nextMetadata, index) ? 255 : domainMax,
+        ] as ContrastWindow,
     )
     const initiallyLoaded = isRgb ? [0, 1, 2] : [0]
 
@@ -139,6 +158,13 @@ export function useMinimalChannels(
     )
     setLoadedChannels(initiallyLoaded)
 
+    if (isRgb) {
+      // There is nothing useful to estimate for a display-ready RGB image:
+      // every component uses the full byte range by definition.
+      setAutomaticLimits(fallbackLimits)
+      return
+    }
+
     const controller = new AbortController()
     estimateContrastLimits(
       session.loader[session.loader.length - 1],
@@ -148,7 +174,14 @@ export function useMinimalChannels(
     )
       .then((automatic) => {
         if (controller.signal.aborted) return
-        const applied = preserveRgbWindow ? fallbackLimits : automatic
+        // RGB display channels are byte-valued even when their container
+        // metadata reports a wider source type. Auto-contrast must not turn
+        // their canonical 0-255 window into an arbitrary percentile range.
+        const applied = automatic.map((limit, index) =>
+          isRgbChannel(nextMetadata, index)
+            ? fallbackLimits[index]
+            : limit,
+        )
         setAutomaticLimits(applied)
         setContrastLimits(applied)
       })
@@ -159,7 +192,7 @@ export function useMinimalChannels(
       })
 
     return () => controller.abort()
-  }, [domainMax, pixelType, session])
+  }, [domainMax, session])
 
   const channels = useMemo<MinimalChannel[]>(() => {
     if (!metadata) return []
@@ -232,29 +265,33 @@ export function useMinimalChannels(
   const setChannelContrast = useCallback(
     (index: number, edge: 'low' | 'high', value: number) => {
       if (!Number.isFinite(value)) return
+      const maximum = channelDomainMax[index] ?? domainMax
       setContrastLimits((current) => {
         const next = [...current]
         next[index] = normalizedWindow(
-          current[index] ?? [0, domainMax],
+          current[index] ?? [0, maximum],
           edge,
           value,
-          domainMax,
+          maximum,
         )
         return next
       })
     },
-    [domainMax],
+    [channelDomainMax, domainMax],
   )
 
   const resetChannelContrast = useCallback(
     (index: number) => {
       setContrastLimits((current) => {
         const next = [...current]
-        next[index] = automaticLimits?.[index] ?? [0, domainMax]
+        next[index] = automaticLimits?.[index] ?? [
+          0,
+          channelDomainMax[index] ?? domainMax,
+        ]
         return next
       })
     },
-    [automaticLimits, domainMax],
+    [automaticLimits, channelDomainMax, domainMax],
   )
 
   const loadedSlots = useMemo(
@@ -284,6 +321,7 @@ export function useMinimalChannels(
     colors,
     contrastLimits,
     domainMax,
+    channelDomainMax,
     loadedCount: loadedSlots.length,
     activeSelections,
     activeColors,

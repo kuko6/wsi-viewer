@@ -6,8 +6,6 @@ export function ChannelPanel({
 }: {
   controls: MinimalChannelControls
 }) {
-  const step = controls.domainMax <= 1 ? 0.001 : 1
-
   return (
     <aside className="minimal-channel-panel">
       <div className="minimal-channel-heading">
@@ -24,6 +22,9 @@ export function ChannelPanel({
           const enabled = controls.canEnable(channel.index)
           const contrast = controls.contrastLimits[channel.index] ?? [0, 1]
           const color = controls.colors[channel.index] ?? [255, 255, 255]
+          const maximum =
+            controls.channelDomainMax[channel.index] ?? controls.domainMax
+          const step = maximum <= 1 ? 0.001 : 1
           return (
             <section
               className={`minimal-channel-row${visible ? ' visible' : ''}`}
@@ -53,7 +54,7 @@ export function ChannelPanel({
                   <input
                     type="number"
                     min={0}
-                    max={controls.domainMax}
+                    max={maximum}
                     step={step}
                     value={contrast[0]}
                     onChange={(event) =>
@@ -70,7 +71,7 @@ export function ChannelPanel({
                   <input
                     type="number"
                     min={0}
-                    max={controls.domainMax}
+                    max={maximum}
                     step={step}
                     value={contrast[1]}
                     onChange={(event) =>
