@@ -1,5 +1,60 @@
+import { useEffect, useRef, useState } from 'react'
 import { rgbToHex } from '../../lib/color'
 import type { MinimalChannelControls } from '../useMinimalChannels'
+
+function IntegerInput(props: {
+  label: string
+  value: number
+  onCommit: (value: number) => void
+}) {
+  const [draft, setDraft] = useState(String(props.value))
+  const editingRef = useRef(false)
+
+  useEffect(() => {
+    if (!editingRef.current) setDraft(String(props.value))
+  }, [props.value])
+
+  const commit = () => {
+    if (!editingRef.current) return
+    editingRef.current = false
+    if (!/^\d+$/.test(draft)) {
+      setDraft(String(props.value))
+      return
+    }
+    const value = Number(draft)
+    if (!Number.isSafeInteger(value)) {
+      setDraft(String(props.value))
+      return
+    }
+    props.onCommit(value)
+  }
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      aria-label={props.label}
+      value={draft}
+      onFocus={() => {
+        editingRef.current = true
+      }}
+      onChange={(event) => {
+        const next = event.currentTarget.value
+        if (/^\d*$/.test(next)) setDraft(next)
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          editingRef.current = false
+          setDraft(String(props.value))
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
 
 export function ChannelPanel({
   controls,
@@ -22,8 +77,6 @@ export function ChannelPanel({
           const enabled = controls.canEnable(channel.index)
           const contrast = controls.contrastLimits[channel.index] ?? [0, 1]
           const color = controls.colors[channel.index] ?? [255, 255, 255]
-          const maximum =
-            controls.channelDomainMax[channel.index] ?? controls.domainMax
           return (
             <section
               className={`minimal-channel-row${visible ? ' visible' : ''}`}
@@ -50,34 +103,28 @@ export function ChannelPanel({
               <div className="minimal-contrast-row">
                 <label>
                   Low
-                  <input
-                    type="number"
-                    min={0}
-                    max={maximum}
-                    step="any"
+                  <IntegerInput
+                    label={`${channel.name} low contrast`}
                     value={contrast[0]}
-                    onChange={(event) =>
+                    onCommit={(value) =>
                       controls.setChannelContrast(
                         channel.index,
                         'low',
-                        event.currentTarget.valueAsNumber,
+                        value,
                       )
                     }
                   />
                 </label>
                 <label>
                   High
-                  <input
-                    type="number"
-                    min={0}
-                    max={maximum}
-                    step="any"
+                  <IntegerInput
+                    label={`${channel.name} high contrast`}
                     value={contrast[1]}
-                    onChange={(event) =>
+                    onCommit={(value) =>
                       controls.setChannelContrast(
                         channel.index,
                         'high',
-                        event.currentTarget.valueAsNumber,
+                        value,
                       )
                     }
                   />

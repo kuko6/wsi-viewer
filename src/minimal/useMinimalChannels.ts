@@ -19,8 +19,6 @@ export type MinimalChannelControls = {
   channelsVisible: boolean[]
   colors: Rgb[]
   contrastLimits: ContrastWindow[]
-  domainMax: number
-  channelDomainMax: number[]
   loadedCount: number
   activeSelections: VivSelection[]
   activeColors: Rgb[]
@@ -70,14 +68,19 @@ function normalizedWindow(
   window: ContrastWindow,
   edge: 'low' | 'high',
   value: number,
-  domainMax: number,
 ): ContrastWindow {
-  const minimumGap = domainMax <= 1 ? 0.0001 : 1
-  const bounded = Math.max(0, Math.min(domainMax, value))
+  const integer = Math.max(0, Math.trunc(value))
   if (edge === 'low') {
-    return [Math.min(bounded, window[1] - minimumGap), window[1]]
+    return [integer, Math.max(window[1], integer + 1)]
   }
-  return [window[0], Math.max(bounded, window[0] + minimumGap)]
+  const high = Math.max(1, integer)
+  return [Math.min(window[0], high - 1), high]
+}
+
+function integerWindow(window: ContrastWindow): ContrastWindow {
+  const low = Math.max(0, Math.floor(window[0]))
+  const high = Math.max(low + 1, Math.ceil(window[1]))
+  return [low, high]
 }
 
 export function useMinimalChannels(
@@ -99,16 +102,6 @@ export function useMinimalChannels(
   const metadata = session ? metadataFor(session) : null
   const pixelType = metadata?.Pixels?.Type ?? 'uint16'
   const domainMax = getDomainMax(pixelType)
-  const channelDomainMax = useMemo(
-    () =>
-      metadata
-        ? Array.from(
-            { length: channelCount(metadata) },
-            (_, index) => (isRgbChannel(metadata, index) ? 255 : domainMax),
-          )
-        : [],
-    [domainMax, metadata],
-  )
 
   useEffect(() => {
     if (!session) {
@@ -180,7 +173,7 @@ export function useMinimalChannels(
         const applied = automatic.map((limit, index) =>
           isRgbChannel(nextMetadata, index)
             ? fallbackLimits[index]
-            : limit,
+            : integerWindow(limit),
         )
         setAutomaticLimits(applied)
         setContrastLimits(applied)
@@ -264,34 +257,36 @@ export function useMinimalChannels(
 
   const setChannelContrast = useCallback(
     (index: number, edge: 'low' | 'high', value: number) => {
-      if (!Number.isFinite(value)) return
-      const maximum = channelDomainMax[index] ?? domainMax
+      if (!Number.isSafeInteger(value) || value < 0) return
       setContrastLimits((current) => {
         const next = [...current]
         next[index] = normalizedWindow(
-          current[index] ?? [0, maximum],
+          current[index] ?? [0, domainMax],
           edge,
           value,
-          maximum,
         )
         return next
       })
     },
-    [channelDomainMax, domainMax],
+    [domainMax],
   )
 
   const resetChannelContrast = useCallback(
     (index: number) => {
       setContrastLimits((current) => {
         const next = [...current]
+        const resetHigh =
+          session && isRgbChannel(metadataFor(session), index)
+            ? 255
+            : domainMax
         next[index] = automaticLimits?.[index] ?? [
           0,
-          channelDomainMax[index] ?? domainMax,
+          resetHigh,
         ]
         return next
       })
     },
-    [automaticLimits, channelDomainMax, domainMax],
+    [automaticLimits, domainMax, session],
   )
 
   const loadedSlots = useMemo(
@@ -320,8 +315,6 @@ export function useMinimalChannels(
     channelsVisible,
     colors,
     contrastLimits,
-    domainMax,
-    channelDomainMax,
     loadedCount: loadedSlots.length,
     activeSelections,
     activeColors,
