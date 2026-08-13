@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:legacy": "vite --mode legacy",
+    "dev:minimal": "vite --mode minimal",
     "build": "npm run build:sidecar && tsc && vite build && electron-builder",
     "build:app": "tsc && vite build && electron-builder",
+    "build:app:minimal": "tsc && vite build --mode minimal && electron-builder",
     "build:sidecar": "zsh sidecar/build-macos-arm64.sh",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"

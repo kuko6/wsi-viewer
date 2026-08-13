@@ -453,6 +453,7 @@ async function registerImageDirectoryEntry(
 // All fields except canClosePane describe the *active* pane (the one the user
 // last clicked), so pane-scoped actions like Image ▸ Type apply to it alone.
 type RendererMenuState = {
+  surface: "legacy" | "minimal";
   hasImage: boolean;
   hasMultipleImages: boolean;
   hasSegmentation: boolean;
@@ -488,6 +489,7 @@ type AnnotationTool =
   | "ellipse"
   | "smart";
 let menuState: RendererMenuState = {
+  surface: "legacy",
   hasImage: false,
   hasMultipleImages: false,
   hasSegmentation: false,
@@ -667,6 +669,51 @@ async function streamLocalFile(
 
 function buildMenu() {
   const isMac = process.platform === "darwin";
+  if (menuState.surface === "minimal") {
+    const template: MenuItemConstructorOptions[] = [];
+    if (isMac) {
+      template.push({
+        label: app.name,
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          { role: "services" },
+          { type: "separator" },
+          { role: "hide" },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      });
+    }
+    template.push({
+      label: "File",
+      submenu: [
+        {
+          label: "Open Image…",
+          accelerator: "CmdOrCtrl+O",
+          click: () => pickAndSend("menu:open-image", IMAGE_FILTERS),
+        },
+        {
+          label: "Open OME-Zarr Dataset…",
+          click: () => pickDirectoryAndSend("menu:open-image"),
+        },
+        { type: "separator" },
+        {
+          label: "Close Image",
+          accelerator: "CmdOrCtrl+W",
+          enabled: menuState.hasImage,
+          click: () => win?.webContents.send("menu:close-image"),
+        },
+        { type: "separator" },
+        isMac ? { role: "close" } : { role: "quit" },
+      ],
+    });
+    template.push({ role: "windowMenu" });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    return;
+  }
   const template: MenuItemConstructorOptions[] = [];
   const selectedAnnotationChannelItems: MenuItemConstructorOptions[] =
     menuState.selectedAnnotationChannels.length > 0
@@ -1033,7 +1080,35 @@ function createWindow() {
 // changes; we rebuild the menu so accelerators, checkmarks, and enabled
 // states reflect the truth without per-item polling.
 ipcMain.on("menu:state", (_event, state: Partial<RendererMenuState>) => {
-  menuState = { ...menuState, ...state };
+  if (state.surface && state.surface !== menuState.surface) {
+    menuState = {
+      surface: state.surface,
+      hasImage: false,
+      hasMultipleImages: false,
+      hasSegmentation: false,
+      downcastEnabled: false,
+      canDowncast: false,
+      isEightBit: false,
+      annotationTool: null,
+      freehandMode: false,
+      hasAnnotations: false,
+      hasSelectedAnnotation: false,
+      canCopyAnnotationsToPanes: false,
+      canUndoAnnotationAction: false,
+      canCopySelectedAnnotationHistogram: false,
+      canCopyImageAnnotationHistograms: false,
+      canCopyAllAnnotationHistograms: false,
+      selectedAnnotationChannels: [],
+      imageChannels: [],
+      canClosePane: false,
+      canMirror: false,
+      canLink: false,
+      synchronized: false,
+      ...state,
+    };
+  } else {
+    menuState = { ...menuState, ...state };
+  }
   buildMenu();
 });
 
