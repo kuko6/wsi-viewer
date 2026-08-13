@@ -24,7 +24,6 @@ export function ChannelPanel({
           const color = controls.colors[channel.index] ?? [255, 255, 255]
           const maximum =
             controls.channelDomainMax[channel.index] ?? controls.domainMax
-          const step = maximum <= 1 ? 0.001 : 1
           return (
             <section
               className={`minimal-channel-row${visible ? ' visible' : ''}`}
@@ -55,7 +54,7 @@ export function ChannelPanel({
                     type="number"
                     min={0}
                     max={maximum}
-                    step={step}
+                    step="any"
                     value={contrast[0]}
                     onChange={(event) =>
                       controls.setChannelContrast(
@@ -72,7 +71,7 @@ export function ChannelPanel({
                     type="number"
                     min={0}
                     max={maximum}
-                    step={step}
+                    step="any"
                     value={contrast[1]}
                     onChange={(event) =>
                       controls.setChannelContrast(
