@@ -9,6 +9,11 @@ type VivSelection = { t: number; c: number; z: number }
 type Rgb = [number, number, number]
 type ContrastWindow = [number, number]
 
+const automaticLimitsBySession = new WeakMap<
+  ImageSession,
+  Promise<ContrastWindow[]>
+>()
+
 export type MinimalChannel = {
   index: number
   name: string
@@ -81,6 +86,23 @@ function integerWindow(window: ContrastWindow): ContrastWindow {
   const low = Math.max(0, Math.floor(window[0]))
   const high = Math.max(low + 1, Math.ceil(window[1]))
   return [low, high]
+}
+
+function automaticLimitsForSession(
+  session: ImageSession,
+  sizeC: number,
+  domainMax: number,
+): Promise<ContrastWindow[]> {
+  const existing = automaticLimitsBySession.get(session)
+  if (existing) return existing
+  const pending = estimateContrastLimits(
+    session.loader[session.loader.length - 1],
+    sizeC,
+    domainMax,
+    session.analysis.signal,
+  )
+  automaticLimitsBySession.set(session, pending)
+  return pending
 }
 
 export function useMinimalChannels(
@@ -158,15 +180,10 @@ export function useMinimalChannels(
       return
     }
 
-    const controller = new AbortController()
-    estimateContrastLimits(
-      session.loader[session.loader.length - 1],
-      sizeC,
-      domainMax,
-      controller.signal,
-    )
+    let cancelled = false
+    automaticLimitsForSession(session, sizeC, domainMax)
       .then((automatic) => {
-        if (controller.signal.aborted) return
+        if (cancelled) return
         // RGB display channels are byte-valued even when their container
         // metadata reports a wider source type. Auto-contrast must not turn
         // their canonical 0-255 window into an arbitrary percentile range.
@@ -179,12 +196,14 @@ export function useMinimalChannels(
         setContrastLimits(applied)
       })
       .catch((error) => {
-        if (!controller.signal.aborted) {
+        if (!cancelled && !session.analysis.signal.aborted) {
           console.warn('Unable to estimate channel contrast:', error)
         }
       })
 
-    return () => controller.abort()
+    return () => {
+      cancelled = true
+    }
   }, [domainMax, session])
 
   const channels = useMemo<MinimalChannel[]>(() => {

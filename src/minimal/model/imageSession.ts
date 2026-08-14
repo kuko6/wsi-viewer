@@ -9,6 +9,10 @@ export type ImageSession = {
   metadata: unknown
   fileName: string
   loadTime: number
+  analysis: {
+    signal: AbortSignal
+    abort: () => void
+  }
 }
 
 export async function openImageSession(
@@ -16,15 +20,21 @@ export async function openImageSession(
 ): Promise<ImageSession> {
   const startedAt = performance.now()
   const result = await loadImage(source)
+  const analysisController = new AbortController()
   return {
     id: crypto.randomUUID(),
     loader: result.data,
     metadata: result.metadata,
     fileName: source.name,
     loadTime: performance.now() - startedAt,
+    analysis: {
+      signal: analysisController.signal,
+      abort: () => analysisController.abort(),
+    },
   }
 }
 
 export function disposeImageSession(session: ImageSession) {
+  session.analysis.abort()
   releaseLoaderArray(session.loader)
 }

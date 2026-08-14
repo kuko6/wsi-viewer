@@ -41,16 +41,23 @@ const EMPTY_VIEW_STATE = {
 }
 
 export function MinimalVivViewer(props: {
+  paneId: string
   session: ImageSession | null
+  initialViewState: object | null
   selections: { t: number; c: number; z: number }[]
   colors: [number, number, number][]
   contrastLimits: [number, number][]
   channelsVisible: boolean[]
+  onViewStateChange: (viewState: object) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
-  const [viewState, setViewState] = useState<object | null>(null)
-  const sessionIdRef = useRef<string | null>(null)
+  const [viewState, setViewState] = useState<object | null>(
+    () => props.initialViewState,
+  )
+  const sessionIdRef = useRef<string | null>(props.session?.id ?? null)
+  const onViewStateChangeRef = useRef(props.onViewStateChange)
+  onViewStateChangeRef.current = props.onViewStateChange
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
 
   useLayoutEffect(() => {
@@ -94,28 +101,30 @@ export function MinimalVivViewer(props: {
 
   useLayoutEffect(() => {
     const sessionId = session?.id ?? null
-    if (sessionIdRef.current === sessionId) return
-    sessionIdRef.current = sessionId
-    setViewState(null)
-  }, [session])
+    if (!session) {
+      if (sessionIdRef.current !== null || viewState !== null) {
+        sessionIdRef.current = null
+        setViewState(null)
+      }
+      return
+    }
 
-  useLayoutEffect(() => {
+    const sessionChanged = sessionIdRef.current !== sessionId
+    if (!sessionChanged && viewState) return
     if (
-      !session ||
-      viewState ||
-      dimensions.width === 0 ||
-      dimensions.height === 0
+      !props.initialViewState &&
+      (dimensions.width === 0 || dimensions.height === 0)
     ) {
       return
     }
-    setViewState(
-      getDefaultInitialViewState(
-        session.loader,
-        dimensions,
-        0.5,
-      ),
-    )
-  }, [dimensions, session, viewState])
+
+    sessionIdRef.current = sessionId
+    const nextViewState =
+      props.initialViewState ??
+      getDefaultInitialViewState(session.loader, dimensions, 0.5)
+    setViewState(nextViewState)
+    onViewStateChangeRef.current(nextViewState)
+  }, [dimensions, props.initialViewState, session, viewState])
 
   const hasImage = session !== null
   const layerConfig = {
@@ -141,8 +150,11 @@ export function MinimalVivViewer(props: {
           },
         ]}
         onViewStateChange={({ viewState }) => {
-          if (session) setViewState(viewState)
+          if (!session) return
+          setViewState(viewState)
+          onViewStateChangeRef.current(viewState)
         }}
+        deckProps={{ id: `minimal-deck-${props.paneId}` }}
         // @ts-expect-error VivViewer accepts useDevicePixels but omits it from its .d.ts
         useDevicePixels={false}
       />

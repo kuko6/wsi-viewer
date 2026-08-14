@@ -1,16 +1,9 @@
 import { useRef } from 'react'
 import type { ImageSource } from '../../lib/loaders'
-import type { ImageSession } from '../model/imageSession'
+import type { MinimalPaneState } from '../model/paneState'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { ChannelPanel } from './ChannelPanel'
 import { MinimalVivViewer } from './MinimalVivViewer'
-
-export type MinimalPaneState = {
-  id: string
-  session: ImageSession | null
-  loading: boolean
-  error: string | null
-}
 
 export function MinimalPane(props: {
   pane: MinimalPaneState
@@ -19,6 +12,7 @@ export function MinimalPane(props: {
   onOpenSource: (source: ImageSource) => void
   onCloseImage: () => void
   onDismissError: () => void
+  onViewStateChange: (viewState: object) => void
 }) {
   const { pane } = props
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -45,11 +39,14 @@ export function MinimalPane(props: {
     >
       <main className="minimal-stage">
         <MinimalVivViewer
+          paneId={pane.id}
           session={pane.session}
+          initialViewState={pane.initialViewState}
           selections={channels.activeSelections}
           colors={channels.activeColors}
           contrastLimits={channels.activeContrastLimits}
           channelsVisible={channels.activeVisible}
+          onViewStateChange={props.onViewStateChange}
         />
         <header className="minimal-toolbar">
           <button

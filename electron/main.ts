@@ -710,6 +710,34 @@ function buildMenu() {
         isMac ? { role: "close" } : { role: "quit" },
       ],
     });
+    template.push({
+      label: "Pane",
+      submenu: [
+        {
+          label: "Split Right",
+          accelerator: "CmdOrCtrl+\\",
+          click: () => win?.webContents.send("menu:split-right"),
+        },
+        {
+          label: "Split Below",
+          accelerator: "CmdOrCtrl+Shift+\\",
+          click: () => win?.webContents.send("menu:split-below"),
+        },
+        {
+          label: "Mirror to New Pane",
+          accelerator: "CmdOrCtrl+Shift+M",
+          enabled: menuState.canMirror,
+          click: () => win?.webContents.send("menu:mirror"),
+        },
+        { type: "separator" },
+        {
+          label: "Close Pane",
+          accelerator: "CmdOrCtrl+Shift+W",
+          enabled: menuState.canClosePane,
+          click: () => win?.webContents.send("menu:close-pane"),
+        },
+      ],
+    });
     template.push({ role: "windowMenu" });
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
     return;

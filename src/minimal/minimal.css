@@ -20,10 +20,40 @@ input {
 }
 
 .minimal-app {
-  display: flex;
+  position: relative;
   width: 100vw;
   height: 100vh;
+  overflow: hidden;
   background: #09090b;
+}
+
+.minimal-pane-position,
+.minimal-pane-divider-position {
+  position: absolute;
+  overflow: hidden;
+}
+
+.minimal-pane-position.parked {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.minimal-pane-position.closing {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.minimal-app.multiple .minimal-pane-position.active::after {
+  position: absolute;
+  z-index: 40;
+  inset: 0;
+  border: 1px solid rgba(74, 222, 128, 0.58);
+  content: '';
+  pointer-events: none;
+}
+
+.minimal-pane-divider-position {
+  z-index: 50;
 }
 
 .minimal-pane {
@@ -45,12 +75,65 @@ input {
   inset: 0;
 }
 
-.minimal-viewer canvas#deckgl-overlay {
+.minimal-viewer canvas {
   cursor: grab !important;
 }
 
-.minimal-viewer canvas#deckgl-overlay:active {
+.minimal-viewer canvas:active {
   cursor: grabbing !important;
+}
+
+.minimal-pane-divider {
+  position: relative;
+  z-index: 50;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.minimal-pane-divider.row {
+  cursor: col-resize;
+}
+
+.minimal-pane-divider.column {
+  cursor: row-resize;
+}
+
+.minimal-pane-divider::before {
+  position: absolute;
+  background: #27272a;
+  content: '';
+  transition: background 0.1s, width 0.1s, height 0.1s;
+}
+
+.minimal-pane-divider.row::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+}
+
+.minimal-pane-divider.column::before {
+  right: 0;
+  bottom: 50%;
+  left: 0;
+  height: 1px;
+  transform: translateY(0.5px);
+}
+
+.minimal-pane-divider.row:hover::before,
+.minimal-pane-divider.row:active::before {
+  width: 2px;
+  background: #4ade80;
+  transform: translateX(-1px);
+}
+
+.minimal-pane-divider.column:hover::before,
+.minimal-pane-divider.column:active::before {
+  height: 2px;
+  background: #4ade80;
+  transform: translateY(1px);
 }
 
 .minimal-toolbar {
@@ -168,7 +251,7 @@ input {
 
 .minimal-channel-panel {
   display: flex;
-  width: 300px;
+  width: min(300px, 45%);
   flex: none;
   flex-direction: column;
   border-left: 1px solid #27272a;

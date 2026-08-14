@@ -1,201 +1,145 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-import type { ImageSource } from '../../lib/loaders'
-import { releaseLocalResource } from '../../lib/localResources'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  openImageSession,
-  type ImageSession,
-} from '../model/imageSession'
-import { ImageSessionRegistry } from '../model/imageSessionRegistry'
-import { afterViewerDiff } from '../model/retireSession'
+  paneIdsInLayout,
+  removePaneFromLayout,
+  replacePaneWithSplit,
+  resetLayoutSizes,
+  resizeLayoutSplit,
+  type LayoutDirection,
+  type LayoutNode,
+} from '../../lib/paneLayout'
+import { useMinimalPanePool } from '../useMinimalPanePool'
 import {
   reportMinimalMenuState,
   subscribeMinimalMenu,
 } from '../nativeMenu'
-import { MinimalPane, type MinimalPaneState } from './MinimalPane'
-
-type PaneRuntime = {
-  generation: number
-  session: ImageSession | null
-  retirement: Promise<void> | null
-  alive: boolean
-}
-
-function createPane(): MinimalPaneState {
-  return {
-    id: crypto.randomUUID(),
-    session: null,
-    loading: false,
-    error: null,
-  }
-}
-
-function createPaneRuntime(): PaneRuntime {
-  return {
-    generation: 0,
-    session: null,
-    retirement: null,
-    alive: true,
-  }
-}
-
-function releaseUnusedSource(source: ImageSource) {
-  // A native menu registration already exists before loadImage receives it.
-  // If its target pane disappeared first, no loader will own the capability.
-  if (!(source instanceof File)) releaseLocalResource(source.id)
-}
-
-async function waitForPaneRetirement(runtime: PaneRuntime) {
-  while (runtime.retirement) await runtime.retirement
-}
+import { MinimalPaneLayout } from './MinimalPaneLayout'
 
 export function MinimalWorkspace() {
-  const [panes, setPanes] = useState<MinimalPaneState[]>(() => [createPane()])
-  const panesRef = useRef(panes)
-  const [activePaneId, setActivePaneId] = useState(panes[0].id)
-  const activePaneIdRef = useRef(activePaneId)
-
-  const runtimesRef = useRef<Map<string, PaneRuntime> | null>(null)
-  if (!runtimesRef.current) {
-    runtimesRef.current = new Map([[panes[0].id, createPaneRuntime()]])
-  }
-  const registryRef = useRef<ImageSessionRegistry | null>(null)
-  if (!registryRef.current) registryRef.current = new ImageSessionRegistry()
-  const registry = registryRef.current
-
-  const activatePane = useCallback((paneId: string) => {
-    activePaneIdRef.current = paneId
-    setActivePaneId(paneId)
-  }, [])
-
-  const updatePane = useCallback(
-    (paneId: string, patch: Partial<Omit<MinimalPaneState, 'id'>>) => {
-      const index = panesRef.current.findIndex((pane) => pane.id === paneId)
-      if (index < 0) return
-      const current = panesRef.current[index]
-      const nextPane = { ...current, ...patch }
-      if (
-        current.session === nextPane.session &&
-        current.loading === nextPane.loading &&
-        current.error === nextPane.error
-      ) {
-        return
-      }
-      const next = [...panesRef.current]
-      next[index] = nextPane
-      panesRef.current = next
-      setPanes(next)
-    },
+  const layoutRef = useRef<LayoutNode | null>(null)
+  const isPaneVisible = useCallback(
+    (paneId: string) =>
+      layoutRef.current
+        ? paneIdsInLayout(layoutRef.current).includes(paneId)
+        : true,
     [],
   )
+  const {
+    panes,
+    canUsePane,
+    provisionEmptyPane,
+    mirrorPane: mirrorPaneSession,
+    openSource,
+    closeImage,
+    beginPaneClose,
+    finishPaneClose,
+    cancelPaneClose,
+    dismissError,
+    recordViewState,
+  } = useMinimalPanePool(isPaneVisible)
+  const [layout, setLayout] = useState<LayoutNode>(() => ({
+    type: 'pane',
+    paneId: panes[0].id,
+  }))
+  if (!layoutRef.current) layoutRef.current = layout
+  const [activePaneId, setActivePaneId] = useState(panes[0].id)
+  const activePaneIdRef = useRef(activePaneId)
+  const closingPaneIdsRef = useRef(new Set<string>())
 
-  const commitPaneSession = useCallback(
-    (paneId: string, runtime: PaneRuntime, session: ImageSession | null) => {
-      runtime.session = session
-      updatePane(paneId, { session })
+  const commitLayout = useCallback((next: LayoutNode) => {
+    layoutRef.current = next
+    setLayout(next)
+  }, [])
+
+  const activatePane = useCallback(
+    (paneId: string) => {
+      if (!canUsePane(paneId)) return
+      activePaneIdRef.current = paneId
+      setActivePaneId(paneId)
     },
-    [updatePane],
+    [canUsePane],
   )
 
-  const retireCurrentSession = useCallback(
-    (
-      paneId: string,
-      runtime: PaneRuntime,
-      outgoing: ImageSession,
-    ): Promise<void> => {
-      // Commit blank synchronously before starting the frame barrier. This is
-      // the lifecycle boundary deck needs in order to finalize the old tile
-      // layer without destroying the pane's long-lived WebGL context.
-      flushSync(() => commitPaneSession(paneId, runtime, null))
-
-      const retirement = afterViewerDiff()
-        .then(() => registry.release(outgoing, paneId))
-        .finally(() => {
-          if (runtime.retirement === retirement) {
-            runtime.retirement = null
-          }
-        })
-      runtime.retirement = retirement
-      return retirement
+  const splitPane = useCallback(
+    (paneId: string, direction: LayoutDirection) => {
+      if (!canUsePane(paneId) || !layoutRef.current) return
+      const newPaneId = provisionEmptyPane()
+      commitLayout(
+        replacePaneWithSplit(
+          layoutRef.current,
+          paneId,
+          [newPaneId],
+          direction,
+          crypto.randomUUID(),
+        ),
+      )
+      activatePane(newPaneId)
     },
-    [commitPaneSession, registry],
+    [activatePane, canUsePane, commitLayout, provisionEmptyPane],
   )
 
-  const closeImage = useCallback(
+  const mirrorPane = useCallback(
+    (paneId: string) => {
+      if (!layoutRef.current) return
+      const newPaneId = mirrorPaneSession(paneId)
+      if (!newPaneId) return
+      commitLayout(
+        replacePaneWithSplit(
+          layoutRef.current,
+          paneId,
+          [newPaneId],
+          'row',
+          crypto.randomUUID(),
+        ),
+      )
+      activatePane(newPaneId)
+    },
+    [activatePane, commitLayout, mirrorPaneSession],
+  )
+
+  const closePane = useCallback(
     async (paneId: string) => {
-      const runtime = runtimesRef.current?.get(paneId)
-      if (!runtime || !runtime.alive) return
-      const generation = ++runtime.generation
-      updatePane(paneId, { loading: false })
+      if (!layoutRef.current || !canUsePane(paneId)) return
+      const closingPaneIds = closingPaneIdsRef.current
+      const visiblePaneIds = paneIdsInLayout(layoutRef.current)
+      if (visiblePaneIds.length - closingPaneIds.size <= 1) return
+      closingPaneIds.add(paneId)
 
-      await waitForPaneRetirement(runtime)
-      if (!runtime.alive || runtime.generation !== generation) return
-      const outgoing = runtime.session
-      if (outgoing) {
-        await retireCurrentSession(paneId, runtime, outgoing)
-      }
-    },
-    [retireCurrentSession, updatePane],
-  )
-
-  const openSource = useCallback(
-    async (paneId: string, source: ImageSource) => {
-      const runtime = runtimesRef.current?.get(paneId)
-      if (!runtime || !runtime.alive) {
-        releaseUnusedSource(source)
-        return
+      const closing = beginPaneClose(paneId)
+      if (activePaneIdRef.current === paneId) {
+        const paneIndex = visiblePaneIds.indexOf(paneId)
+        const fallback =
+          visiblePaneIds
+            .slice(paneIndex + 1)
+            .find((id) => !closingPaneIds.has(id)) ??
+          [...visiblePaneIds]
+            .slice(0, paneIndex)
+            .reverse()
+            .find((id) => !closingPaneIds.has(id))
+        if (fallback) activatePane(fallback)
       }
 
-      const generation = ++runtime.generation
-      updatePane(paneId, { loading: true, error: null })
-      let incoming: ImageSession | null = null
+      let parked = false
       try {
-        incoming = await openImageSession(source)
-        if (!runtime.alive || runtime.generation !== generation) {
-          registry.disposeUnowned(incoming)
-          incoming = null
-          return
-        }
-
-        // A close or older replacement may already have committed blank. A
-        // newer image must not overtake that pane's two-frame deck diff.
-        await waitForPaneRetirement(runtime)
-        if (!runtime.alive || runtime.generation !== generation) {
-          registry.disposeUnowned(incoming)
-          incoming = null
-          return
-        }
-
-        const outgoing = runtime.session
-        if (outgoing) {
-          await retireCurrentSession(paneId, runtime, outgoing)
-        }
-        if (!runtime.alive || runtime.generation !== generation) {
-          registry.disposeUnowned(incoming)
-          incoming = null
-          return
-        }
-
-        registry.acquire(incoming, paneId)
-        commitPaneSession(paneId, runtime, incoming)
-        incoming = null
-      } catch (caught) {
-        if (incoming) registry.disposeUnowned(incoming)
-        if (runtime.alive && runtime.generation === generation) {
-          updatePane(paneId, {
-            error:
-              caught instanceof Error
-                ? caught.message
-                : 'Unable to open the image',
-          })
-        }
+        if (!(await closing) || !layoutRef.current) return
+        const nextLayout = removePaneFromLayout(layoutRef.current, paneId)
+        if (!nextLayout) return
+        commitLayout(resetLayoutSizes(nextLayout))
+        finishPaneClose(paneId)
+        parked = true
       } finally {
-        if (runtime.alive && runtime.generation === generation) {
-          updatePane(paneId, { loading: false })
-        }
+        closingPaneIds.delete(paneId)
+        if (!parked) cancelPaneClose(paneId)
       }
     },
-    [commitPaneSession, registry, retireCurrentSession, updatePane],
+    [
+      activatePane,
+      beginPaneClose,
+      cancelPaneClose,
+      canUsePane,
+      commitLayout,
+      finishPaneClose,
+    ],
   )
 
   useEffect(() => {
@@ -206,49 +150,56 @@ export function MinimalWorkspace() {
       closeImage: () => {
         void closeImage(activePaneIdRef.current)
       },
+      splitRight: () => splitPane(activePaneIdRef.current, 'row'),
+      splitBelow: () => splitPane(activePaneIdRef.current, 'column'),
+      mirror: () => mirrorPane(activePaneIdRef.current),
+      closePane: () => void closePane(activePaneIdRef.current),
     })
-  }, [closeImage, openSource])
+  }, [closeImage, closePane, mirrorPane, openSource, splitPane])
 
+  const visiblePaneIds = useMemo(() => paneIdsInLayout(layout), [layout])
   const activePane = panes.find((pane) => pane.id === activePaneId)
+  const availablePaneCount = visiblePaneIds.filter(
+    (paneId) =>
+      !panes.find((pane) => pane.id === paneId)?.closing,
+  ).length
   useEffect(() => {
-    reportMinimalMenuState(activePane?.session != null)
-  }, [activePane?.session])
-
-  useEffect(() => {
-    const runtimes = runtimesRef.current
-    return () => {
-      if (!runtimes) return
-      const existingRetirements: Promise<void>[] = []
-      for (const runtime of runtimes.values()) {
-        runtime.alive = false
-        runtime.generation += 1
-        if (runtime.retirement) {
-          existingRetirements.push(runtime.retirement)
-        }
-        runtime.session = null
-      }
-
-      // Let every mounted viewer finalize first. Any load resolving after this
-      // point sees alive=false and disposes its unowned result directly.
-      void Promise.all([afterViewerDiff(), ...existingRetirements]).then(() =>
-        registry.disposeAll(),
-      )
-    }
-  }, [registry])
+    const hasImage = activePane?.session != null && !activePane.closing
+    reportMinimalMenuState({
+      hasImage,
+      canMirror: hasImage,
+      canClosePane: availablePaneCount > 1,
+    })
+  }, [activePane?.closing, activePane?.session, availablePaneCount])
 
   return (
-    <div className="minimal-app">
-      {panes.map((pane) => (
-        <MinimalPane
-          key={pane.id}
-          pane={pane}
-          active={pane.id === activePaneId}
-          onActivate={() => activatePane(pane.id)}
-          onOpenSource={(source) => void openSource(pane.id, source)}
-          onCloseImage={() => void closeImage(pane.id)}
-          onDismissError={() => updatePane(pane.id, { error: null })}
-        />
-      ))}
-    </div>
+    <MinimalPaneLayout
+      panes={panes}
+      layout={layout}
+      activePaneId={activePaneId}
+      onActivate={activatePane}
+      onOpenSource={(paneId, source) => {
+        void openSource(paneId, source)
+      }}
+      onCloseImage={(paneId) => void closeImage(paneId)}
+      onDismissError={dismissError}
+      onViewStateChange={recordViewState}
+      onResize={(splitId, dividerIndex, deltaRatio) => {
+        if (!layoutRef.current) return
+        commitLayout(
+          resizeLayoutSplit(
+            layoutRef.current,
+            splitId,
+            dividerIndex,
+            deltaRatio,
+          ),
+        )
+      }}
+      onResetSizes={() => {
+        if (layoutRef.current) {
+          commitLayout(resetLayoutSizes(layoutRef.current))
+        }
+      }}
+    />
   )
 }
