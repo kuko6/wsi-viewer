@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ImageSource } from '../../lib/loaders'
 import {
   paneIdsInLayout,
   movePaneToEdge,
@@ -32,6 +33,8 @@ export function MinimalWorkspace() {
     panes,
     canUsePane,
     provisionEmptyPane,
+    provisionEmptyPanes,
+    discardSources,
     mirrorPane: mirrorPaneSession,
     openSource,
     closeImage,
@@ -41,7 +44,7 @@ export function MinimalWorkspace() {
     dismissError,
     registerViewportController,
     recordViewState,
-    matchVisiblePanesZoomTo,
+    matchVisiblePanesViewTo,
   } = useMinimalPanePool(isPaneVisible)
   const [layout, setLayout] = useState<LayoutNode>(() => ({
     type: 'pane',
@@ -112,6 +115,48 @@ export function MinimalWorkspace() {
       activatePane(newPaneId)
     },
     [activatePane, commitLayout, mirrorPaneSession],
+  )
+
+  const openSources = useCallback(
+    (originPaneId: string, sources: readonly ImageSource[]) => {
+      if (sources.length === 0) return
+      const current = layoutRef.current
+      if (
+        !current ||
+        !paneIdsInLayout(current).includes(originPaneId) ||
+        !canUsePane(originPaneId)
+      ) {
+        discardSources(sources)
+        return
+      }
+
+      const newPaneIds = provisionEmptyPanes(sources.length - 1)
+      if (newPaneIds.length > 0) {
+        commitLayout(
+          replacePaneWithSplit(
+            current,
+            originPaneId,
+            newPaneIds,
+            'row',
+            crypto.randomUUID(),
+          ),
+        )
+      }
+
+      // The layout is committed before these calls because openSource rejects
+      // and releases registrations for pane IDs that are not visible yet.
+      const targetPaneIds = [originPaneId, ...newPaneIds]
+      sources.forEach((source, index) => {
+        void openSource(targetPaneIds[index], source)
+      })
+    },
+    [
+      canUsePane,
+      commitLayout,
+      discardSources,
+      openSource,
+      provisionEmptyPanes,
+    ],
   )
 
   const movePane = useCallback(
@@ -193,8 +238,8 @@ export function MinimalWorkspace() {
 
   useEffect(() => {
     return subscribeMinimalMenu({
-      openImage: (source) => {
-        void openSource(activePaneIdRef.current, source)
+      openImages: (sources) => {
+        openSources(activePaneIdRef.current, sources)
       },
       closeImage: () => {
         void closeImage(activePaneIdRef.current)
@@ -203,7 +248,7 @@ export function MinimalWorkspace() {
       splitBelow: () => splitPane(activePaneIdRef.current, 'column'),
       mirror: () => mirrorPane(activePaneIdRef.current),
       setAnchor: () => setAnchorPaneId(activePaneIdRef.current),
-      matchToAnchor: () => matchVisiblePanesZoomTo(anchorPaneId),
+      matchToAnchor: () => matchVisiblePanesViewTo(anchorPaneId),
       toggleSync: () => setSynchronized((current) => !current),
       closePane: () => void closePane(activePaneIdRef.current),
     })
@@ -211,9 +256,9 @@ export function MinimalWorkspace() {
     anchorPaneId,
     closeImage,
     closePane,
-    matchVisiblePanesZoomTo,
+    matchVisiblePanesViewTo,
     mirrorPane,
-    openSource,
+    openSources,
     splitPane,
   ])
 
@@ -293,8 +338,8 @@ export function MinimalWorkspace() {
   )
 
   const matchToAnchor = useCallback(() => {
-    if (canLink) matchVisiblePanesZoomTo(anchorPaneId)
-  }, [anchorPaneId, canLink, matchVisiblePanesZoomTo])
+    if (canLink) matchVisiblePanesViewTo(anchorPaneId)
+  }, [anchorPaneId, canLink, matchVisiblePanesViewTo])
 
   const handleViewStateChange = useCallback(
     (paneId: string, viewState: object) => {
@@ -309,9 +354,7 @@ export function MinimalWorkspace() {
       layout={layout}
       activePaneId={activePaneId}
       onActivate={activatePane}
-      onOpenSource={(paneId, source) => {
-        void openSource(paneId, source)
-      }}
+      onOpenSources={openSources}
       onCloseImage={(paneId) => void closeImage(paneId)}
       openTool={openTool}
       onOpenToolChange={setOpenTool}

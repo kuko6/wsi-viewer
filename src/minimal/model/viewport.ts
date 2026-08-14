@@ -35,12 +35,13 @@ export function cloneViewState(viewState: object): object {
   }
 }
 
-export function matchViewStateZoom(
+export function matchViewStatePositionAndZoom(
   viewState: object,
   sourceViewState: object,
 ): object {
   return {
     ...asRecord(viewState),
+    target: targetOf(sourceViewState),
     zoom: zoomOf(sourceViewState),
   }
 }

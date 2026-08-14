@@ -1,7 +1,7 @@
 import type { LocalResourceRegistration } from '../lib/localResources'
 
 type MinimalMenuHandlers = {
-  openImage: (source: LocalResourceRegistration) => void
+  openImages: (sources: LocalResourceRegistration[]) => void
   closeImage: () => void
   splitRight: () => void
   splitBelow: () => void
@@ -29,7 +29,11 @@ export function subscribeMinimalMenu(
 
   const offOpen = ipcRenderer.on(
     'menu:open-image',
-    (source: LocalResourceRegistration) => handlers.openImage(source),
+    (source: LocalResourceRegistration) => handlers.openImages([source]),
+  )
+  const offOpenImages = ipcRenderer.on(
+    'menu:open-images',
+    (sources: LocalResourceRegistration[]) => handlers.openImages(sources),
   )
   const offClose = ipcRenderer.on(
     'menu:close-image',
@@ -65,6 +69,7 @@ export function subscribeMinimalMenu(
   )
   return () => {
     offOpen()
+    offOpenImages()
     offClose()
     offSplitRight()
     offSplitBelow()

@@ -566,6 +566,38 @@ async function pickAndSend(channel: string, filters: Electron.FileFilter[]) {
   target.send(channel, registration);
 }
 
+async function pickImagesAndSend() {
+  if (!win) return;
+  const target = win.webContents;
+  const result = await dialog.showOpenDialog(win, {
+    properties: ["openFile", "multiSelections"],
+    filters: IMAGE_FILTERS,
+  });
+  if (result.canceled || result.filePaths.length === 0) return;
+
+  const registrations: LocalResourceRegistration[] = [];
+  try {
+    // Register sequentially so a later failure can deterministically release
+    // every capability that was already created for this selection.
+    for (const filePath of result.filePaths) {
+      registrations.push(await registerLocalResource(filePath, target.id));
+    }
+  } catch (error) {
+    for (const registration of registrations) {
+      releaseLocalResource(registration.id, target.id);
+    }
+    throw error;
+  }
+
+  if (target.isDestroyed()) {
+    for (const registration of registrations) {
+      releaseLocalResource(registration.id, target.id);
+    }
+    return;
+  }
+  target.send("menu:open-images", registrations);
+}
+
 async function requestImageType(type: "uint8" | "uint16") {
   if (!win) return;
   let scope: "active" | "all" = "active";
@@ -695,7 +727,7 @@ function buildMenu() {
         {
           label: "Open Image…",
           accelerator: "CmdOrCtrl+O",
-          click: () => pickAndSend("menu:open-image", IMAGE_FILTERS),
+          click: () => pickImagesAndSend(),
         },
         {
           label: "Open OME-Zarr Dataset…",
@@ -734,13 +766,13 @@ function buildMenu() {
         { type: "separator" },
         {
           label: menuState.activeIsAnchor
-            ? "Active Pane Is Zoom Anchor"
-            : "Set Active Pane as Zoom Anchor",
+            ? "Active Pane Is View Anchor"
+            : "Set Active Pane as View Anchor",
           enabled: menuState.hasImage && !menuState.activeIsAnchor,
           click: () => win?.webContents.send("menu:set-sync-anchor"),
         },
         {
-          label: "Match Zoom to Anchor",
+          label: "Match View to Anchor",
           enabled: menuState.canLink,
           click: () => win?.webContents.send("menu:match-to-anchor"),
         },

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
@@ -7,6 +7,7 @@ import type { MinimalViewportController } from '../model/viewport'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { MinimalVivViewer } from './MinimalVivViewer'
+import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
 import {
   MinimalViewerChrome,
   type MinimalViewerTool,
@@ -16,7 +17,7 @@ export function MinimalPane(props: {
   pane: MinimalPaneState
   active: boolean
   onActivate: () => void
-  onOpenSource: (source: ImageSource) => void
+  onOpenSources: (sources: ImageSource[]) => void
   onCloseImage: () => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
@@ -41,7 +42,12 @@ export function MinimalPane(props: {
   onViewStateChange: (viewState: object) => void
 }) {
   const { pane } = props
+  const paneRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [contextMenuPoint, setContextMenuPoint] = useState<{
+    x: number
+    y: number
+  } | null>(null)
   const channels = useMinimalChannels(pane.session)
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
@@ -49,14 +55,50 @@ export function MinimalPane(props: {
   })
 
   const openFiles = (files: FileList | File[]) => {
-    const file = files[0]
-    if (file) props.onOpenSource(file)
+    const selected = Array.from(files)
+    if (selected.length > 0) props.onOpenSources(selected)
+  }
+
+  const closeContextMenu = useCallback((restoreFocus = false) => {
+    setContextMenuPoint(null)
+    if (restoreFocus) {
+      requestAnimationFrame(() => paneRef.current?.focus())
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!props.active || pane.closing) setContextMenuPoint(null)
+  }, [pane.closing, props.active])
+
+  const openContextMenu = (x: number, y: number) => {
+    props.onActivate()
+    // Avoid showing two copies of the same pane options. The sticky Channels
+    // drawer is deliberately left open and keeps following the active pane.
+    if (props.openTool === 'pane') props.onOpenToolChange(null)
+    setContextMenuPoint({ x, y })
   }
 
   return (
     <section
+      ref={paneRef}
       className={`minimal-pane${props.active ? ' active' : ''}`}
+      tabIndex={-1}
       onPointerDown={props.onActivate}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        openContextMenu(event.clientX, event.clientY)
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'ContextMenu' &&
+          !(event.shiftKey && event.key === 'F10')
+        ) {
+          return
+        }
+        event.preventDefault()
+        const rect = event.currentTarget.getBoundingClientRect()
+        openContextMenu(rect.left + 24, rect.top + 40)
+      }}
       onDragOver={(event) => {
         if (paneDrag.onPaneDragOver(event)) return
         event.preventDefault()
@@ -116,6 +158,7 @@ export function MinimalPane(props: {
           className="minimal-file-input"
           type="file"
           accept=".tif,.tiff,.ome.tif,.ome.tiff,.png,.jpg,.jpeg,.svs,.ndpi,.mrxs,.scn,.bif,.czi,.dcm"
+          multiple
           onChange={(event) => {
             if (event.currentTarget.files) {
               openFiles(event.currentTarget.files)
@@ -131,7 +174,7 @@ export function MinimalPane(props: {
           >
             <IconFolderOpen aria-hidden="true" size={22} stroke={1.5} />
             <strong>Open a microscopy image</strong>
-            <span>Choose a file or drop it here</span>
+            <span>Choose one or more files, or drop them here</span>
           </button>
         )}
         {pane.error && (
@@ -167,6 +210,27 @@ export function MinimalPane(props: {
           onToggleSynchronized={props.onToggleSynchronized}
           onClosePane={props.onClosePane}
         />
+        {contextMenuPoint && (
+          <MinimalPaneContextMenu
+            point={contextMenuPoint}
+            loading={pane.loading}
+            hasImage={pane.session !== null}
+            isAnchor={props.isAnchor}
+            canLink={props.canLink}
+            synchronized={props.synchronized}
+            canClosePane={props.canClosePane}
+            onClose={closeContextMenu}
+            onOpenImage={() => fileInputRef.current?.click()}
+            onCloseImage={props.onCloseImage}
+            onSplitRight={props.onSplitRight}
+            onSplitBelow={props.onSplitBelow}
+            onMirror={props.onMirror}
+            onSetAnchor={props.onSetAnchor}
+            onMatchToAnchor={props.onMatchToAnchor}
+            onToggleSynchronized={props.onToggleSynchronized}
+            onClosePane={props.onClosePane}
+          />
+        )}
       </main>
     </section>
   )

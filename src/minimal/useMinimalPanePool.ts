@@ -13,7 +13,7 @@ import {
   applyViewStateDelta,
   cloneViewState,
   isZeroViewStateDelta,
-  matchViewStateZoom,
+  matchViewStatePositionAndZoom,
   viewStateDelta,
   type MinimalViewportController,
 } from './model/viewport'
@@ -147,12 +147,19 @@ export function useMinimalPanePool(
     [isPaneVisible, runtimes],
   )
 
-  const provisionEmptyPane = useCallback(() => {
+  const provisionEmptyPanes = useCallback((count: number): string[] => {
+    const requestedCount = Math.max(0, Math.floor(count))
+    if (requestedCount === 0) return []
+
     // Luma 9.2 leaves canvas observers connected after a full Deck teardown.
     // Closed panes therefore stay mounted offscreen and are reused here. The
     // number of WebGL contexts is bounded by the concurrent-pane high-water
     // mark instead of growing with every split/close cycle.
-    for (const pane of panesRef.current) {
+    const paneIds: string[] = []
+    const nextPanes = [...panesRef.current]
+    for (let index = 0; index < panesRef.current.length; index += 1) {
+      if (paneIds.length === requestedCount) break
+      const pane = panesRef.current[index]
       if (isPaneVisible(pane.id)) continue
       const runtime = runtimes.get(pane.id)
       if (
@@ -166,21 +173,35 @@ export function useMinimalPanePool(
       }
       runtime.generation += 1
       runtime.viewState = null
-      updatePane(pane.id, {
+      nextPanes[index] = {
+        ...pane,
         session: null,
         initialViewState: null,
         loading: false,
         error: null,
         closing: false,
-      })
-      return pane.id
+      }
+      paneIds.push(pane.id)
     }
 
-    const pane = createPane()
-    runtimes.set(pane.id, createPaneRuntime())
-    commitPanes([...panesRef.current, pane])
-    return pane.id
-  }, [commitPanes, isPaneVisible, runtimes, updatePane])
+    while (paneIds.length < requestedCount) {
+      const pane = createPane()
+      runtimes.set(pane.id, createPaneRuntime())
+      nextPanes.push(pane)
+      paneIds.push(pane.id)
+    }
+    commitPanes(nextPanes)
+    return paneIds
+  }, [commitPanes, isPaneVisible, runtimes])
+
+  const provisionEmptyPane = useCallback(
+    () => provisionEmptyPanes(1)[0],
+    [provisionEmptyPanes],
+  )
+
+  const discardSources = useCallback((sources: readonly ImageSource[]) => {
+    for (const source of sources) releaseUnusedSource(source)
+  }, [])
 
   const mirrorPane = useCallback(
     (sourcePaneId: string): string | null => {
@@ -413,7 +434,7 @@ export function useMinimalPanePool(
     [isPaneVisible, runtimes],
   )
 
-  const matchVisiblePanesZoomTo = useCallback(
+  const matchVisiblePanesViewTo = useCallback(
     (sourcePaneId: string) => {
       const sourceRuntime = runtimes.get(sourcePaneId)
       if (
@@ -437,7 +458,7 @@ export function useMinimalPanePool(
           continue
         }
         if (!targetRuntime.viewState) continue
-        const nextViewState = matchViewStateZoom(
+        const nextViewState = matchViewStatePositionAndZoom(
           targetRuntime.viewState,
           sourceRuntime.viewState,
         )
@@ -474,6 +495,8 @@ export function useMinimalPanePool(
     panes,
     canUsePane,
     provisionEmptyPane,
+    provisionEmptyPanes,
+    discardSources,
     mirrorPane,
     openSource,
     closeImage,
@@ -483,6 +506,6 @@ export function useMinimalPanePool(
     dismissError,
     registerViewportController,
     recordViewState,
-    matchVisiblePanesZoomTo,
+    matchVisiblePanesViewTo,
   }
 }

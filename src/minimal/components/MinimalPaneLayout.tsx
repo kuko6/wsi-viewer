@@ -59,7 +59,7 @@ export function MinimalPaneLayout(props: {
   layout: LayoutNode
   activePaneId: string
   onActivate: (paneId: string) => void
-  onOpenSource: (paneId: string, source: ImageSource) => void
+  onOpenSources: (paneId: string, sources: ImageSource[]) => void
   onCloseImage: (paneId: string) => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
@@ -172,7 +172,9 @@ export function MinimalPaneLayout(props: {
               pane={pane}
               active={!parked && pane.id === props.activePaneId}
               onActivate={() => props.onActivate(pane.id)}
-              onOpenSource={(source) => props.onOpenSource(pane.id, source)}
+              onOpenSources={(sources) =>
+                props.onOpenSources(pane.id, sources)
+              }
               onCloseImage={() => props.onCloseImage(pane.id)}
               openTool={props.openTool}
               onOpenToolChange={props.onOpenToolChange}

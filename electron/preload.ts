@@ -19,6 +19,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:morphology',
   'menu:open-channel-histogram',
   'menu:open-image',
+  'menu:open-images',
   'menu:open-image-folder',
   'menu:open-segmentation',
   'menu:open-selected-annotation-channel-histogram',

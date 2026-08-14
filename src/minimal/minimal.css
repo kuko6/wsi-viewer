@@ -64,6 +64,14 @@ button {
   height: 100%;
 }
 
+.minimal-pane:focus {
+  outline: none;
+}
+
+.minimal-pane:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(155, 234, 53, 0.5);
+}
+
 .minimal-stage {
   position: relative;
   flex: 1;
@@ -479,6 +487,39 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: 6px;
 }
 
+.minimal-pane-context-menu {
+  position: fixed;
+  z-index: 1200;
+  width: min(218px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  border: 1px solid var(--minimal-border);
+  border-radius: 8px;
+  color: var(--minimal-text);
+  background: var(--minimal-surface-strong);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  animation: minimal-context-enter 90ms ease-out;
+}
+
+.minimal-pane-actions.context {
+  max-height: calc(100vh - 16px);
+  gap: 1px;
+  padding: 5px;
+}
+
+.minimal-pane-actions.context .minimal-pane-action {
+  min-height: 32px;
+  gap: 10px;
+  padding: 5px 8px;
+  font-size: 0.75rem;
+}
+
+.minimal-pane-actions.context .minimal-action-separator {
+  margin: 3px;
+}
+
 .minimal-pane-action {
   display: flex;
   width: 100%;
@@ -701,6 +742,17 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   }
 }
 
+@keyframes minimal-context-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (max-width: 560px) {
   .minimal-floating-chrome {
     right: 0;
@@ -747,12 +799,17 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-tool-surface {
     animation: none;
   }
+
+  .minimal-pane-context-menu {
+    animation: none;
+  }
 }
 
 @supports not (backdrop-filter: blur(1px)) {
   .minimal-edge-launcher,
   .minimal-edge-reveal,
   .minimal-tool-surface,
+  .minimal-pane-context-menu,
   .minimal-empty-state {
     background: #141416;
   }

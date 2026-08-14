@@ -4,20 +4,13 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconColorFilter,
-  IconCopy,
-  IconFolderOpen,
-  IconLayoutColumns,
-  IconLayoutRows,
   IconLayoutSidebar,
-  IconLink,
-  IconSquareX,
-  IconTarget,
-  IconZoomCheck,
   IconX,
   type IconProps,
 } from '@tabler/icons-react'
 import type { MinimalChannelControls } from '../useMinimalChannels'
 import { ChannelPanel } from './ChannelPanel'
+import { MinimalPaneOptions } from './MinimalPaneOptions'
 
 export type MinimalViewerTool = 'pane' | 'channels' | null
 
@@ -25,37 +18,6 @@ type IconComponent = ComponentType<IconProps>
 
 function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
   return <Icon aria-hidden="true" size={19} stroke={1.6} />
-}
-
-function PaneAction(props: {
-  icon: IconComponent
-  label: string
-  disabled?: boolean
-  destructive?: boolean
-  active?: boolean
-  pressed?: boolean
-  title?: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      className={[
-        'minimal-pane-action',
-        props.destructive ? 'destructive' : '',
-        props.active ? 'active' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      disabled={props.disabled}
-      aria-pressed={props.pressed}
-      title={props.title}
-      onClick={props.onClick}
-    >
-      <ToolIcon icon={props.icon} />
-      <span>{props.label}</span>
-    </button>
-  )
 }
 
 export function MinimalViewerChrome(props: {
@@ -108,10 +70,6 @@ export function MinimalViewerChrome(props: {
     lastTriggerRef.current = trigger
     props.onOpenToolChange(openTool === tool ? null : tool)
   }
-  const runAction = (action: () => void) => {
-    props.onOpenToolChange(null)
-    action()
-  }
   const hasImage = props.sessionId !== null
 
   return createPortal(
@@ -123,6 +81,10 @@ export function MinimalViewerChrome(props: {
       ]
         .filter(Boolean)
         .join(' ')}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
     >
       {!props.toolDockHidden && openTool === 'pane' && (
         <section
@@ -146,73 +108,25 @@ export function MinimalViewerChrome(props: {
               <IconX aria-hidden="true" size={18} stroke={1.6} />
             </button>
           </header>
-          <div className="minimal-pane-actions">
-            <PaneAction
-              icon={IconFolderOpen}
-              label="Open image"
-              disabled={props.loading}
-              onClick={() => runAction(props.onOpenImage)}
-            />
-            <PaneAction
-              icon={IconX}
-              label="Close image"
-              disabled={!hasImage}
-              onClick={() => runAction(props.onCloseImage)}
-            />
-            <div className="minimal-action-separator" />
-            <PaneAction
-              icon={IconLayoutColumns}
-              label="Split right"
-              onClick={() => runAction(props.onSplitRight)}
-            />
-            <PaneAction
-              icon={IconLayoutRows}
-              label="Split below"
-              onClick={() => runAction(props.onSplitBelow)}
-            />
-            <PaneAction
-              icon={IconCopy}
-              label="Mirror pane"
-              disabled={!hasImage}
-              onClick={() => runAction(props.onMirror)}
-            />
-            <div className="minimal-action-separator" />
-            <PaneAction
-              icon={IconTarget}
-              label={
-                props.isAnchor ? 'Zoom anchor' : 'Set as zoom anchor'
-              }
-              disabled={!hasImage}
-              active={props.isAnchor}
-              pressed={props.isAnchor}
-              title="Use this pane as the source for one-shot zoom matching"
-              onClick={() => runAction(props.onSetAnchor)}
-            />
-            <PaneAction
-              icon={IconZoomCheck}
-              label="Match zoom to anchor"
-              disabled={!props.canLink}
-              title="Match the anchor zoom while preserving each pane's center and rotation"
-              onClick={() => runAction(props.onMatchToAnchor)}
-            />
-            <PaneAction
-              icon={IconLink}
-              label="Synchronize movement"
-              disabled={!props.canLink}
-              active={props.synchronized}
-              pressed={props.synchronized}
-              title="Move and zoom panes together while preserving their offsets"
-              onClick={props.onToggleSynchronized}
-            />
-            <div className="minimal-action-separator" />
-            <PaneAction
-              icon={IconSquareX}
-              label="Close pane"
-              disabled={!props.canClosePane}
-              destructive
-              onClick={() => runAction(props.onClosePane)}
-            />
-          </div>
+          <MinimalPaneOptions
+            variant="drawer"
+            loading={props.loading}
+            hasImage={hasImage}
+            isAnchor={props.isAnchor}
+            canLink={props.canLink}
+            synchronized={props.synchronized}
+            canClosePane={props.canClosePane}
+            onRequestClose={() => props.onOpenToolChange(null)}
+            onOpenImage={props.onOpenImage}
+            onCloseImage={props.onCloseImage}
+            onSplitRight={props.onSplitRight}
+            onSplitBelow={props.onSplitBelow}
+            onMirror={props.onMirror}
+            onSetAnchor={props.onSetAnchor}
+            onMatchToAnchor={props.onMatchToAnchor}
+            onToggleSynchronized={props.onToggleSynchronized}
+            onClosePane={props.onClosePane}
+          />
         </section>
       )}
 
