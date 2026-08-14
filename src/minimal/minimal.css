@@ -733,6 +733,28 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   cursor: pointer;
 }
 
+.minimal-workspace-notice {
+  position: fixed;
+  z-index: 1400;
+  bottom: 18px;
+  left: 50%;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 8px 11px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 6px;
+  color: #d8d8da;
+  background: rgba(17, 17, 18, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  animation: minimal-notice-enter 120ms ease-out;
+}
+
 @keyframes minimal-surface-enter {
   from {
     opacity: 0;
@@ -750,6 +772,17 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@keyframes minimal-notice-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 3px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
   }
 }
 
@@ -803,6 +836,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-pane-context-menu {
     animation: none;
   }
+
+  .minimal-workspace-notice {
+    animation: none;
+  }
 }
 
 @supports not (backdrop-filter: blur(1px)) {
@@ -810,7 +847,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-edge-reveal,
   .minimal-tool-surface,
   .minimal-pane-context-menu,
-  .minimal-empty-state {
+  .minimal-empty-state,
+  .minimal-workspace-notice {
     background: #141416;
   }
 }

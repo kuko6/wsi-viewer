@@ -21,6 +21,22 @@ export type MinimalMenuState = {
   activeIsAnchor: boolean
 }
 
+let lastReportedMenuState: MinimalMenuState | null = null
+
+function minimalMenuStatesEqual(
+  a: MinimalMenuState,
+  b: MinimalMenuState,
+): boolean {
+  return (
+    a.hasImage === b.hasImage &&
+    a.canMirror === b.canMirror &&
+    a.canClosePane === b.canClosePane &&
+    a.canLink === b.canLink &&
+    a.synchronized === b.synchronized &&
+    a.activeIsAnchor === b.activeIsAnchor
+  )
+}
+
 export function subscribeMinimalMenu(
   handlers: MinimalMenuHandlers,
 ): () => void {
@@ -82,7 +98,20 @@ export function subscribeMinimalMenu(
 }
 
 export function reportMinimalMenuState(state: MinimalMenuState) {
-  window.ipcRenderer?.send('menu:state', {
+  const ipcRenderer = window.ipcRenderer
+  if (!ipcRenderer) return
+  // React can re-run the reporting effect with a fresh object whose content
+  // has not changed. Avoid making main rebuild the native menu in that case;
+  // this becomes especially important once frequently-changing pane tools are
+  // added to the minimal workspace.
+  if (
+    lastReportedMenuState &&
+    minimalMenuStatesEqual(lastReportedMenuState, state)
+  ) {
+    return
+  }
+  lastReportedMenuState = { ...state }
+  ipcRenderer.send('menu:state', {
     surface: 'minimal',
     ...state,
   })

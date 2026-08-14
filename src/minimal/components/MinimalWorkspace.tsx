@@ -20,6 +20,9 @@ import {
 import { MinimalPaneLayout } from './MinimalPaneLayout'
 import type { MinimalViewerTool } from './MinimalViewerChrome'
 
+const MAX_VISIBLE_PANES = 4
+const WORKSPACE_NOTICE_DURATION_MS = 3200
+
 export function MinimalWorkspace() {
   const layoutRef = useRef<LayoutNode | null>(null)
   const isPaneVisible = useCallback(
@@ -56,6 +59,12 @@ export function MinimalWorkspace() {
   const [toolDockHidden, setToolDockHidden] = useState(false)
   const [anchorPaneId, setAnchorPaneId] = useState(panes[0].id)
   const [synchronized, setSynchronized] = useState(false)
+  const [workspaceNotice, setWorkspaceNotice] = useState<{
+    id: number
+    message: string
+  } | null>(null)
+  const noticeIdRef = useRef(0)
+  const noticeTimeoutRef = useRef<number | null>(null)
   const activePaneIdRef = useRef(activePaneId)
   const synchronizedRef = useRef(synchronized)
   synchronizedRef.current = synchronized
@@ -65,6 +74,32 @@ export function MinimalWorkspace() {
     layoutRef.current = next
     setLayout(next)
   }, [])
+
+  const showWorkspaceNotice = useCallback((message: string) => {
+    noticeIdRef.current += 1
+    setWorkspaceNotice({ id: noticeIdRef.current, message })
+    if (noticeTimeoutRef.current !== null) {
+      window.clearTimeout(noticeTimeoutRef.current)
+    }
+    noticeTimeoutRef.current = window.setTimeout(() => {
+      setWorkspaceNotice(null)
+      noticeTimeoutRef.current = null
+    }, WORKSPACE_NOTICE_DURATION_MS)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimeoutRef.current !== null) {
+        window.clearTimeout(noticeTimeoutRef.current)
+      }
+    }
+  }, [])
+
+  const showPaneLimitNotice = useCallback(() => {
+    showWorkspaceNotice(
+      `This workspace supports up to ${MAX_VISIBLE_PANES} panes.`,
+    )
+  }, [showWorkspaceNotice])
 
   const activatePane = useCallback(
     (paneId: string) => {
@@ -82,11 +117,16 @@ export function MinimalWorkspace() {
 
   const splitPane = useCallback(
     (paneId: string, direction: LayoutDirection) => {
-      if (!canUsePane(paneId) || !layoutRef.current) return
+      const current = layoutRef.current
+      if (!canUsePane(paneId) || !current) return
+      if (paneIdsInLayout(current).length >= MAX_VISIBLE_PANES) {
+        showPaneLimitNotice()
+        return
+      }
       const newPaneId = provisionEmptyPane()
       commitLayout(
         replacePaneWithSplit(
-          layoutRef.current,
+          current,
           paneId,
           [newPaneId],
           direction,
@@ -95,17 +135,28 @@ export function MinimalWorkspace() {
       )
       activatePane(newPaneId)
     },
-    [activatePane, canUsePane, commitLayout, provisionEmptyPane],
+    [
+      activatePane,
+      canUsePane,
+      commitLayout,
+      provisionEmptyPane,
+      showPaneLimitNotice,
+    ],
   )
 
   const mirrorPane = useCallback(
     (paneId: string) => {
-      if (!layoutRef.current) return
+      const current = layoutRef.current
+      if (!current || !canUsePane(paneId)) return
+      if (paneIdsInLayout(current).length >= MAX_VISIBLE_PANES) {
+        showPaneLimitNotice()
+        return
+      }
       const newPaneId = mirrorPaneSession(paneId)
       if (!newPaneId) return
       commitLayout(
         replacePaneWithSplit(
-          layoutRef.current,
+          current,
           paneId,
           [newPaneId],
           'row',
@@ -114,7 +165,13 @@ export function MinimalWorkspace() {
       )
       activatePane(newPaneId)
     },
-    [activatePane, commitLayout, mirrorPaneSession],
+    [
+      activatePane,
+      canUsePane,
+      commitLayout,
+      mirrorPaneSession,
+      showPaneLimitNotice,
+    ],
   )
 
   const openSources = useCallback(
@@ -127,10 +184,34 @@ export function MinimalWorkspace() {
         !canUsePane(originPaneId)
       ) {
         discardSources(sources)
+        showWorkspaceNotice(
+          'The target pane is no longer available. No images were opened.',
+        )
         return
       }
 
-      const newPaneIds = provisionEmptyPanes(sources.length - 1)
+      // The first source replaces the origin pane and does not consume an
+      // additional WebGL context. Every further source needs one new visible
+      // pane, so release native registrations beyond the bounded capacity
+      // before any image loading begins.
+      const additionalPaneCapacity = Math.max(
+        0,
+        MAX_VISIBLE_PANES - paneIdsInLayout(current).length,
+      )
+      const acceptedSourceCount = Math.min(
+        sources.length,
+        additionalPaneCapacity + 1,
+      )
+      const acceptedSources = sources.slice(0, acceptedSourceCount)
+      const excessSources = sources.slice(acceptedSourceCount)
+      if (excessSources.length > 0) {
+        discardSources(excessSources)
+        showWorkspaceNotice(
+          `Opening the first ${acceptedSources.length} of ${sources.length} images — the workspace is limited to ${MAX_VISIBLE_PANES} panes.`,
+        )
+      }
+
+      const newPaneIds = provisionEmptyPanes(acceptedSources.length - 1)
       if (newPaneIds.length > 0) {
         commitLayout(
           replacePaneWithSplit(
@@ -146,7 +227,7 @@ export function MinimalWorkspace() {
       // The layout is committed before these calls because openSource rejects
       // and releases registrations for pane IDs that are not visible yet.
       const targetPaneIds = [originPaneId, ...newPaneIds]
-      sources.forEach((source, index) => {
+      acceptedSources.forEach((source, index) => {
         void openSource(targetPaneIds[index], source)
       })
     },
@@ -156,6 +237,7 @@ export function MinimalWorkspace() {
       discardSources,
       openSource,
       provisionEmptyPanes,
+      showWorkspaceNotice,
     ],
   )
 
@@ -274,6 +356,12 @@ export function MinimalWorkspace() {
     (paneId) =>
       !panes.find((pane) => pane.id === paneId)?.closing,
   ).length
+  const synchronizationEligiblePaneCount = visiblePaneIds.filter((paneId) => {
+    const pane = panes.find((candidate) => candidate.id === paneId)
+    return Boolean(
+      pane && !pane.closing && (pane.session != null || pane.loading),
+    )
+  }).length
   useEffect(() => {
     const hasImage = activePane?.session != null && !activePane.closing
     reportMinimalMenuState({
@@ -315,10 +403,14 @@ export function MinimalWorkspace() {
   }, [anchorPaneId, linkablePaneIds, panes, visiblePaneIds])
 
   useEffect(() => {
-    if (availablePaneCount <= 1 && synchronized) {
+    // A replacement briefly blanks its pane for the required two-frame Viv
+    // retirement while `loading` remains true. Treat that pane as eligible so
+    // synchronization survives replacement, but turn it off after a real
+    // image/pane close instead of leaving a checked, disabled command behind.
+    if (synchronizationEligiblePaneCount < 2 && synchronized) {
       setSynchronized(false)
     }
-  }, [availablePaneCount, synchronized])
+  }, [synchronizationEligiblePaneCount, synchronized])
 
   useEffect(() => {
     if (openTool === 'channels' && activePane?.session == null) {
@@ -349,48 +441,61 @@ export function MinimalWorkspace() {
   )
 
   return (
-    <MinimalPaneLayout
-      panes={panes}
-      layout={layout}
-      activePaneId={activePaneId}
-      onActivate={activatePane}
-      onOpenSources={openSources}
-      onCloseImage={(paneId) => void closeImage(paneId)}
-      openTool={openTool}
-      onOpenToolChange={setOpenTool}
-      toolDockHidden={toolDockHidden}
-      onToolDockHiddenChange={setToolDockHidden}
-      anchorPaneId={anchorPaneId}
-      canLink={canLink}
-      synchronized={synchronized}
-      onSplitPane={splitPane}
-      onMirrorPane={mirrorPane}
-      onSetAnchor={setSynchronizationAnchor}
-      onMatchToAnchor={matchToAnchor}
-      onToggleSynchronized={() =>
-        setSynchronized((current) => !current)
-      }
-      onClosePane={(paneId) => void closePane(paneId)}
-      onPaneDrop={movePane}
-      onDismissError={dismissError}
-      registerViewportController={registerViewportController}
-      onViewStateChange={handleViewStateChange}
-      onResize={(splitId, dividerIndex, deltaRatio) => {
-        if (!layoutRef.current) return
-        commitLayout(
-          resizeLayoutSplit(
-            layoutRef.current,
-            splitId,
-            dividerIndex,
-            deltaRatio,
-          ),
-        )
-      }}
-      onResetSizes={() => {
-        if (layoutRef.current) {
-          commitLayout(resetLayoutSizes(layoutRef.current))
+    <>
+      <MinimalPaneLayout
+        panes={panes}
+        layout={layout}
+        activePaneId={activePaneId}
+        onActivate={activatePane}
+        onOpenSources={openSources}
+        onCloseImage={(paneId) => void closeImage(paneId)}
+        openTool={openTool}
+        onOpenToolChange={setOpenTool}
+        toolDockHidden={toolDockHidden}
+        onToolDockHiddenChange={setToolDockHidden}
+        anchorPaneId={anchorPaneId}
+        canLink={canLink}
+        synchronized={synchronized}
+        onSplitPane={splitPane}
+        onMirrorPane={mirrorPane}
+        onSetAnchor={setSynchronizationAnchor}
+        onMatchToAnchor={matchToAnchor}
+        onToggleSynchronized={() =>
+          setSynchronized((current) => !current)
         }
-      }}
-    />
+        onClosePane={(paneId) => void closePane(paneId)}
+        onPaneDrop={movePane}
+        onDismissError={dismissError}
+        registerViewportController={registerViewportController}
+        onViewStateChange={handleViewStateChange}
+        onResize={(splitId, dividerIndex, deltaRatio) => {
+          if (!layoutRef.current) return
+          commitLayout(
+            resizeLayoutSplit(
+              layoutRef.current,
+              splitId,
+              dividerIndex,
+              deltaRatio,
+            ),
+          )
+        }}
+        onResetSizes={() => {
+          if (layoutRef.current) {
+            commitLayout(resetLayoutSizes(layoutRef.current))
+          }
+        }}
+      />
+      {workspaceNotice && (
+        <div
+          key={workspaceNotice.id}
+          className="minimal-workspace-notice"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {workspaceNotice.message}
+        </div>
+      )}
+    </>
   )
 }

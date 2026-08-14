@@ -116,6 +116,7 @@ export function useMinimalChannels(
   >(null)
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
   const [loadedChannels, setLoadedChannels] = useState<number[]>([])
+  const manuallyEditedContrastRef = useRef<Set<number>>(new Set())
   const visibleRef = useRef(channelsVisible)
   const loadedRef = useRef(loadedChannels)
   visibleRef.current = channelsVisible
@@ -126,6 +127,7 @@ export function useMinimalChannels(
   const domainMax = getDomainMax(pixelType)
 
   useEffect(() => {
+    manuallyEditedContrastRef.current.clear()
     if (!session) {
       setSelections([])
       setColors([])
@@ -193,7 +195,16 @@ export function useMinimalChannels(
             : integerWindow(limit),
         )
         setAutomaticLimits(applied)
-        setContrastLimits(applied)
+        setContrastLimits((current) =>
+          applied.map((limit, index) =>
+            // Contrast estimation can finish after the user has already
+            // adjusted a channel. Initialize only untouched channels while
+            // retaining every estimate above so Reset can still restore it.
+            manuallyEditedContrastRef.current.has(index)
+              ? current[index] ?? fallbackLimits[index]
+              : limit,
+          ),
+        )
       })
       .catch((error) => {
         if (!cancelled && !session.analysis.signal.aborted) {
@@ -277,6 +288,7 @@ export function useMinimalChannels(
   const setChannelContrast = useCallback(
     (index: number, edge: 'low' | 'high', value: number) => {
       if (!Number.isSafeInteger(value) || value < 0) return
+      manuallyEditedContrastRef.current.add(index)
       setContrastLimits((current) => {
         const next = [...current]
         next[index] = normalizedWindow(
@@ -292,6 +304,9 @@ export function useMinimalChannels(
 
   const resetChannelContrast = useCallback(
     (index: number) => {
+      // A reset opts the channel back into automatic initialization if its
+      // estimate is still pending.
+      manuallyEditedContrastRef.current.delete(index)
       setContrastLimits((current) => {
         const next = [...current]
         const resetHigh =
