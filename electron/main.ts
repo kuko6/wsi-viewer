@@ -481,6 +481,7 @@ type RendererMenuState = {
   canMirror: boolean;
   canLink: boolean;
   synchronized: boolean;
+  activeIsAnchor: boolean;
 };
 type AnnotationTool =
   | "freehand"
@@ -511,6 +512,7 @@ let menuState: RendererMenuState = {
   canMirror: false,
   canLink: false,
   synchronized: false,
+  activeIsAnchor: false,
 };
 
 const IMAGE_FILTERS = [{
@@ -728,6 +730,26 @@ function buildMenu() {
           accelerator: "CmdOrCtrl+Shift+M",
           enabled: menuState.canMirror,
           click: () => win?.webContents.send("menu:mirror"),
+        },
+        { type: "separator" },
+        {
+          label: menuState.activeIsAnchor
+            ? "Active Pane Is Zoom Anchor"
+            : "Set Active Pane as Zoom Anchor",
+          enabled: menuState.hasImage && !menuState.activeIsAnchor,
+          click: () => win?.webContents.send("menu:set-sync-anchor"),
+        },
+        {
+          label: "Match Zoom to Anchor",
+          enabled: menuState.canLink,
+          click: () => win?.webContents.send("menu:match-to-anchor"),
+        },
+        {
+          label: "Synchronize Movement",
+          type: "checkbox",
+          checked: menuState.synchronized,
+          enabled: menuState.canLink,
+          click: () => win?.webContents.send("menu:toggle-sync"),
         },
         { type: "separator" },
         {
@@ -1132,6 +1154,7 @@ ipcMain.on("menu:state", (_event, state: Partial<RendererMenuState>) => {
       canMirror: false,
       canLink: false,
       synchronized: false,
+      activeIsAnchor: false,
       ...state,
     };
   } else {

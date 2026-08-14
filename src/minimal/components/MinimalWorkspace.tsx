@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   paneIdsInLayout,
+  movePaneToEdge,
   removePaneFromLayout,
   replacePaneWithSplit,
   resetLayoutSizes,
   resizeLayoutSplit,
+  swapLayoutPanes,
   type LayoutDirection,
   type LayoutNode,
 } from '../../lib/paneLayout'
+import type { PaneDropZone } from '../../types'
 import { useMinimalPanePool } from '../useMinimalPanePool'
 import {
   reportMinimalMenuState,
   subscribeMinimalMenu,
 } from '../nativeMenu'
 import { MinimalPaneLayout } from './MinimalPaneLayout'
+import type { MinimalViewerTool } from './MinimalViewerChrome'
 
 export function MinimalWorkspace() {
   const layoutRef = useRef<LayoutNode | null>(null)
@@ -35,7 +39,9 @@ export function MinimalWorkspace() {
     finishPaneClose,
     cancelPaneClose,
     dismissError,
+    registerViewportController,
     recordViewState,
+    matchVisiblePanesZoomTo,
   } = useMinimalPanePool(isPaneVisible)
   const [layout, setLayout] = useState<LayoutNode>(() => ({
     type: 'pane',
@@ -43,7 +49,13 @@ export function MinimalWorkspace() {
   }))
   if (!layoutRef.current) layoutRef.current = layout
   const [activePaneId, setActivePaneId] = useState(panes[0].id)
+  const [openTool, setOpenTool] = useState<MinimalViewerTool>(null)
+  const [toolDockHidden, setToolDockHidden] = useState(false)
+  const [anchorPaneId, setAnchorPaneId] = useState(panes[0].id)
+  const [synchronized, setSynchronized] = useState(false)
   const activePaneIdRef = useRef(activePaneId)
+  const synchronizedRef = useRef(synchronized)
+  synchronizedRef.current = synchronized
   const closingPaneIdsRef = useRef(new Set<string>())
 
   const commitLayout = useCallback((next: LayoutNode) => {
@@ -54,6 +66,11 @@ export function MinimalWorkspace() {
   const activatePane = useCallback(
     (paneId: string) => {
       if (!canUsePane(paneId)) return
+      // A channel value may still be an in-progress text draft. Commit its
+      // blur before changing which pane owns the shared floating controls.
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
       activePaneIdRef.current = paneId
       setActivePaneId(paneId)
     },
@@ -95,6 +112,38 @@ export function MinimalWorkspace() {
       activatePane(newPaneId)
     },
     [activatePane, commitLayout, mirrorPaneSession],
+  )
+
+  const movePane = useCallback(
+    (sourceId: string, targetId: string, zone: PaneDropZone) => {
+      const current = layoutRef.current
+      if (!current || sourceId === targetId) return
+      const visiblePaneIds = paneIdsInLayout(current)
+      // Drag data can outlive a concurrent close. Validate against the latest
+      // layout before moving, because movePaneToEdge removes the source before
+      // it looks up the target.
+      if (
+        !visiblePaneIds.includes(sourceId) ||
+        !visiblePaneIds.includes(targetId) ||
+        !canUsePane(sourceId) ||
+        !canUsePane(targetId)
+      ) {
+        return
+      }
+      const next =
+        zone === 'center'
+          ? swapLayoutPanes(current, sourceId, targetId)
+          : movePaneToEdge(
+              current,
+              sourceId,
+              targetId,
+              zone,
+              crypto.randomUUID(),
+            )
+      commitLayout(next)
+      activatePane(sourceId)
+    },
+    [activatePane, canUsePane, commitLayout],
   )
 
   const closePane = useCallback(
@@ -153,12 +202,29 @@ export function MinimalWorkspace() {
       splitRight: () => splitPane(activePaneIdRef.current, 'row'),
       splitBelow: () => splitPane(activePaneIdRef.current, 'column'),
       mirror: () => mirrorPane(activePaneIdRef.current),
+      setAnchor: () => setAnchorPaneId(activePaneIdRef.current),
+      matchToAnchor: () => matchVisiblePanesZoomTo(anchorPaneId),
+      toggleSync: () => setSynchronized((current) => !current),
       closePane: () => void closePane(activePaneIdRef.current),
     })
-  }, [closeImage, closePane, mirrorPane, openSource, splitPane])
+  }, [
+    anchorPaneId,
+    closeImage,
+    closePane,
+    matchVisiblePanesZoomTo,
+    mirrorPane,
+    openSource,
+    splitPane,
+  ])
 
   const visiblePaneIds = useMemo(() => paneIdsInLayout(layout), [layout])
   const activePane = panes.find((pane) => pane.id === activePaneId)
+  const linkablePaneIds = visiblePaneIds.filter((paneId) => {
+    const pane = panes.find((candidate) => candidate.id === paneId)
+    return pane?.session != null && !pane.closing
+  })
+  const canLink =
+    linkablePaneIds.length > 1 && linkablePaneIds.includes(anchorPaneId)
   const availablePaneCount = visiblePaneIds.filter(
     (paneId) =>
       !panes.find((pane) => pane.id === paneId)?.closing,
@@ -169,8 +235,73 @@ export function MinimalWorkspace() {
       hasImage,
       canMirror: hasImage,
       canClosePane: availablePaneCount > 1,
+      canLink,
+      synchronized,
+      activeIsAnchor: activePane?.id === anchorPaneId,
     })
-  }, [activePane?.closing, activePane?.session, availablePaneCount])
+  }, [
+    activePane?.closing,
+    activePane?.session,
+    activePane?.id,
+    anchorPaneId,
+    availablePaneCount,
+    canLink,
+    synchronized,
+  ])
+
+  useEffect(() => {
+    if (linkablePaneIds.includes(anchorPaneId)) return
+    const anchorPane = panes.find((pane) => pane.id === anchorPaneId)
+    if (
+      visiblePaneIds.includes(anchorPaneId) &&
+      !anchorPane?.closing &&
+      (anchorPane?.session != null || anchorPane?.loading)
+    ) {
+      return
+    }
+    const fallbackPaneId =
+      linkablePaneIds[0] ??
+      visiblePaneIds.find(
+        (paneId) => !panes.find((pane) => pane.id === paneId)?.closing,
+      )
+    if (fallbackPaneId && fallbackPaneId !== anchorPaneId) {
+      setAnchorPaneId(fallbackPaneId)
+    }
+  }, [anchorPaneId, linkablePaneIds, panes, visiblePaneIds])
+
+  useEffect(() => {
+    if (availablePaneCount <= 1 && synchronized) {
+      setSynchronized(false)
+    }
+  }, [availablePaneCount, synchronized])
+
+  useEffect(() => {
+    if (openTool === 'channels' && activePane?.session == null) {
+      setOpenTool(null)
+    }
+  }, [activePane?.session, openTool])
+
+  const setSynchronizationAnchor = useCallback(
+    (paneId: string) => {
+      const pane = panes.find((candidate) => candidate.id === paneId)
+      if (!pane?.session || pane.closing || !visiblePaneIds.includes(paneId)) {
+        return
+      }
+      setAnchorPaneId(paneId)
+    },
+    [panes, visiblePaneIds],
+  )
+
+  const matchToAnchor = useCallback(() => {
+    if (canLink) matchVisiblePanesZoomTo(anchorPaneId)
+  }, [anchorPaneId, canLink, matchVisiblePanesZoomTo])
+
+  const handleViewStateChange = useCallback(
+    (paneId: string, viewState: object) => {
+      recordViewState(paneId, viewState, synchronizedRef.current)
+    },
+    [recordViewState],
+  )
 
   return (
     <MinimalPaneLayout
@@ -182,8 +313,25 @@ export function MinimalWorkspace() {
         void openSource(paneId, source)
       }}
       onCloseImage={(paneId) => void closeImage(paneId)}
+      openTool={openTool}
+      onOpenToolChange={setOpenTool}
+      toolDockHidden={toolDockHidden}
+      onToolDockHiddenChange={setToolDockHidden}
+      anchorPaneId={anchorPaneId}
+      canLink={canLink}
+      synchronized={synchronized}
+      onSplitPane={splitPane}
+      onMirrorPane={mirrorPane}
+      onSetAnchor={setSynchronizationAnchor}
+      onMatchToAnchor={matchToAnchor}
+      onToggleSynchronized={() =>
+        setSynchronized((current) => !current)
+      }
+      onClosePane={(paneId) => void closePane(paneId)}
+      onPaneDrop={movePane}
       onDismissError={dismissError}
-      onViewStateChange={recordViewState}
+      registerViewportController={registerViewportController}
+      onViewStateChange={handleViewStateChange}
       onResize={(splitId, dividerIndex, deltaRatio) => {
         if (!layoutRef.current) return
         commitLayout(

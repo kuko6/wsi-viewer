@@ -1,9 +1,16 @@
 import { useRef } from 'react'
+import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
+import type { PaneDropZone } from '../../types'
 import type { MinimalPaneState } from '../model/paneState'
+import type { MinimalViewportController } from '../model/viewport'
 import { useMinimalChannels } from '../useMinimalChannels'
-import { ChannelPanel } from './ChannelPanel'
+import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { MinimalVivViewer } from './MinimalVivViewer'
+import {
+  MinimalViewerChrome,
+  type MinimalViewerTool,
+} from './MinimalViewerChrome'
 
 export function MinimalPane(props: {
   pane: MinimalPaneState
@@ -11,12 +18,35 @@ export function MinimalPane(props: {
   onActivate: () => void
   onOpenSource: (source: ImageSource) => void
   onCloseImage: () => void
+  openTool: MinimalViewerTool
+  onOpenToolChange: (tool: MinimalViewerTool) => void
+  toolDockHidden: boolean
+  onToolDockHiddenChange: (hidden: boolean) => void
+  isAnchor: boolean
+  canLink: boolean
+  synchronized: boolean
+  canClosePane: boolean
+  onSplitRight: () => void
+  onSplitBelow: () => void
+  onMirror: () => void
+  onSetAnchor: () => void
+  onMatchToAnchor: () => void
+  onToggleSynchronized: () => void
+  onClosePane: () => void
+  onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
   onDismissError: () => void
+  registerViewportController: (
+    controller: MinimalViewportController,
+  ) => () => void
   onViewStateChange: (viewState: object) => void
 }) {
   const { pane } = props
   const fileInputRef = useRef<HTMLInputElement>(null)
   const channels = useMinimalChannels(pane.session)
+  const paneDrag = useMinimalPaneDragAndDrop({
+    paneId: pane.id,
+    onPaneDrop: props.onPaneDrop,
+  })
 
   const openFiles = (files: FileList | File[]) => {
     const file = files[0]
@@ -28,10 +58,13 @@ export function MinimalPane(props: {
       className={`minimal-pane${props.active ? ' active' : ''}`}
       onPointerDown={props.onActivate}
       onDragOver={(event) => {
+        if (paneDrag.onPaneDragOver(event)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'copy'
       }}
+      onDragLeave={paneDrag.onPaneDragLeave}
       onDrop={(event) => {
+        if (paneDrag.onPaneDrop(event)) return
         event.preventDefault()
         props.onActivate()
         openFiles(event.dataTransfer.files)
@@ -46,30 +79,38 @@ export function MinimalPane(props: {
           colors={channels.activeColors}
           contrastLimits={channels.activeContrastLimits}
           channelsVisible={channels.activeVisible}
+          registerViewportController={props.registerViewportController}
           onViewStateChange={props.onViewStateChange}
         />
-        <header className="minimal-toolbar">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
+        {(pane.session || pane.loading) && (
+          <div
+            className={[
+              'minimal-image-label',
+              props.active ? 'active' : '',
+              props.isAnchor ? 'anchor' : '',
+              paneDrag.isDragSource ? 'dragging' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            aria-live="polite"
+            draggable
+            title="Drag to move pane"
+            onDragStart={paneDrag.onLabelDragStart}
+            onDragEnd={paneDrag.onLabelDragEnd}
           >
-            Open image
-          </button>
-          <button
-            type="button"
-            disabled={!pane.session}
-            onClick={props.onCloseImage}
-          >
-            Close
-          </button>
-          {pane.session && (
-            <div className="minimal-file-summary">
-              <strong>{pane.session.fileName}</strong>
-              <span>{pane.session.loadTime.toFixed(0)} ms</span>
-            </div>
-          )}
-          {pane.loading && <span className="minimal-status">Opening…</span>}
-        </header>
+            <span className="minimal-active-dot" aria-hidden="true" />
+            <span className="minimal-image-name">
+              {pane.session?.fileName ?? 'Opening image…'}
+            </span>
+          </div>
+        )}
+        {paneDrag.dropZone && (
+          <div className="minimal-pane-drop-overlay" aria-hidden="true">
+            <div
+              className={`minimal-pane-drop-preview ${paneDrag.dropZone}`}
+            />
+          </div>
+        )}
         <input
           ref={fileInputRef}
           className="minimal-file-input"
@@ -88,6 +129,7 @@ export function MinimalPane(props: {
             className="minimal-empty-state"
             onClick={() => fileInputRef.current?.click()}
           >
+            <IconFolderOpen aria-hidden="true" size={22} stroke={1.5} />
             <strong>Open a microscopy image</strong>
             <span>Choose a file or drop it here</span>
           </button>
@@ -101,8 +143,31 @@ export function MinimalPane(props: {
             </button>
           </div>
         )}
+        <MinimalViewerChrome
+          active={props.active && !pane.closing}
+          sessionId={pane.session?.id ?? null}
+          fileName={pane.session?.fileName ?? null}
+          loading={pane.loading}
+          channels={channels}
+          openTool={props.openTool}
+          toolDockHidden={props.toolDockHidden}
+          isAnchor={props.isAnchor}
+          canLink={props.canLink}
+          synchronized={props.synchronized}
+          canClosePane={props.canClosePane}
+          onOpenToolChange={props.onOpenToolChange}
+          onToolDockHiddenChange={props.onToolDockHiddenChange}
+          onOpenImage={() => fileInputRef.current?.click()}
+          onCloseImage={props.onCloseImage}
+          onSplitRight={props.onSplitRight}
+          onSplitBelow={props.onSplitBelow}
+          onMirror={props.onMirror}
+          onSetAnchor={props.onSetAnchor}
+          onMatchToAnchor={props.onMatchToAnchor}
+          onToggleSynchronized={props.onToggleSynchronized}
+          onClosePane={props.onClosePane}
+        />
       </main>
-      {pane.session && <ChannelPanel controls={channels} />}
     </section>
   )
 }

@@ -6,6 +6,9 @@ type MinimalMenuHandlers = {
   splitRight: () => void
   splitBelow: () => void
   mirror: () => void
+  setAnchor: () => void
+  matchToAnchor: () => void
+  toggleSync: () => void
   closePane: () => void
 }
 
@@ -13,32 +16,50 @@ export type MinimalMenuState = {
   hasImage: boolean
   canMirror: boolean
   canClosePane: boolean
+  canLink: boolean
+  synchronized: boolean
+  activeIsAnchor: boolean
 }
 
 export function subscribeMinimalMenu(
   handlers: MinimalMenuHandlers,
 ): () => void {
-  const offOpen = window.ipcRenderer.on(
+  const ipcRenderer = window.ipcRenderer
+  if (!ipcRenderer) return () => undefined
+
+  const offOpen = ipcRenderer.on(
     'menu:open-image',
     (source: LocalResourceRegistration) => handlers.openImage(source),
   )
-  const offClose = window.ipcRenderer.on(
+  const offClose = ipcRenderer.on(
     'menu:close-image',
     () => handlers.closeImage(),
   )
-  const offSplitRight = window.ipcRenderer.on(
+  const offSplitRight = ipcRenderer.on(
     'menu:split-right',
     () => handlers.splitRight(),
   )
-  const offSplitBelow = window.ipcRenderer.on(
+  const offSplitBelow = ipcRenderer.on(
     'menu:split-below',
     () => handlers.splitBelow(),
   )
-  const offMirror = window.ipcRenderer.on(
+  const offMirror = ipcRenderer.on(
     'menu:mirror',
     () => handlers.mirror(),
   )
-  const offClosePane = window.ipcRenderer.on(
+  const offSetAnchor = ipcRenderer.on(
+    'menu:set-sync-anchor',
+    () => handlers.setAnchor(),
+  )
+  const offMatch = ipcRenderer.on(
+    'menu:match-to-anchor',
+    () => handlers.matchToAnchor(),
+  )
+  const offToggleSync = ipcRenderer.on(
+    'menu:toggle-sync',
+    () => handlers.toggleSync(),
+  )
+  const offClosePane = ipcRenderer.on(
     'menu:close-pane',
     () => handlers.closePane(),
   )
@@ -48,12 +69,15 @@ export function subscribeMinimalMenu(
     offSplitRight()
     offSplitBelow()
     offMirror()
+    offSetAnchor()
+    offMatch()
+    offToggleSync()
     offClosePane()
   }
 }
 
 export function reportMinimalMenuState(state: MinimalMenuState) {
-  window.ipcRenderer.send('menu:state', {
+  window.ipcRenderer?.send('menu:state', {
     surface: 'minimal',
     ...state,
   })

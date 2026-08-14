@@ -1,4 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   ColorPaletteExtension,
   DETAIL_VIEW_ID,
@@ -7,6 +13,7 @@ import {
   getDefaultInitialViewState,
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
+import type { MinimalViewportController } from '../model/viewport'
 
 const IMAGE_TILE_CACHE_SIZE = 64
 
@@ -48,6 +55,9 @@ export function MinimalVivViewer(props: {
   colors: [number, number, number][]
   contrastLimits: [number, number][]
   channelsVisible: boolean[]
+  registerViewportController: (
+    controller: MinimalViewportController,
+  ) => () => void
   onViewStateChange: (viewState: object) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -58,7 +68,17 @@ export function MinimalVivViewer(props: {
   const sessionIdRef = useRef<string | null>(props.session?.id ?? null)
   const onViewStateChangeRef = useRef(props.onViewStateChange)
   onViewStateChangeRef.current = props.onViewStateChange
+  const { registerViewportController } = props
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
+  const applyViewState = useCallback((nextViewState: object) => {
+    if (sessionIdRef.current === null) return
+    setViewState(nextViewState)
+  }, [])
+
+  useLayoutEffect(
+    () => registerViewportController({ applyViewState }),
+    [applyViewState, registerViewportController],
+  )
 
   useLayoutEffect(() => {
     const element = containerRef.current

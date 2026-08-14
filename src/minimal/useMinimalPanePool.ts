@@ -9,12 +9,21 @@ import {
 import { ImageSessionRegistry } from './model/imageSessionRegistry'
 import type { MinimalPaneState } from './model/paneState'
 import { afterViewerDiff } from './model/retireSession'
+import {
+  applyViewStateDelta,
+  cloneViewState,
+  isZeroViewStateDelta,
+  matchViewStateZoom,
+  viewStateDelta,
+  type MinimalViewportController,
+} from './model/viewport'
 
 type PaneRuntime = {
   generation: number
   session: ImageSession | null
   viewState: object | null
   retirement: Promise<void> | null
+  viewportController: MinimalViewportController | null
   alive: boolean
   closing: boolean
 }
@@ -36,19 +45,9 @@ function createPaneRuntime(): PaneRuntime {
     session: null,
     viewState: null,
     retirement: null,
+    viewportController: null,
     alive: true,
     closing: false,
-  }
-}
-
-function copyViewState(viewState: object | null): object | null {
-  if (!viewState) return null
-  const record = viewState as Record<string, unknown>
-  return {
-    ...record,
-    ...(Array.isArray(record.target)
-      ? { target: [...record.target] }
-      : {}),
   }
 }
 
@@ -192,7 +191,9 @@ export function useMinimalPanePool(
       const targetPaneId = provisionEmptyPane()
       const targetRuntime = runtimes.get(targetPaneId)
       if (!targetRuntime) return null
-      const initialViewState = copyViewState(sourceRuntime.viewState)
+      const initialViewState = sourceRuntime.viewState
+        ? cloneViewState(sourceRuntime.viewState)
+        : null
       registry.acquire(session, targetPaneId)
       commitPaneSession(
         targetPaneId,
@@ -354,14 +355,97 @@ export function useMinimalPanePool(
     [runtimes, updatePane],
   )
 
-  const recordViewState = useCallback(
-    (paneId: string, viewState: object) => {
+  const registerViewportController = useCallback(
+    (paneId: string, controller: MinimalViewportController) => {
       const runtime = runtimes.get(paneId)
-      if (runtime?.alive && !runtime.closing && runtime.session) {
-        runtime.viewState = viewState
+      if (!runtime?.alive) return () => undefined
+      runtime.viewportController = controller
+      return () => {
+        if (runtime.viewportController === controller) {
+          runtime.viewportController = null
+        }
       }
     },
     [runtimes],
+  )
+
+  const recordViewState = useCallback(
+    (paneId: string, viewState: object, synchronized: boolean) => {
+      const sourceRuntime = runtimes.get(paneId)
+      if (
+        !sourceRuntime?.alive ||
+        sourceRuntime.closing ||
+        !sourceRuntime.session ||
+        !isPaneVisible(paneId)
+      ) {
+        return
+      }
+
+      const previousViewState = sourceRuntime.viewState
+      sourceRuntime.viewState = viewState
+      if (!synchronized || !previousViewState) return
+
+      // Synchronization is deliberately delta-based. Panes can start at
+      // different registered positions, then move and zoom together without
+      // losing those offsets. Rotation remains local to each pane.
+      const delta = viewStateDelta(previousViewState, viewState)
+      if (isZeroViewStateDelta(delta)) return
+
+      for (const [targetPaneId, targetRuntime] of runtimes) {
+        if (
+          targetPaneId === paneId ||
+          !targetRuntime.alive ||
+          targetRuntime.closing ||
+          !targetRuntime.session ||
+          !targetRuntime.viewState ||
+          !isPaneVisible(targetPaneId)
+        ) {
+          continue
+        }
+        const nextViewState = applyViewStateDelta(
+          targetRuntime.viewState,
+          delta,
+        )
+        targetRuntime.viewState = nextViewState
+        targetRuntime.viewportController?.applyViewState(nextViewState)
+      }
+    },
+    [isPaneVisible, runtimes],
+  )
+
+  const matchVisiblePanesZoomTo = useCallback(
+    (sourcePaneId: string) => {
+      const sourceRuntime = runtimes.get(sourcePaneId)
+      if (
+        !sourceRuntime?.alive ||
+        sourceRuntime.closing ||
+        !sourceRuntime.session ||
+        !sourceRuntime.viewState ||
+        !isPaneVisible(sourcePaneId)
+      ) {
+        return
+      }
+
+      for (const [targetPaneId, targetRuntime] of runtimes) {
+        if (
+          targetPaneId === sourcePaneId ||
+          !targetRuntime.alive ||
+          targetRuntime.closing ||
+          !targetRuntime.session ||
+          !isPaneVisible(targetPaneId)
+        ) {
+          continue
+        }
+        if (!targetRuntime.viewState) continue
+        const nextViewState = matchViewStateZoom(
+          targetRuntime.viewState,
+          sourceRuntime.viewState,
+        )
+        targetRuntime.viewState = nextViewState
+        targetRuntime.viewportController?.applyViewState(nextViewState)
+      }
+    },
+    [isPaneVisible, runtimes],
   )
 
   const dismissError = useCallback(
@@ -378,6 +462,7 @@ export function useMinimalPanePool(
         if (runtime.retirement) existingRetirements.push(runtime.retirement)
         runtime.session = null
         runtime.viewState = null
+        runtime.viewportController = null
       }
       void Promise.all([afterViewerDiff(), ...existingRetirements]).then(() =>
         registry.disposeAll(),
@@ -396,6 +481,8 @@ export function useMinimalPanePool(
     finishPaneClose,
     cancelPaneClose,
     dismissError,
+    registerViewportController,
     recordViewState,
+    matchVisiblePanesZoomTo,
   }
 }

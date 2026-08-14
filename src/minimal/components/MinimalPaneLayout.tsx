@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import type { ImageSource } from '../../lib/loaders'
+import type { PaneDropZone } from '../../types'
 import {
   buildLayoutGeometry,
   type LayoutDirection,
@@ -14,7 +15,9 @@ import {
   type LayoutRect,
 } from '../../lib/paneLayout'
 import type { MinimalPaneState } from '../model/paneState'
+import type { MinimalViewportController } from '../model/viewport'
 import { MinimalPane } from './MinimalPane'
+import type { MinimalViewerTool } from './MinimalViewerChrome'
 
 function PaneDivider(props: {
   direction: LayoutDirection
@@ -58,7 +61,29 @@ export function MinimalPaneLayout(props: {
   onActivate: (paneId: string) => void
   onOpenSource: (paneId: string, source: ImageSource) => void
   onCloseImage: (paneId: string) => void
+  openTool: MinimalViewerTool
+  onOpenToolChange: (tool: MinimalViewerTool) => void
+  toolDockHidden: boolean
+  onToolDockHiddenChange: (hidden: boolean) => void
+  anchorPaneId: string
+  canLink: boolean
+  synchronized: boolean
+  onSplitPane: (paneId: string, direction: LayoutDirection) => void
+  onMirrorPane: (paneId: string) => void
+  onSetAnchor: (paneId: string) => void
+  onMatchToAnchor: () => void
+  onToggleSynchronized: () => void
+  onClosePane: (paneId: string) => void
+  onPaneDrop: (
+    sourceId: string,
+    targetId: string,
+    zone: PaneDropZone,
+  ) => void
   onDismissError: (paneId: string) => void
+  registerViewportController: (
+    paneId: string,
+    controller: MinimalViewportController,
+  ) => () => void
   onViewStateChange: (paneId: string, viewState: object) => void
   onResize: (
     splitId: string,
@@ -149,7 +174,28 @@ export function MinimalPaneLayout(props: {
               onActivate={() => props.onActivate(pane.id)}
               onOpenSource={(source) => props.onOpenSource(pane.id, source)}
               onCloseImage={() => props.onCloseImage(pane.id)}
+              openTool={props.openTool}
+              onOpenToolChange={props.onOpenToolChange}
+              toolDockHidden={props.toolDockHidden}
+              onToolDockHiddenChange={props.onToolDockHiddenChange}
+              isAnchor={pane.id === props.anchorPaneId}
+              canLink={props.canLink}
+              synchronized={props.synchronized}
+              canClosePane={geometry.paneRects.size > 1}
+              onSplitRight={() => props.onSplitPane(pane.id, 'row')}
+              onSplitBelow={() => props.onSplitPane(pane.id, 'column')}
+              onMirror={() => props.onMirrorPane(pane.id)}
+              onSetAnchor={() => props.onSetAnchor(pane.id)}
+              onMatchToAnchor={props.onMatchToAnchor}
+              onToggleSynchronized={props.onToggleSynchronized}
+              onClosePane={() => props.onClosePane(pane.id)}
+              onPaneDrop={(sourceId, zone) =>
+                props.onPaneDrop(sourceId, pane.id, zone)
+              }
               onDismissError={() => props.onDismissError(pane.id)}
+              registerViewportController={(controller) =>
+                props.registerViewportController(pane.id, controller)
+              }
               onViewStateChange={(viewState) =>
                 props.onViewStateChange(pane.id, viewState)
               }

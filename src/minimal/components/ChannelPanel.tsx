@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { IconX } from '@tabler/icons-react'
 import { rgbToHex } from '../../lib/color'
 import type { MinimalChannelControls } from '../useMinimalChannels'
 
@@ -58,18 +59,28 @@ function IntegerInput(props: {
 
 export function ChannelPanel({
   controls,
+  onClose,
 }: {
   controls: MinimalChannelControls
+  onClose: () => void
 }) {
   return (
     <aside className="minimal-channel-panel">
       <div className="minimal-channel-heading">
         <div>
-          <h2>Channels</h2>
+          <h2 id="minimal-channel-tools-title">Channels</h2>
           <p>
             {controls.channels.length} available · {controls.loadedCount} loaded
           </p>
         </div>
+        <button
+          type="button"
+          className="minimal-tool-close"
+          aria-label="Close channel controls"
+          onClick={onClose}
+        >
+          <IconX aria-hidden="true" size={18} stroke={1.6} />
+        </button>
       </div>
       <div className="minimal-channel-list">
         {controls.channels.map((channel) => {
