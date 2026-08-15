@@ -605,9 +605,9 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-channel-toggle span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: auto;
+  /* text-overflow: ellipsis; */
+  white-space: wrap;
 }
 
 .minimal-color-input {
@@ -755,6 +755,66 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   animation: minimal-notice-enter 120ms ease-out;
 }
 
+.minimal-annotation-toolbar {
+  position: fixed;
+  z-index: 1000;
+  bottom: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  transform: translateX(-50%);
+  border: 1px solid var(--minimal-border);
+  border-radius: 9px;
+  color: var(--minimal-text);
+  background: var(--minimal-surface-strong);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  animation: minimal-annotation-enter 120ms ease-out;
+}
+
+.minimal-annotation-toolbar button {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  color: #c7c7ca;
+  background: transparent;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition:
+    color 110ms ease,
+    background 110ms ease;
+}
+
+.minimal-annotation-toolbar button:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.minimal-annotation-toolbar button.selected {
+  color: var(--minimal-accent);
+  background: rgba(155, 234, 53, 0.07);
+}
+
+.minimal-annotation-separator {
+  width: 1px;
+  height: 20px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.minimal-annotation-toolbar .minimal-annotation-list-button {
+  width: 36px;
+  justify-content: center;
+  padding: 0;
+}
+
 @keyframes minimal-surface-enter {
   from {
     opacity: 0;
@@ -780,6 +840,61 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
     opacity: 0;
     transform: translate(-50%, 3px);
   }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes minimal-annotation-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.minimal-shape-picker {
+  position: relative;
+}
+
+.minimal-shape-menu {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+
+  display: grid;
+  min-width: 130px;
+  gap: 2px;
+  padding: 4px;
+
+  transform: translateX(-50%);
+
+  border: 1px solid var(--minimal-border);
+  border-radius: 8px;
+  background: var(--minimal-surface-strong);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(16px) saturate(115%);
+
+  animation: minimal-shape-menu-enter 100ms ease-out;
+}
+
+.minimal-shape-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+@keyframes minimal-shape-menu-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 3px);
+  }
+
   to {
     opacity: 1;
     transform: translate(-50%, 0);

@@ -1,231 +1,250 @@
-import { useEffect, useRef, type ComponentType } from 'react'
-import { createPortal } from 'react-dom'
+import { type ComponentType, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   IconChevronLeft,
   IconChevronRight,
-  IconColorFilter,
-  IconLayoutSidebar,
-  IconX,
+  IconLayersSubtract,
+  IconLayout,
   type IconProps,
-} from '@tabler/icons-react'
-import type { MinimalChannelControls } from '../useMinimalChannels'
-import { ChannelPanel } from './ChannelPanel'
-import { MinimalPaneOptions } from './MinimalPaneOptions'
+  IconX,
+} from "@tabler/icons-react";
 
-export type MinimalViewerTool = 'pane' | 'channels' | null
+import { IconAnnotationBlob } from '../../icons/custom'
 
-type IconComponent = ComponentType<IconProps>
+import type { MinimalChannelControls } from "../useMinimalChannels";
+import { ChannelPanel } from "./ChannelPanel";
+import { MinimalPaneOptions } from "./MinimalPaneOptions";
+import { AnnotationToolbar } from "./AnnotationToolbar";
+
+export type MinimalViewerTool = "pane" | "channels" | "annotations" | null;
+
+type IconComponent = ComponentType<IconProps>;
 
 function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
-  return <Icon aria-hidden="true" size={19} stroke={1.6} />
+  return <Icon aria-hidden="true" size={19} stroke={1.6} />;
 }
 
 export function MinimalViewerChrome(props: {
-  active: boolean
-  sessionId: string | null
-  fileName: string | null
-  loading: boolean
-  channels: MinimalChannelControls
-  openTool: MinimalViewerTool
-  toolDockHidden: boolean
-  isAnchor: boolean
-  canLink: boolean
-  synchronized: boolean
-  canClosePane: boolean
-  onOpenToolChange: (tool: MinimalViewerTool) => void
-  onToolDockHiddenChange: (hidden: boolean) => void
-  onOpenImage: () => void
-  onCloseImage: () => void
-  onSplitRight: () => void
-  onSplitBelow: () => void
-  onMirror: () => void
-  onSetAnchor: () => void
-  onMatchToAnchor: () => void
-  onToggleSynchronized: () => void
-  onClosePane: () => void
+  active: boolean;
+  sessionId: string | null;
+  fileName: string | null;
+  loading: boolean;
+  channels: MinimalChannelControls;
+  openTool: MinimalViewerTool;
+  toolDockHidden: boolean;
+  isAnchor: boolean;
+  canLink: boolean;
+  synchronized: boolean;
+  canClosePane: boolean;
+  onOpenToolChange: (tool: MinimalViewerTool) => void;
+  onToolDockHiddenChange: (hidden: boolean) => void;
+  onOpenImage: () => void;
+  onCloseImage: () => void;
+  onSplitRight: () => void;
+  onSplitBelow: () => void;
+  onMirror: () => void;
+  onSetAnchor: () => void;
+  onMatchToAnchor: () => void;
+  onToggleSynchronized: () => void;
+  onClosePane: () => void;
 }) {
-  const lastTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const { openTool, onOpenToolChange } = props
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const { openTool, onOpenToolChange } = props;
 
   useEffect(() => {
-    if (!openTool) return
+    // if (!openTool) return;
+    if (!openTool || props.toolDockHidden) return;
 
     const onDocumentKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      onOpenToolChange(null)
-      requestAnimationFrame(() => lastTriggerRef.current?.focus())
-    }
-    document.addEventListener('keydown', onDocumentKeyDown)
+      if (event.key !== "Escape") return;
+      onOpenToolChange(null);
+      requestAnimationFrame(() => lastTriggerRef.current?.focus());
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
     return () => {
-      document.removeEventListener('keydown', onDocumentKeyDown)
-    }
-  }, [onOpenToolChange, openTool])
+      document.removeEventListener("keydown", onDocumentKeyDown);
+    };
+  }, [onOpenToolChange, openTool, props.toolDockHidden]);
 
-  if (!props.active) return null
+  if (!props.active) return null;
 
   const toggleTool = (
     tool: Exclude<MinimalViewerTool, null>,
     trigger: HTMLButtonElement,
   ) => {
-    lastTriggerRef.current = trigger
-    props.onOpenToolChange(openTool === tool ? null : tool)
-  }
-  const hasImage = props.sessionId !== null
+    lastTriggerRef.current = trigger;
+    props.onOpenToolChange(openTool === tool ? null : tool);
+  };
+  const hasImage = props.sessionId !== null;
 
   return createPortal(
-    <div
-      className={[
-        'minimal-floating-chrome',
-        openTool ? 'open' : '',
-        props.toolDockHidden ? 'hidden' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      onContextMenu={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-      }}
-    >
-      {!props.toolDockHidden && openTool === 'pane' && (
-        <section
-          id="minimal-pane-tools"
-          className="minimal-tool-surface minimal-pane-menu"
-          role="dialog"
-          aria-modal="false"
-          aria-labelledby="minimal-pane-tools-title"
-        >
-          <header className="minimal-tool-heading">
-            <div>
-              <h2 id="minimal-pane-tools-title">Pane</h2>
-              <p>{props.fileName ?? 'Empty pane'}</p>
-            </div>
+    <>
+      <div
+        className={[
+          "minimal-floating-chrome",
+          openTool ? "open" : "",
+          props.toolDockHidden ? "hidden" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        {!props.toolDockHidden && openTool === "pane" && (
+          <section
+            id="minimal-pane-tools"
+            className="minimal-tool-surface minimal-pane-menu"
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="minimal-pane-tools-title"
+          >
+            <header className="minimal-tool-heading">
+              <div>
+                <h2 id="minimal-pane-tools-title">Pane</h2>
+                <p>{props.fileName ?? "Empty pane"}</p>
+              </div>
+              <button
+                type="button"
+                className="minimal-tool-close"
+                aria-label="Close pane controls"
+                onClick={() => props.onOpenToolChange(null)}
+              >
+                <IconX aria-hidden="true" size={18} stroke={1.6} />
+              </button>
+            </header>
+            <MinimalPaneOptions
+              variant="drawer"
+              loading={props.loading}
+              hasImage={hasImage}
+              isAnchor={props.isAnchor}
+              canLink={props.canLink}
+              synchronized={props.synchronized}
+              canClosePane={props.canClosePane}
+              onRequestClose={() => props.onOpenToolChange(null)}
+              onOpenImage={props.onOpenImage}
+              onCloseImage={props.onCloseImage}
+              onSplitRight={props.onSplitRight}
+              onSplitBelow={props.onSplitBelow}
+              onMirror={props.onMirror}
+              onSetAnchor={props.onSetAnchor}
+              onMatchToAnchor={props.onMatchToAnchor}
+              onToggleSynchronized={props.onToggleSynchronized}
+              onClosePane={props.onClosePane}
+            />
+          </section>
+        )}
+
+        {!props.toolDockHidden && openTool === "channels" && hasImage && (
+          <section
+            id="minimal-channel-tools"
+            className="minimal-tool-surface minimal-channel-drawer"
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="minimal-channel-tools-title"
+          >
+            <ChannelPanel
+              controls={props.channels}
+              onClose={() => props.onOpenToolChange(null)}
+            />
+          </section>
+        )}
+
+        {props.toolDockHidden
+          ? (
             <button
               type="button"
-              className="minimal-tool-close"
-              aria-label="Close pane controls"
-              onClick={() => props.onOpenToolChange(null)}
+              className="minimal-edge-reveal"
+              aria-label="Show pane tools"
+              title="Show tools"
+              onClick={() => props.onToolDockHiddenChange(false)}
             >
-              <IconX aria-hidden="true" size={18} stroke={1.6} />
+              <IconChevronLeft aria-hidden="true" size={14} stroke={1.8} />
+              {props.synchronized && (
+                <span className="minimal-sync-indicator" aria-hidden="true" />
+              )}
             </button>
-          </header>
-          <MinimalPaneOptions
-            variant="drawer"
-            loading={props.loading}
-            hasImage={hasImage}
-            isAnchor={props.isAnchor}
-            canLink={props.canLink}
-            synchronized={props.synchronized}
-            canClosePane={props.canClosePane}
-            onRequestClose={() => props.onOpenToolChange(null)}
-            onOpenImage={props.onOpenImage}
-            onCloseImage={props.onCloseImage}
-            onSplitRight={props.onSplitRight}
-            onSplitBelow={props.onSplitBelow}
-            onMirror={props.onMirror}
-            onSetAnchor={props.onSetAnchor}
-            onMatchToAnchor={props.onMatchToAnchor}
-            onToggleSynchronized={props.onToggleSynchronized}
-            onClosePane={props.onClosePane}
-          />
-        </section>
-      )}
-
-      {!props.toolDockHidden && openTool === 'channels' && hasImage && (
-        <section
-          id="minimal-channel-tools"
-          className="minimal-tool-surface minimal-channel-drawer"
-          role="dialog"
-          aria-modal="false"
-          aria-labelledby="minimal-channel-tools-title"
-        >
-          <ChannelPanel
-            controls={props.channels}
-            onClose={() => props.onOpenToolChange(null)}
-          />
-        </section>
-      )}
-
-      {props.toolDockHidden ? (
-        <button
-          type="button"
-          className="minimal-edge-reveal"
-          aria-label="Show pane tools"
-          title="Show tools"
-          onClick={() => props.onToolDockHiddenChange(false)}
-        >
-          <IconChevronLeft aria-hidden="true" size={14} stroke={1.8} />
-          {props.synchronized && (
-            <span className="minimal-sync-indicator" aria-hidden="true" />
+          )
+          : (
+            <nav
+              className="minimal-edge-launcher"
+              role="toolbar"
+              aria-label="Active pane tools"
+              aria-orientation="vertical"
+            >
+              {/* Pane tools */}
+              <button
+                type="button"
+                className={openTool === "pane" ? "selected" : ""}
+                aria-label={props.synchronized
+                  ? "Pane controls — movement synchronized"
+                  : "Pane controls"}
+                aria-pressed={openTool === "pane"}
+                aria-expanded={openTool === "pane"}
+                aria-controls="minimal-pane-tools"
+                title={props.synchronized
+                  ? "Pane · movement synchronized"
+                  : "Pane"}
+                onClick={(event) => toggleTool("pane", event.currentTarget)}
+              >
+                <ToolIcon icon={IconLayout} />
+                {props.synchronized && (
+                  <span className="minimal-sync-indicator" aria-hidden="true" />
+                )}
+              </button>
+              {/* Channel tools */}
+              <button
+                type="button"
+                className={openTool === "channels" ? "selected" : ""}
+                disabled={!hasImage}
+                aria-label="Channel controls"
+                aria-pressed={openTool === "channels"}
+                aria-expanded={openTool === "channels"}
+                aria-controls="minimal-channel-tools"
+                title={hasImage
+                  ? "Channels"
+                  : "Open an image to adjust channels"}
+                onClick={(event) => toggleTool("channels", event.currentTarget)}
+              >
+                <ToolIcon icon={IconLayersSubtract} />
+              </button>
+              {/* Annotation tools */}
+              <button
+                type="button"
+                className={openTool === "annotations" ? "selected" : ""}
+                disabled={!hasImage}
+                aria-label="Annotations controls"
+                aria-pressed={openTool === "annotations"}
+                aria-expanded={openTool === "annotations"}
+                aria-controls="minimal-annotations-tools"
+                title={hasImage ? "Annotations" : "Opens annotation options"}
+                onClick={(event) =>
+                  toggleTool("annotations", event.currentTarget)}
+              >
+                {/* TODO: find a better icon for this */}
+                <ToolIcon icon={IconAnnotationBlob} />
+              </button>
+              {/* Hide tools */}
+              <button
+                type="button"
+                className="minimal-dock-collapse"
+                aria-label="Hide pane tools"
+                title="Hide tools"
+                onClick={() => {
+                  // props.onOpenToolChange(null);
+                  props.onToolDockHiddenChange(true);
+                }}
+              >
+                <IconChevronRight aria-hidden="true" size={13} stroke={1.7} />
+              </button>
+            </nav>
           )}
-        </button>
-      ) : (
-        <nav
-          className="minimal-edge-launcher"
-          role="toolbar"
-          aria-label="Active pane tools"
-          aria-orientation="vertical"
-        >
-          <button
-            type="button"
-            className={openTool === 'pane' ? 'selected' : ''}
-            aria-label={
-              props.synchronized
-                ? 'Pane controls — movement synchronized'
-                : 'Pane controls'
-            }
-            aria-pressed={openTool === 'pane'}
-            aria-expanded={openTool === 'pane'}
-            aria-controls="minimal-pane-tools"
-            title={
-              props.synchronized ? 'Pane · movement synchronized' : 'Pane'
-            }
-            onClick={(event) => toggleTool('pane', event.currentTarget)}
-          >
-            <ToolIcon icon={IconLayoutSidebar} />
-            {props.synchronized && (
-              <span className="minimal-sync-indicator" aria-hidden="true" />
-            )}
-            <IconChevronLeft
-              className="minimal-launcher-chevron"
-              aria-hidden="true"
-              size={11}
-              stroke={1.8}
-            />
-          </button>
-          <button
-            type="button"
-            className={openTool === 'channels' ? 'selected' : ''}
-            disabled={!hasImage}
-            aria-label="Channel controls"
-            aria-pressed={openTool === 'channels'}
-            aria-expanded={openTool === 'channels'}
-            aria-controls="minimal-channel-tools"
-            title={hasImage ? 'Channels' : 'Open an image to adjust channels'}
-            onClick={(event) => toggleTool('channels', event.currentTarget)}
-          >
-            <ToolIcon icon={IconColorFilter} />
-            <IconChevronLeft
-              className="minimal-launcher-chevron"
-              aria-hidden="true"
-              size={11}
-              stroke={1.8}
-            />
-          </button>
-          <button
-            type="button"
-            className="minimal-dock-collapse"
-            aria-label="Hide pane tools"
-            title="Hide tools"
-            onClick={() => {
-              props.onOpenToolChange(null)
-              props.onToolDockHiddenChange(true)
-            }}
-          >
-            <IconChevronRight aria-hidden="true" size={13} stroke={1.7} />
-          </button>
-        </nav>
-      )}
-    </div>,
+      </div>
+      {!props.toolDockHidden &&
+        openTool === "annotations" &&
+        hasImage && <AnnotationToolbar />}
+    </>,
     document.body,
-  )
+  );
 }

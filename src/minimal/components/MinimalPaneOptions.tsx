@@ -1,6 +1,5 @@
 import type { ComponentType } from 'react'
 import {
-  IconCopy,
   IconFolderOpen,
   IconLayoutColumns,
   IconLayoutRows,
@@ -10,6 +9,7 @@ import {
   IconZoomCheck,
   IconX,
   type IconProps,
+  IconSquareHalf,
 } from '@tabler/icons-react'
 
 type IconComponent = ComponentType<IconProps>
@@ -123,7 +123,7 @@ export function MinimalPaneOptions(props: {
       />
       <PaneOption
         contextMenu={contextMenu}
-        icon={IconCopy}
+        icon={IconSquareHalf}
         label="Mirror pane"
         disabled={!props.hasImage}
         onClick={() => runAction(props.onMirror)}
