@@ -96,29 +96,42 @@ button {
 .minimal-image-label {
   position: absolute;
   z-index: 40;
-  top: 20px;
-  left: 20px;
+  top: 10px;
+  left: 10px;
   display: flex;
   max-width: min(60%, 420px);
   align-items: center;
-  gap: 9px;
-  padding: 6px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 5px;
-  color: #d3d3d6;
-  background: rgba(8, 8, 9, 0.58);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  font-size: 13px;
-  font-weight: 450;
-  letter-spacing: 0.005em;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--minimal-border);
+  border-radius: 8px;
+  color: var(--minimal-muted);
+  background: var(--minimal-surface);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1;
-  opacity: 0.74;
+  /* opacity: 0.74; */
   cursor: grab;
   pointer-events: auto;
   user-select: none;
-  transition: opacity 140ms ease;
+  transition:
+    color 120ms ease,
+    background 120ms ease,
+    border-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.minimal-image-label:hover {
+  color: var(--minimal-text);
+  background: var(--minimal-surface-strong);
+}
+
+.minimal-image-label.active {
+  color: var(--minimal-text);
+  background: var(--minimal-surface-strong);
 }
 
 .minimal-image-label:active {
@@ -129,17 +142,13 @@ button {
   opacity: 0.4;
 }
 
-.minimal-image-label.active {
-  opacity: 0.94;
-}
-
 .minimal-active-dot {
-  width: 9px;
-  height: 9px;
+  width: 6px;
+  height: 6px;
   flex: none;
   border-radius: 50%;
   background: var(--minimal-accent);
-  box-shadow: 0 0 10px rgba(155, 234, 53, 0.22);
+  box-shadow: 0 0 7px rgba(155, 234, 53, 0.32);
   opacity: 0;
 }
 
@@ -147,14 +156,8 @@ button {
   opacity: 1;
 }
 
-.minimal-image-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .minimal-image-label.anchor {
-  border-left-color: rgba(155, 234, 53, 0.72);
+  border-left: 2px solid var(--minimal-accent);
 }
 
 .minimal-pane-drop-overlay {

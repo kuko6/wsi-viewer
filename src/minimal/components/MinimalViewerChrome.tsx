@@ -236,7 +236,7 @@ export function MinimalViewerChrome(props: {
                   props.onToolDockHiddenChange(true);
                 }}
               >
-                <IconChevronRight aria-hidden="true" size={13} stroke={1.7} />
+                <IconChevronRight aria-hidden="true" size={14} stroke={1.7} />
               </button>
             </nav>
           )}
