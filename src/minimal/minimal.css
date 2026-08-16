@@ -7,7 +7,9 @@
   --minimal-divider: rgba(255, 255, 255, 0.24);
   --minimal-text: #f1f1f2;
   --minimal-muted: #929297;
-  --minimal-accent: #9bea35;
+  /* --minimal-accent-rgb: 155 234 53; */
+  --minimal-accent-rgb: 142 226 250;
+  --minimal-blur: blur(16px) saturate(115%);
 }
 
 * {
@@ -69,7 +71,7 @@ button {
 }
 
 .minimal-pane:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(155, 234, 53, 0.5);
+  box-shadow: inset 0 0 0 1px rgb(var(--minimal-accent-rgb) / 0.5);
 }
 
 .minimal-stage {
@@ -108,12 +110,11 @@ button {
   color: var(--minimal-muted);
   background: var(--minimal-surface);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(16px) saturate(115%);
-  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  /* opacity: 0.74; */
   cursor: grab;
   pointer-events: auto;
   user-select: none;
@@ -124,11 +125,7 @@ button {
     opacity 120ms ease;
 }
 
-.minimal-image-label:hover {
-  color: var(--minimal-text);
-  background: var(--minimal-surface-strong);
-}
-
+.minimal-image-label:hover,
 .minimal-image-label.active {
   color: var(--minimal-text);
   background: var(--minimal-surface-strong);
@@ -147,8 +144,8 @@ button {
   height: 6px;
   flex: none;
   border-radius: 50%;
-  background: var(--minimal-accent);
-  box-shadow: 0 0 7px rgba(155, 234, 53, 0.32);
+  background: rgb(var(--minimal-accent-rgb));
+  box-shadow: 0 0 7px rgb(var(--minimal-accent-rgb) / 0.32);
   opacity: 0;
 }
 
@@ -157,7 +154,7 @@ button {
 }
 
 .minimal-image-label.anchor {
-  border-left: 2px solid var(--minimal-accent);
+  border-left: 2px solid rgb(var(--minimal-accent-rgb));
 }
 
 .minimal-pane-drop-overlay {
@@ -171,12 +168,12 @@ button {
 .minimal-pane-drop-preview {
   position: absolute;
   margin: 5px;
-  border: 1px solid rgba(155, 234, 53, 0.9);
+  border: 1px solid rgb(var(--minimal-accent-rgb) / 0.9);
   border-radius: 5px;
-  background: rgba(155, 234, 53, 0.18);
+  background: rgb(var(--minimal-accent-rgb) / 0.18);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.05),
-    0 0 14px rgba(155, 234, 53, 0.12);
+    0 0 14px rgb(var(--minimal-accent-rgb) / 0.12);
 }
 
 .minimal-pane-drop-preview.top {
@@ -215,7 +212,6 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
 .minimal-pane-divider {
   position: relative;
-  z-index: 50;
   width: 100%;
   height: 100%;
   background: transparent;
@@ -255,14 +251,14 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 .minimal-pane-divider.row:hover::before,
 .minimal-pane-divider.row:active::before {
   width: 2px;
-  background: var(--minimal-accent);
+  background: rgb(var(--minimal-accent-rgb));
   transform: translateX(-1px);
 }
 
 .minimal-pane-divider.column:hover::before,
 .minimal-pane-divider.column:active::before {
   height: 2px;
-  background: var(--minimal-accent);
+  background: rgb(var(--minimal-accent-rgb));
   transform: translateY(1px);
 }
 
@@ -297,8 +293,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   border: 1px solid var(--minimal-border);
   background: var(--minimal-surface);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(16px) saturate(115%);
-  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
   pointer-events: auto;
 }
 
@@ -326,6 +322,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: #d8d8da;
   background: transparent;
   cursor: pointer;
+}
+
+.minimal-edge-launcher button,
+.minimal-annotation-toolbar button {
   transition: color 110ms ease, background 110ms ease;
 }
 
@@ -358,13 +358,13 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
 .minimal-edge-reveal:hover,
 .minimal-edge-reveal:focus-visible {
-  color: var(--minimal-accent);
+  color: rgb(var(--minimal-accent-rgb));
   opacity: 1;
 }
 
 .minimal-edge-launcher button:hover:not(:disabled),
 .minimal-edge-launcher button.selected {
-  color: var(--minimal-accent);
+  color: rgb(var(--minimal-accent-rgb));
   background: rgba(255, 255, 255, 0.045);
 }
 
@@ -386,8 +386,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--minimal-accent);
-  box-shadow: 0 0 7px rgba(155, 234, 53, 0.42);
+  background: rgb(var(--minimal-accent-rgb));
+  box-shadow: 0 0 7px rgb(var(--minimal-accent-rgb) / 0.42);
 }
 
 .minimal-edge-launcher button:focus-visible,
@@ -397,7 +397,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 .minimal-empty-state:focus-visible,
 .minimal-reset-button:focus-visible,
 .minimal-channel-row input:focus-visible {
-  outline: 2px solid var(--minimal-accent);
+  outline: 2px solid rgb(var(--minimal-accent-rgb));
   outline-offset: -2px;
 }
 
@@ -501,8 +501,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--minimal-text);
   background: var(--minimal-surface-strong);
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(16px) saturate(115%);
-  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
   animation: minimal-context-enter 90ms ease-out;
 }
 
@@ -545,8 +545,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-pane-action.active:not(:disabled) {
-  color: var(--minimal-accent);
-  background: rgba(155, 234, 53, 0.075);
+  color: rgb(var(--minimal-accent-rgb));
+  background: rgb(var(--minimal-accent-rgb) / 0.075);
 }
 
 .minimal-pane-action.destructive:hover:not(:disabled) {
@@ -604,13 +604,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-channel-toggle input {
-  accent-color: var(--minimal-accent);
+  accent-color: rgb(var(--minimal-accent-rgb));
 }
 
 .minimal-channel-toggle span {
   overflow: auto;
-  /* text-overflow: ellipsis; */
-  white-space: wrap;
 }
 
 .minimal-color-input {
@@ -692,11 +690,12 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   background: rgba(16, 16, 18, 0.7);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   cursor: pointer;
 }
 
 .minimal-empty-state:hover {
-  border-color: rgba(155, 234, 53, 0.58);
+  border-color: rgb(var(--minimal-accent-rgb) / 0.58);
   background: rgba(20, 20, 22, 0.88);
 }
 
@@ -755,7 +754,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   line-height: 1.35;
   text-align: center;
   pointer-events: none;
-  animation: minimal-notice-enter 120ms ease-out;
+  animation: minimal-rise-enter 120ms ease-out;
 }
 
 .minimal-annotation-toolbar {
@@ -773,9 +772,9 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--minimal-text);
   background: var(--minimal-surface-strong);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(16px) saturate(115%);
-  -webkit-backdrop-filter: blur(16px) saturate(115%);
-  animation: minimal-annotation-enter 120ms ease-out;
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
+  animation: minimal-rise-enter 120ms ease-out;
 }
 
 .minimal-annotation-toolbar button {
@@ -790,9 +789,6 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   background: transparent;
   font-size: 0.72rem;
   cursor: pointer;
-  transition:
-    color 110ms ease,
-    background 110ms ease;
 }
 
 .minimal-annotation-toolbar button:hover {
@@ -801,8 +797,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-annotation-toolbar button.selected {
-  color: var(--minimal-accent);
-  background: rgba(155, 234, 53, 0.07);
+  color: rgb(var(--minimal-accent-rgb));
+  background: rgb(var(--minimal-accent-rgb) / 0.07);
 }
 
 .minimal-annotation-separator {
@@ -838,23 +834,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   }
 }
 
-@keyframes minimal-notice-enter {
+@keyframes minimal-rise-enter {
   from {
     opacity: 0;
     transform: translate(-50%, 3px);
   }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
-}
-
-@keyframes minimal-annotation-enter {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 3px);
-  }
-
   to {
     opacity: 1;
     transform: translate(-50%, 0);
@@ -869,21 +853,18 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   position: absolute;
   bottom: calc(100% + 14px);
   left: 50%;
-
   display: grid;
   min-width: 130px;
   gap: 2px;
   padding: 4px;
-
   transform: translateX(-50%);
-
   border: 1px solid var(--minimal-border);
   border-radius: 8px;
   background: var(--minimal-surface-strong);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(16px) saturate(115%);
-
-  animation: minimal-shape-menu-enter 100ms ease-out;
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
+  animation: minimal-rise-enter 100ms ease-out;
 }
 
 .minimal-shape-menu button {
@@ -892,36 +873,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   white-space: nowrap;
 }
 
-@keyframes minimal-shape-menu-enter {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 3px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
-}
-
 @media (max-width: 560px) {
-  .minimal-floating-chrome {
-    right: 0;
-    width: 44px;
-  }
-
   .minimal-tool-surface {
     right: calc(100% + 6px);
     max-width: calc(100vw - 68px);
-  }
-
-  .minimal-edge-launcher {
-    width: 44px;
-  }
-
-  .minimal-edge-launcher button {
-    width: 42px;
-    height: 44px;
   }
 
   .minimal-channel-drawer {
@@ -943,30 +898,30 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-floating-chrome,
   .minimal-image-label,
   .minimal-pane-divider::before,
-  .minimal-edge-launcher button {
+  .minimal-edge-launcher button,
+  .minimal-annotation-toolbar button {
     transition: none;
   }
 
-  .minimal-tool-surface {
-    animation: none;
-  }
-
-  .minimal-pane-context-menu {
-    animation: none;
-  }
-
-  .minimal-workspace-notice {
+  .minimal-tool-surface,
+  .minimal-pane-context-menu,
+  .minimal-workspace-notice,
+  .minimal-annotation-toolbar,
+  .minimal-shape-menu {
     animation: none;
   }
 }
 
 @supports not (backdrop-filter: blur(1px)) {
+  .minimal-image-label,
   .minimal-edge-launcher,
   .minimal-edge-reveal,
   .minimal-tool-surface,
   .minimal-pane-context-menu,
   .minimal-empty-state,
-  .minimal-workspace-notice {
+  .minimal-workspace-notice,
+  .minimal-annotation-toolbar,
+  .minimal-shape-menu {
     background: #141416;
   }
 }
