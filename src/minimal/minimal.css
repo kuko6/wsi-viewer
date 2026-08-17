@@ -467,8 +467,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--minimal-muted);
   font-size: 0.67rem;
   line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .minimal-tool-close {
@@ -822,27 +821,17 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: 0;
 }
 
-.minimal-annotation-list-picker {
-  position: relative;
+.minimal-annotation-drawer {
+  width: min(280px, calc(100vw - 94px));
+  min-width: 0;
+  flex: 0 1 280px;
+  max-height: calc(100vh - 32px);
 }
 
-.minimal-annotation-list {
-  position: absolute;
-  bottom: calc(100% + 14px);
-  left: 50%;
+.minimal-annotation-panel {
   display: flex;
-  width: min(280px, calc(100vw - 32px));
-  max-height: min(420px, calc(100vh - 96px));
+  max-height: calc(100vh - 34px);
   flex-direction: column;
-  transform: translateX(-50%);
-  border: 1px solid var(--minimal-border);
-  border-radius: 9px;
-  color: var(--minimal-text);
-  background: var(--minimal-surface-strong);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
-  backdrop-filter: var(--minimal-blur);
-  -webkit-backdrop-filter: var(--minimal-blur);
-  animation: minimal-rise-enter 100ms ease-out;
 }
 
 .minimal-annotation-list-heading {
@@ -851,7 +840,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 12px 10px;
+  padding: 14px 14px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.085);
 }
 
@@ -867,9 +856,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-annotation-list-heading p {
+  overflow: hidden;
   margin: 3px 0 0;
   color: var(--minimal-muted);
   font-size: 0.65rem;
+  overflow-wrap: anywhere;
 }
 
 .minimal-annotation-list-empty {
@@ -1049,6 +1040,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
     width: min(316px, calc(100vw - 68px));
   }
 
+  .minimal-annotation-drawer {
+    width: min(280px, calc(100vw - 68px));
+  }
+
   .minimal-pane-menu {
     width: min(218px, calc(100vw - 68px));
   }
@@ -1073,8 +1068,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-pane-context-menu,
   .minimal-workspace-notice,
   .minimal-annotation-toolbar,
-  .minimal-shape-menu,
-  .minimal-annotation-list {
+  .minimal-shape-menu {
     animation: none;
   }
 }
@@ -1088,8 +1082,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   .minimal-empty-state,
   .minimal-workspace-notice,
   .minimal-annotation-toolbar,
-  .minimal-shape-menu,
-  .minimal-annotation-list {
+  .minimal-shape-menu {
     background: #141416;
   }
 }

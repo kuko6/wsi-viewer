@@ -58,14 +58,17 @@ function IntegerInput(props: {
 
 export function ChannelPanel({
   controls,
+  fileName,
 }: {
   controls: MinimalChannelControls
+  fileName: string | null
 }) {
   return (
     <aside className="minimal-channel-panel">
       <div className="minimal-channel-heading">
         <div>
           <h2 id="minimal-channel-tools-title">Channels</h2>
+          <p>{fileName ?? "Image"}</p>
           <p>
             {controls.channels.length} available · {controls.loadedCount} loaded
           </p>

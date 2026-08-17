@@ -9,8 +9,6 @@ import {
   IconRectangle,
   IconSketching,
 } from "@tabler/icons-react";
-import type { ImageAnnotation } from "../../types";
-import { AnnotationListPanel } from "./AnnotationListPanel";
 
 type AnnotationTool =
   | "select"
@@ -56,15 +54,8 @@ function AnnotationToolButton({
 export function AnnotationToolbar(props: {
   activeTool: AnnotationTool;
   onToolChange: (tool: AnnotationTool) => void;
-  annotations: ImageAnnotation[];
-  selectedAnnotationId: string | null;
-  onSelectAnnotation: (id: string | null) => void;
-  onDeleteAnnotation: (id: string) => void;
-  onSetAnnotationColor: (
-    id: string,
-    color: [number, number, number],
-  ) => void;
-  onRenameAnnotation: (id: string, name: string) => void;
+  listOpen: boolean;
+  onListOpenChange: (open: boolean) => void;
 }) {
   const { activeTool, onToolChange } = props;
 
@@ -72,11 +63,7 @@ export function AnnotationToolbar(props: {
 
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
-  const [listOpen, setListOpen] = useState(false);
-
   const shapeMenuRef = useRef<HTMLDivElement>(null);
-
-  const listRef = useRef<HTMLDivElement>(null);
 
   const ShapeIcon = shape === "rectangle" ? IconRectangle : IconOvalVertical;
 
@@ -170,30 +157,18 @@ export function AnnotationToolbar(props: {
 
       <div className="minimal-annotation-separator" />
 
-      <div ref={listRef} className="minimal-annotation-list-picker">
-        {listOpen && (
-          <AnnotationListPanel
-            annotations={props.annotations}
-            selectedAnnotationId={props.selectedAnnotationId}
-            onSelectAnnotation={props.onSelectAnnotation}
-            onDeleteAnnotation={props.onDeleteAnnotation}
-            onSetAnnotationColor={props.onSetAnnotationColor}
-            onRenameAnnotation={props.onRenameAnnotation}
-          />
-        )}
-        <button
-          type="button"
-          className={`minimal-annotation-list-button${
-            listOpen ? " selected" : ""
-          }`}
-          title="Annotation list"
-          aria-label="Annotation list"
-          aria-expanded={listOpen}
-          onClick={() => setListOpen((open) => !open)}
-        >
-          <ToolIcon icon={IconList} />
-        </button>
-      </div>
+      <button
+        type="button"
+        className={`minimal-annotation-list-button${
+          props.listOpen ? " selected" : ""
+        }`}
+        title="Annotation list"
+        aria-label="Annotation list"
+        aria-expanded={props.listOpen}
+        onClick={() => props.onListOpenChange(!props.listOpen)}
+      >
+        <ToolIcon icon={IconList} />
+      </button>
     </nav>
   );
 }

@@ -4,6 +4,7 @@ import { hexToRgb, rgbToHex } from "../../lib/color";
 import type { ImageAnnotation } from "../../types";
 
 export function AnnotationListPanel(props: {
+  fileName: string | null;
   annotations: ImageAnnotation[];
   selectedAnnotationId: string | null;
   onSelectAnnotation: (id: string | null) => void;
@@ -24,10 +25,11 @@ export function AnnotationListPanel(props: {
   }
 
   return (
-    <aside className="minimal-annotation-list">
+    <aside className="minimal-annotation-panel">
       <header className="minimal-annotation-list-heading">
         <div>
           <h2>Annotations</h2>
+          <p>{props.fileName ?? "Image"}</p>
           <p>
             {props.annotations.length === 0
               ? "No annotations yet"

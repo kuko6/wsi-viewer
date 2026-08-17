@@ -1,4 +1,4 @@
-import { type ComponentType, useEffect, useRef } from "react";
+import { type ComponentType, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   IconChevronLeft,
@@ -12,6 +12,7 @@ import { IconAnnotationBlob } from '../../icons/custom'
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
 import type { ImageAnnotation } from "../../types";
+import { AnnotationListPanel } from "./AnnotationListPanel";
 import { ChannelPanel } from "./ChannelPanel";
 import { MinimalPaneOptions } from "./MinimalPaneOptions";
 import { AnnotationToolbar } from "./AnnotationToolbar";
@@ -63,6 +64,7 @@ export function MinimalViewerChrome(props: {
 }) {
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { openTool, onOpenToolChange } = props;
+  const [annotationListOpen, setAnnotationListOpen] = useState(false);
 
   useEffect(() => {
     // if (!openTool) return;
@@ -149,9 +151,35 @@ export function MinimalViewerChrome(props: {
             aria-modal="false"
             aria-labelledby="minimal-channel-tools-title"
           >
-            <ChannelPanel controls={props.channels} />
+            <ChannelPanel
+              controls={props.channels}
+              fileName={props.fileName}
+            />
           </section>
         )}
+
+        {!props.toolDockHidden &&
+          openTool === "annotations" &&
+          annotationListOpen &&
+          hasImage && (
+            <section
+              id="minimal-annotation-list-tools"
+              className="minimal-tool-surface minimal-annotation-drawer"
+              role="dialog"
+              aria-modal="false"
+              aria-labelledby="minimal-annotation-list-tools-title"
+            >
+              <AnnotationListPanel
+                fileName={props.fileName}
+                annotations={props.annotations}
+                selectedAnnotationId={props.selectedAnnotationId}
+                onSelectAnnotation={props.onSelectAnnotation}
+                onDeleteAnnotation={props.onDeleteAnnotation}
+                onSetAnnotationColor={props.onSetAnnotationColor}
+                onRenameAnnotation={props.onRenameAnnotation}
+              />
+            </section>
+          )}
 
         {props.toolDockHidden
           ? (
@@ -249,12 +277,8 @@ export function MinimalViewerChrome(props: {
           <AnnotationToolbar
             activeTool={props.annotationTool}
             onToolChange={props.onAnnotationToolChange}
-            annotations={props.annotations}
-            selectedAnnotationId={props.selectedAnnotationId}
-            onSelectAnnotation={props.onSelectAnnotation}
-            onDeleteAnnotation={props.onDeleteAnnotation}
-            onSetAnnotationColor={props.onSetAnnotationColor}
-            onRenameAnnotation={props.onRenameAnnotation}
+            listOpen={annotationListOpen}
+            onListOpenChange={setAnnotationListOpen}
           />
         )}
     </>,
