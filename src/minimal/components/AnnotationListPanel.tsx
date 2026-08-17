@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { IconTrash, IconX } from "@tabler/icons-react";
+import { IconTrash } from "@tabler/icons-react";
 import { hexToRgb, rgbToHex } from "../../lib/color";
 import type { ImageAnnotation } from "../../types";
 
@@ -13,7 +13,6 @@ export function AnnotationListPanel(props: {
     color: [number, number, number],
   ) => void;
   onRenameAnnotation: (id: string, name: string) => void;
-  onClose: () => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const editingInputRef = useRef<HTMLInputElement>(null)
@@ -35,14 +34,6 @@ export function AnnotationListPanel(props: {
               : `${props.annotations.length} drawn`}
           </p>
         </div>
-        <button
-          type="button"
-          className="minimal-tool-close"
-          aria-label="Close annotation list"
-          onClick={props.onClose}
-        >
-          <IconX aria-hidden="true" size={18} stroke={1.6} />
-        </button>
       </header>
       {props.annotations.length === 0 ? (
         <p className="minimal-annotation-list-empty">

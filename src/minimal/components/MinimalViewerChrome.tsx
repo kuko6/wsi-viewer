@@ -6,7 +6,6 @@ import {
   IconLayersSubtract,
   IconLayout,
   type IconProps,
-  IconX,
 } from "@tabler/icons-react";
 
 import { IconAnnotationBlob } from '../../icons/custom'
@@ -119,14 +118,6 @@ export function MinimalViewerChrome(props: {
                 <h2 id="minimal-pane-tools-title">Pane</h2>
                 <p>{props.fileName ?? "Empty pane"}</p>
               </div>
-              <button
-                type="button"
-                className="minimal-tool-close"
-                aria-label="Close pane controls"
-                onClick={() => props.onOpenToolChange(null)}
-              >
-                <IconX aria-hidden="true" size={18} stroke={1.6} />
-              </button>
             </header>
             <MinimalPaneOptions
               variant="drawer"
@@ -158,10 +149,7 @@ export function MinimalViewerChrome(props: {
             aria-modal="false"
             aria-labelledby="minimal-channel-tools-title"
           >
-            <ChannelPanel
-              controls={props.channels}
-              onClose={() => props.onOpenToolChange(null)}
-            />
+            <ChannelPanel controls={props.channels} />
           </section>
         )}
 

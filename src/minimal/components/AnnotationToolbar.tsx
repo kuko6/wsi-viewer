@@ -179,7 +179,6 @@ export function AnnotationToolbar(props: {
             onDeleteAnnotation={props.onDeleteAnnotation}
             onSetAnnotationColor={props.onSetAnnotationColor}
             onRenameAnnotation={props.onRenameAnnotation}
-            onClose={() => setListOpen(false)}
           />
         )}
         <button
