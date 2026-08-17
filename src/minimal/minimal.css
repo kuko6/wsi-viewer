@@ -430,7 +430,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-channel-drawer {
-  width: min(316px, calc(100vw - 94px));
+  width: min(218px, calc(100vw - 94px));
   min-width: 0;
   flex: 0 1 316px;
   max-height: calc(100vh - 32px);
@@ -822,7 +822,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-annotation-drawer {
-  width: min(280px, calc(100vw - 94px));
+  width: min(218px, calc(100vw - 94px));
   min-width: 0;
   flex: 0 1 280px;
   max-height: calc(100vh - 32px);
