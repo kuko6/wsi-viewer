@@ -9,6 +9,8 @@ import {
   IconRectangle,
   IconSketching,
 } from "@tabler/icons-react";
+import type { ImageAnnotation } from "../../types";
+import { AnnotationListPanel } from "./AnnotationListPanel";
 
 type AnnotationTool =
   | "select"
@@ -51,14 +53,30 @@ function AnnotationToolButton({
   );
 }
 
-export function AnnotationToolbar() {
-  const [activeTool, setActiveTool] = useState<AnnotationTool>("select");
+export function AnnotationToolbar(props: {
+  activeTool: AnnotationTool;
+  onToolChange: (tool: AnnotationTool) => void;
+  annotations: ImageAnnotation[];
+  selectedAnnotationId: string | null;
+  onSelectAnnotation: (id: string | null) => void;
+  onDeleteAnnotation: (id: string) => void;
+  onSetAnnotationColor: (
+    id: string,
+    color: [number, number, number],
+  ) => void;
+  onRenameAnnotation: (id: string, name: string) => void;
+}) {
+  const { activeTool, onToolChange } = props;
 
   const [shape, setShape] = useState<GeometricShape>("rectangle");
 
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
+  const [listOpen, setListOpen] = useState(false);
+
   const shapeMenuRef = useRef<HTMLDivElement>(null);
+
+  const listRef = useRef<HTMLDivElement>(null);
 
   const ShapeIcon = shape === "rectangle" ? IconRectangle : IconOvalVertical;
 
@@ -67,6 +85,7 @@ export function AnnotationToolbar() {
 
     const handlePointerDown = (event: PointerEvent) => {
       if (
+        shapeMenuOpen &&
         shapeMenuRef.current &&
         !shapeMenuRef.current.contains(event.target as Node)
       ) {
@@ -91,26 +110,26 @@ export function AnnotationToolbar() {
         label="Select"
         icon={IconPointer2}
         selected={activeTool === "select"}
-        onClick={() => setActiveTool("select")}
+        onClick={() => onToolChange("select")}
       />
       {/* NOTE: Doesnt need to be included in the first minimal version */}
       <AnnotationToolButton
         label="Click"
         icon={IconClick}
         selected={activeTool === "click"}
-        onClick={() => setActiveTool("click")}
+        onClick={() => onToolChange("click")}
       />
       <AnnotationToolButton
         label="Freehand"
         icon={IconSketching}
         selected={activeTool === "freehand"}
-        onClick={() => setActiveTool("freehand")}
+        onClick={() => onToolChange("freehand")}
       />
       <AnnotationToolButton
         label="Polygon"
         icon={IconPolygon}
         selected={activeTool === "polygon"}
-        onClick={() => setActiveTool("polygon")}
+        onClick={() => onToolChange("polygon")}
       />
       <div ref={shapeMenuRef} className="minimal-shape-picker">
         {shapeMenuOpen && (
@@ -143,7 +162,7 @@ export function AnnotationToolbar() {
           icon={ShapeIcon}
           selected={activeTool === "shape"}
           onClick={() => {
-            setActiveTool("shape");
+            onToolChange("shape");
             setShapeMenuOpen((open) => !open);
           }}
         />
@@ -151,13 +170,31 @@ export function AnnotationToolbar() {
 
       <div className="minimal-annotation-separator" />
 
-      <button
-        type="button"
-        className="minimal-annotation-list-button"
-        title="Annotation list"
-      >
-        <ToolIcon icon={IconList} />
-      </button>
+      <div ref={listRef} className="minimal-annotation-list-picker">
+        {listOpen && (
+          <AnnotationListPanel
+            annotations={props.annotations}
+            selectedAnnotationId={props.selectedAnnotationId}
+            onSelectAnnotation={props.onSelectAnnotation}
+            onDeleteAnnotation={props.onDeleteAnnotation}
+            onSetAnnotationColor={props.onSetAnnotationColor}
+            onRenameAnnotation={props.onRenameAnnotation}
+            onClose={() => setListOpen(false)}
+          />
+        )}
+        <button
+          type="button"
+          className={`minimal-annotation-list-button${
+            listOpen ? " selected" : ""
+          }`}
+          title="Annotation list"
+          aria-label="Annotation list"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen((open) => !open)}
+        >
+          <ToolIcon icon={IconList} />
+        </button>
+      </div>
     </nav>
   );
 }

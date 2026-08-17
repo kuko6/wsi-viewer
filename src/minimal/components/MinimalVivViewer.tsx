@@ -8,12 +8,14 @@ import {
 import {
   ColorPaletteExtension,
   DETAIL_VIEW_ID,
-  DetailView,
   VivViewer,
   getDefaultInitialViewState,
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
 import type { MinimalViewportController } from '../model/viewport'
+import type { AnnotationPoint, ImageAnnotation } from '../../types'
+import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
+import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
 
 const IMAGE_TILE_CACHE_SIZE = 64
 
@@ -55,6 +57,11 @@ export function MinimalVivViewer(props: {
   colors: [number, number, number][]
   contrastLimits: [number, number][]
   channelsVisible: boolean[]
+  annotationTool: 'freehand' | null
+  annotations: ImageAnnotation[]
+  selectedAnnotationId: string | null
+  onCreateAnnotation: (points: AnnotationPoint[]) => void
+  onSelectAnnotation: (id: string | null) => void
   registerViewportController: (
     controller: MinimalViewportController,
   ) => () => void
@@ -107,16 +114,6 @@ export function MinimalVivViewer(props: {
     return () => observer.disconnect()
   }, [])
 
-  const detailView = useMemo(
-    () =>
-      new DetailView({
-        id: DETAIL_VIEW_ID,
-        width: Math.max(1, dimensions.width),
-        height: Math.max(1, dimensions.height),
-      }),
-    [dimensions.height, dimensions.width],
-  )
-
   const { session } = props
 
   useLayoutEffect(() => {
@@ -146,6 +143,22 @@ export function MinimalVivViewer(props: {
     onViewStateChangeRef.current(nextViewState)
   }, [dimensions, props.initialViewState, session, viewState])
 
+  const interaction = useMinimalAnnotationInteraction({
+    height: Math.max(1, dimensions.height),
+    width: Math.max(1, dimensions.width),
+    annotationTool: props.annotationTool,
+    annotations: props.annotations,
+    sessionId: session?.id ?? null,
+    onCreateAnnotation: props.onCreateAnnotation,
+    onSelectAnnotation: props.onSelectAnnotation,
+  })
+  const overlayLayers = useMinimalAnnotationLayers({
+    annotations: props.annotations,
+    selectedAnnotationId: props.selectedAnnotationId,
+    draftPoints: interaction.draftPoints,
+    hasImage: session !== null,
+  })
+
   const hasImage = session !== null
   const layerConfig = {
     loader: session?.loader ?? BLANK_LOADER,
@@ -159,10 +172,13 @@ export function MinimalVivViewer(props: {
   }
 
   return (
-    <div className="minimal-viewer" ref={containerRef}>
+    <div
+      className={`minimal-viewer${interaction.annotationMode ? ' annotating' : ''}`}
+      ref={containerRef}
+    >
       <VivViewer
         layerProps={[layerConfig]}
-        views={[detailView]}
+        views={[interaction.detailView]}
         viewStates={[
           {
             ...(viewState ?? EMPTY_VIEW_STATE),
@@ -174,7 +190,25 @@ export function MinimalVivViewer(props: {
           setViewState(viewState)
           onViewStateChangeRef.current(viewState)
         }}
-        deckProps={{ id: `minimal-deck-${props.paneId}` }}
+        deckProps={{
+          id: `minimal-deck-${props.paneId}`,
+          layers: overlayLayers,
+          onClick: interaction.annotationMode
+            ? undefined
+            : interaction.handleDeckClick,
+          onDragStart:
+            props.annotationTool === 'freehand'
+              ? interaction.handleDragStart
+              : undefined,
+          onDrag:
+            props.annotationTool === 'freehand'
+              ? interaction.handleDrag
+              : undefined,
+          onDragEnd:
+            props.annotationTool === 'freehand'
+              ? interaction.handleDragEnd
+              : undefined,
+        }}
         // @ts-expect-error VivViewer accepts useDevicePixels but omits it from its .d.ts
         useDevicePixels={false}
       />

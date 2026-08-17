@@ -12,11 +12,14 @@ import {
 import { IconAnnotationBlob } from '../../icons/custom'
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
+import type { ImageAnnotation } from "../../types";
 import { ChannelPanel } from "./ChannelPanel";
 import { MinimalPaneOptions } from "./MinimalPaneOptions";
 import { AnnotationToolbar } from "./AnnotationToolbar";
 
 export type MinimalViewerTool = "pane" | "channels" | "annotations" | null;
+
+export type MinimalAnnotationTool = "select" | "freehand" | "polygon" | "click" | "shape";
 
 type IconComponent = ComponentType<IconProps>;
 
@@ -32,6 +35,17 @@ export function MinimalViewerChrome(props: {
   channels: MinimalChannelControls;
   openTool: MinimalViewerTool;
   toolDockHidden: boolean;
+  annotationTool: MinimalAnnotationTool;
+  onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
+  annotations: ImageAnnotation[];
+  selectedAnnotationId: string | null;
+  onSelectAnnotation: (id: string | null) => void;
+  onDeleteAnnotation: (id: string) => void;
+  onSetAnnotationColor: (
+    id: string,
+    color: [number, number, number],
+  ) => void;
+  onRenameAnnotation: (id: string, name: string) => void;
   isAnchor: boolean;
   canLink: boolean;
   synchronized: boolean;
@@ -243,7 +257,18 @@ export function MinimalViewerChrome(props: {
       </div>
       {!props.toolDockHidden &&
         openTool === "annotations" &&
-        hasImage && <AnnotationToolbar />}
+        hasImage && (
+          <AnnotationToolbar
+            activeTool={props.annotationTool}
+            onToolChange={props.onAnnotationToolChange}
+            annotations={props.annotations}
+            selectedAnnotationId={props.selectedAnnotationId}
+            onSelectAnnotation={props.onSelectAnnotation}
+            onDeleteAnnotation={props.onDeleteAnnotation}
+            onSetAnnotationColor={props.onSetAnnotationColor}
+            onRenameAnnotation={props.onRenameAnnotation}
+          />
+        )}
     </>,
     document.body,
   );

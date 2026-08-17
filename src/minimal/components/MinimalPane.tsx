@@ -4,6 +4,7 @@ import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
 import type { MinimalPaneState } from '../model/paneState'
 import type { MinimalViewportController } from '../model/viewport'
+import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { MinimalVivViewer } from './MinimalVivViewer'
@@ -49,10 +50,27 @@ export function MinimalPane(props: {
     y: number
   } | null>(null)
   const channels = useMinimalChannels(pane.session)
+  const {
+    tool: annotationTool,
+    setTool: setAnnotationTool,
+    annotations,
+    selectedAnnotationId,
+    addAnnotation,
+    selectAnnotation,
+    deleteAnnotation,
+    setAnnotationColor,
+    renameAnnotation,
+  } = useMinimalAnnotations(pane.id, pane.session?.id ?? null)
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
   })
+
+  // Closing the annotations drawer returns the pane to select mode so a
+  // hidden tool never silently blocks left-drag panning.
+  useEffect(() => {
+    if (props.openTool !== 'annotations') setAnnotationTool(null)
+  }, [props.openTool, setAnnotationTool])
 
   const openFiles = (files: FileList | File[]) => {
     const selected = Array.from(files)
@@ -121,6 +139,11 @@ export function MinimalPane(props: {
           colors={channels.activeColors}
           contrastLimits={channels.activeContrastLimits}
           channelsVisible={channels.activeVisible}
+          annotationTool={annotationTool}
+          annotations={annotations}
+          selectedAnnotationId={selectedAnnotationId}
+          onCreateAnnotation={addAnnotation}
+          onSelectAnnotation={selectAnnotation}
           registerViewportController={props.registerViewportController}
           onViewStateChange={props.onViewStateChange}
         />
@@ -194,6 +217,16 @@ export function MinimalPane(props: {
           channels={channels}
           openTool={props.openTool}
           toolDockHidden={props.toolDockHidden}
+          annotationTool={annotationTool ?? 'select'}
+          onAnnotationToolChange={(tool) =>
+            setAnnotationTool(tool === 'freehand' ? 'freehand' : null)
+          }
+          annotations={annotations}
+          selectedAnnotationId={selectedAnnotationId}
+          onSelectAnnotation={selectAnnotation}
+          onDeleteAnnotation={deleteAnnotation}
+          onSetAnnotationColor={setAnnotationColor}
+          onRenameAnnotation={renameAnnotation}
           isAnchor={props.isAnchor}
           canLink={props.canLink}
           synchronized={props.synchronized}
