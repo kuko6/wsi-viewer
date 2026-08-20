@@ -173,7 +173,11 @@ export function MinimalVivViewer(props: {
 
   return (
     <div
-      className={`minimal-viewer${interaction.annotationMode ? ' annotating' : ''}`}
+      className={`minimal-viewer${
+        interaction.annotationMode && !interaction.temporaryPan
+          ? ' annotating'
+          : ''
+      }`}
       ref={containerRef}
     >
       <VivViewer

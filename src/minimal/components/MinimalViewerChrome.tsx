@@ -1,4 +1,4 @@
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { type ComponentType, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   IconChevronLeft,
@@ -48,6 +48,8 @@ export function MinimalViewerChrome(props: {
   channels: MinimalChannelControls;
   metadata: OmeLikeMetadata | null;
   openTool: MinimalViewerTool;
+  annotationListOpen: boolean;
+  onAnnotationListOpenChange: (open: boolean) => void;
   toolDockHidden: boolean;
   annotationTool: MinimalAnnotationTool;
   onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
@@ -60,6 +62,11 @@ export function MinimalViewerChrome(props: {
     color: [number, number, number],
   ) => void;
   onRenameAnnotation: (id: string, name: string) => void;
+  annotationCanUndo: boolean;
+  onUndoAnnotation: () => void;
+  annotationsExporting: boolean;
+  annotationExportError: string | null;
+  onExportAnnotations: () => void;
   isAnchor: boolean;
   canLink: boolean;
   synchronized: boolean;
@@ -77,14 +84,36 @@ export function MinimalViewerChrome(props: {
   onClosePane: () => void;
 }) {
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const { openTool, onOpenToolChange } = props;
-  const [annotationListOpen, setAnnotationListOpen] = useState(false);
+  const {
+    active,
+    annotationCanUndo,
+    onOpenToolChange,
+    onUndoAnnotation,
+    openTool,
+    toolDockHidden,
+  } = props;
 
   useEffect(() => {
-    // if (!openTool) return;
-    if (!openTool || props.toolDockHidden) return;
+    if (!active || !openTool || toolDockHidden) return;
 
     const onDocumentKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const editingText =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable);
+      if (
+        openTool === "annotations" &&
+        !editingText &&
+        !event.shiftKey &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "z" &&
+        annotationCanUndo
+      ) {
+        event.preventDefault();
+        onUndoAnnotation();
+        return;
+      }
       if (event.key !== "Escape") return;
       onOpenToolChange(null);
       requestAnimationFrame(() => lastTriggerRef.current?.focus());
@@ -93,7 +122,14 @@ export function MinimalViewerChrome(props: {
     return () => {
       document.removeEventListener("keydown", onDocumentKeyDown);
     };
-  }, [onOpenToolChange, openTool, props.toolDockHidden]);
+  }, [
+    onOpenToolChange,
+    openTool,
+    active,
+    annotationCanUndo,
+    onUndoAnnotation,
+    toolDockHidden,
+  ]);
 
   if (!props.active) return null;
 
@@ -186,7 +222,7 @@ export function MinimalViewerChrome(props: {
 
         {!props.toolDockHidden &&
           openTool === "annotations" &&
-          annotationListOpen &&
+          props.annotationListOpen &&
           hasImage && (
             <section
               id="minimal-annotation-list-tools"
@@ -199,10 +235,13 @@ export function MinimalViewerChrome(props: {
                 fileName={props.fileName}
                 annotations={props.annotations}
                 selectedAnnotationId={props.selectedAnnotationId}
+                exporting={props.annotationsExporting}
+                exportError={props.annotationExportError}
                 onSelectAnnotation={props.onSelectAnnotation}
                 onDeleteAnnotation={props.onDeleteAnnotation}
                 onSetAnnotationColor={props.onSetAnnotationColor}
                 onRenameAnnotation={props.onRenameAnnotation}
+                onExport={props.onExportAnnotations}
               />
             </section>
           )}
@@ -283,12 +322,18 @@ export function MinimalViewerChrome(props: {
               <button
                 type="button"
                 className={openTool === "annotations" ? "selected" : ""}
-                disabled={!hasImage}
+                disabled={!hasImage || props.loading}
                 aria-label="Annotations controls"
                 aria-pressed={openTool === "annotations"}
                 aria-expanded={openTool === "annotations"}
                 aria-controls="minimal-annotations-tools"
-                title={hasImage ? "Annotations" : "Opens annotation options"}
+                title={
+                  !hasImage
+                    ? "Open an image to annotate"
+                    : props.loading
+                      ? "Annotations are paused while the image changes"
+                      : "Annotations"
+                }
                 onClick={(event) =>
                   toggleTool("annotations", event.currentTarget)}
               >
@@ -313,12 +358,15 @@ export function MinimalViewerChrome(props: {
       </div>
       {!props.toolDockHidden &&
         openTool === "annotations" &&
+        !props.loading &&
         hasImage && (
           <AnnotationToolbar
             activeTool={props.annotationTool}
             onToolChange={props.onAnnotationToolChange}
-            listOpen={annotationListOpen}
-            onListOpenChange={setAnnotationListOpen}
+            canUndo={props.annotationCanUndo}
+            onUndo={props.onUndoAnnotation}
+            listOpen={props.annotationListOpen}
+            onListOpenChange={props.onAnnotationListOpenChange}
           />
         )}
     </>,

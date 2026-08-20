@@ -1220,6 +1220,31 @@ ipcMain.handle("snapshot:save", async (_event, payload: unknown) => {
   return result.filePath;
 });
 
+ipcMain.handle("annotations:save", async (_event, payload: unknown) => {
+  if (!win || typeof payload !== "object" || payload === null) return null;
+  const candidate = payload as {
+    json?: unknown;
+    defaultPath?: unknown;
+  };
+  if (
+    typeof candidate.json !== "string" ||
+    typeof candidate.defaultPath !== "string"
+  ) {
+    throw new Error("Invalid annotation export request");
+  }
+
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: candidate.defaultPath,
+    filters: [{
+      name: "GeoJSON",
+      extensions: ["geojson", "json"],
+    }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath, candidate.json, "utf8");
+  return result.filePath;
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();

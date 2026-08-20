@@ -56,6 +56,7 @@ export function MinimalWorkspace() {
   if (!layoutRef.current) layoutRef.current = layout
   const [activePaneId, setActivePaneId] = useState(panes[0].id)
   const [openTool, setOpenTool] = useState<MinimalViewerTool>(null)
+  const [annotationListOpen, setAnnotationListOpen] = useState(false)
   const [toolDockHidden, setToolDockHidden] = useState(false)
   const [anchorPaneId, setAnchorPaneId] = useState(panes[0].id)
   const [synchronized, setSynchronized] = useState(false)
@@ -189,6 +190,7 @@ export function MinimalWorkspace() {
         )
         return
       }
+      if (activePaneIdRef.current === originPaneId) setOpenTool(null)
 
       // The first source replaces the origin pane and does not consume an
       // additional WebGL context. Every further source needs one new visible
@@ -318,13 +320,21 @@ export function MinimalWorkspace() {
     ],
   )
 
+  const closePaneImage = useCallback(
+    async (paneId: string) => {
+      if (activePaneIdRef.current === paneId) setOpenTool(null)
+      await closeImage(paneId)
+    },
+    [closeImage],
+  )
+
   useEffect(() => {
     return subscribeMinimalMenu({
       openImages: (sources) => {
         openSources(activePaneIdRef.current, sources)
       },
       closeImage: () => {
-        void closeImage(activePaneIdRef.current)
+        void closePaneImage(activePaneIdRef.current)
       },
       splitRight: () => splitPane(activePaneIdRef.current, 'row'),
       splitBelow: () => splitPane(activePaneIdRef.current, 'column'),
@@ -336,7 +346,7 @@ export function MinimalWorkspace() {
     })
   }, [
     anchorPaneId,
-    closeImage,
+    closePaneImage,
     closePane,
     matchVisiblePanesViewTo,
     mirrorPane,
@@ -414,7 +424,9 @@ export function MinimalWorkspace() {
 
   useEffect(() => {
     if (
-      (openTool === 'channels' || openTool === 'info') &&
+      (openTool === 'channels' ||
+        openTool === 'info' ||
+        openTool === 'annotations') &&
       activePane?.session == null
     ) {
       setOpenTool(null)
@@ -451,9 +463,11 @@ export function MinimalWorkspace() {
         activePaneId={activePaneId}
         onActivate={activatePane}
         onOpenSources={openSources}
-        onCloseImage={(paneId) => void closeImage(paneId)}
+        onCloseImage={(paneId) => void closePaneImage(paneId)}
         openTool={openTool}
         onOpenToolChange={setOpenTool}
+        annotationListOpen={annotationListOpen}
+        onAnnotationListOpenChange={setAnnotationListOpen}
         toolDockHidden={toolDockHidden}
         onToolDockHiddenChange={setToolDockHidden}
         anchorPaneId={anchorPaneId}

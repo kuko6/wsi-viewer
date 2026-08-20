@@ -1,191 +1,216 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AnnotationPoint, ImageAnnotation } from '../types'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useSyncExternalStore,
+} from 'react'
+import { saveAnnotationsGeoJson } from '../lib/annotationExport'
+import type { AnnotationPoint } from '../types'
+import { prepareFreehandPoints } from './lib/freehandAnnotation'
+import {
+  annotationDocumentFor,
+  type AnnotationDocumentStore,
+} from './model/annotationDocument'
+import type { ImageSession } from './model/imageSession'
 
-const FREEHAND_MIN_VERTEX_COUNT = 3
-const FREEHAND_SIMPLIFY_TOLERANCE = 2
-const FREEHAND_MAX_VERTEX_COUNT = 160
-const ANNOTATION_COLOR: [number, number, number] = [142, 226, 250]
+type MinimalAnnotationTool = 'freehand' | null
 
-// Drop non-finite points, dedupe points closer than 0.5 px, and close the ring
-// by removing a trailing point that lands on the start point.
-function cleanAnnotationPoints(points: AnnotationPoint[]): AnnotationPoint[] {
-  const out: AnnotationPoint[] = []
-  for (const point of points) {
-    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue
-    const previous = out[out.length - 1]
-    if (
-      previous &&
-      Math.hypot(point[0] - previous[0], point[1] - previous[1]) < 0.5
-    ) {
-      continue
-    }
-    out.push([point[0], point[1]])
-  }
-  const first = out[0]
-  const last = out[out.length - 1]
-  if (
-    first &&
-    last &&
-    out.length > 1 &&
-    Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.5
-  ) {
-    out.pop()
-  }
-  return out
+type PaneAnnotationState = {
+  session: ImageSession | null
+  tool: MinimalAnnotationTool
+  selectedAnnotationId: string | null
 }
 
-function squaredDistanceToSegment(
-  point: AnnotationPoint,
-  start: AnnotationPoint,
-  end: AnnotationPoint,
-): number {
-  const dx = end[0] - start[0]
-  const dy = end[1] - start[1]
-  if (dx === 0 && dy === 0) {
-    return (point[0] - start[0]) ** 2 + (point[1] - start[1]) ** 2
+type PaneAnnotationAction =
+  | { type: 'reset'; session: ImageSession | null }
+  | {
+      type: 'set-tool'
+      session: ImageSession | null
+      tool: MinimalAnnotationTool
+    }
+  | {
+      type: 'select'
+      session: ImageSession | null
+      id: string | null
+    }
+
+function paneAnnotationReducer(
+  state: PaneAnnotationState,
+  action: PaneAnnotationAction,
+): PaneAnnotationState {
+  if (action.type === 'reset') {
+    return {
+      session: action.session,
+      tool: null,
+      selectedAnnotationId: null,
+    }
   }
-  const t = Math.max(
-    0,
-    Math.min(
-      1,
-      ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) /
-        (dx * dx + dy * dy),
-    ),
+  const current =
+    state.session === action.session
+      ? state
+      : {
+          session: action.session,
+          tool: null,
+          selectedAnnotationId: null,
+        }
+  if (action.type === 'set-tool') {
+    return current.tool === action.tool
+      ? current
+      : { ...current, tool: action.tool }
+  }
+  return current.selectedAnnotationId === action.id
+    ? current
+    : { ...current, selectedAnnotationId: action.id }
+}
+
+function annotationExists(store: AnnotationDocumentStore, id: string): boolean {
+  return store
+    .getSnapshot()
+    .annotations.some((annotation) => annotation.id === id)
+}
+
+export function useMinimalAnnotations(session: ImageSession | null) {
+  const documentStore = useMemo(() => annotationDocumentFor(session), [session])
+  const document = useSyncExternalStore(
+    documentStore.subscribe,
+    documentStore.getSnapshot,
+    documentStore.getSnapshot,
   )
-  const projectionX = start[0] + t * dx
-  const projectionY = start[1] + t * dy
-  return (point[0] - projectionX) ** 2 + (point[1] - projectionY) ** 2
-}
+  const [paneState, paneDispatch] = useReducer(paneAnnotationReducer, {
+    session,
+    tool: null,
+    selectedAnnotationId: null,
+  })
 
-// Ramer–Douglas–Peucker line simplification. Freehand drags produce hundreds
-// of points per stroke; this keeps the stored polygon small enough to edit
-// and export without collapsing the shape.
-function simplifyAnnotationPoints(
-  points: AnnotationPoint[],
-  tolerance: number,
-): AnnotationPoint[] {
-  if (points.length <= 2) {
-    return points.map((point) => [point[0], point[1]] as AnnotationPoint)
-  }
-  let maxDistance = 0
-  let maxIndex = 0
-  const threshold = tolerance * tolerance
-  const start = points[0]
-  const end = points[points.length - 1]
-  for (let index = 1; index < points.length - 1; index++) {
-    const distance = squaredDistanceToSegment(points[index], start, end)
-    if (distance > maxDistance) {
-      maxDistance = distance
-      maxIndex = index
-    }
-  }
-  if (maxDistance <= threshold) {
-    return [[start[0], start[1]], [end[0], end[1]]]
-  }
-  const before = simplifyAnnotationPoints(points.slice(0, maxIndex + 1), tolerance)
-  const after = simplifyAnnotationPoints(points.slice(maxIndex), tolerance)
-  return [...before.slice(0, -1), ...after]
-}
-
-function simplifyFreehandAnnotationPoints(
-  points: AnnotationPoint[],
-): AnnotationPoint[] {
-  let tolerance = FREEHAND_SIMPLIFY_TOLERANCE
-  let simplified = simplifyAnnotationPoints(points, tolerance)
-  if (simplified.length < FREEHAND_MIN_VERTEX_COUNT) return points
-  while (
-    simplified.length > FREEHAND_MAX_VERTEX_COUNT &&
-    tolerance < 32
-  ) {
-    tolerance *= 1.5
-    simplified = simplifyAnnotationPoints(points, tolerance)
-  }
-  return simplified.length >= FREEHAND_MIN_VERTEX_COUNT ? simplified : points
-}
-
-export function useMinimalAnnotations(
-  paneId: string,
-  sessionId: string | null,
-) {
-  const [tool, setTool] = useState<'freehand' | null>(null)
-  const [annotations, setAnnotations] = useState<ImageAnnotation[]>([])
-  const [selectedAnnotationId, setSelectedAnnotationId] =
-    useState<string | null>(null)
-  const annotationCounterRef = useRef(1)
-
-  // A new image (or a closed one) invalidates the previous pane's shapes.
   useEffect(() => {
-    setTool(null)
-    setAnnotations([])
-    setSelectedAnnotationId(null)
-    annotationCounterRef.current = 1
-  }, [sessionId])
+    paneDispatch({ type: 'reset', session })
+  }, [session])
+
+  const localStateMatchesSession = paneState.session === session
+  const tool = session && localStateMatchesSession ? paneState.tool : null
+  const selectedCandidate = localStateMatchesSession
+    ? paneState.selectedAnnotationId
+    : null
+  const selectedAnnotationId =
+    selectedCandidate && annotationExists(documentStore, selectedCandidate)
+      ? selectedCandidate
+      : null
+
+  useEffect(() => {
+    if (paneState.selectedAnnotationId && !selectedAnnotationId) {
+      paneDispatch({ type: 'select', session, id: null })
+    }
+  }, [paneState.selectedAnnotationId, selectedAnnotationId, session])
+
+  const setTool = useCallback(
+    (nextTool: MinimalAnnotationTool) => {
+      paneDispatch({
+        type: 'set-tool',
+        session,
+        tool: session ? nextTool : null,
+      })
+    },
+    [session],
+  )
 
   const addAnnotation = useCallback(
     (points: AnnotationPoint[]) => {
-      const cleaned = cleanAnnotationPoints(points)
-      const editablePoints = simplifyFreehandAnnotationPoints(cleaned)
-      if (editablePoints.length < FREEHAND_MIN_VERTEX_COUNT) return
-      const index = annotationCounterRef.current++
-      const annotation: ImageAnnotation = {
-        id: `${paneId}-annotation-${index}-${Date.now()}`,
-        name: `Annotation ${index}`,
-        tool: 'freehand',
-        points: editablePoints,
-        color: ANNOTATION_COLOR,
-        createdAt: Date.now(),
-        quantification: {
-          status: 'pending',
-          visibleChannels: [],
-        },
-      }
-      setAnnotations((current) => [...current, annotation])
-      setSelectedAnnotationId(annotation.id)
+      if (!session) return
+      const prepared = prepareFreehandPoints(points)
+      if (!prepared) return
+      const id = documentStore.createAnnotation(prepared)
+      paneDispatch({ type: 'select', session, id })
     },
-    [paneId],
+    [documentStore, session],
   )
 
-  const selectAnnotation = useCallback((id: string | null) => {
-    setSelectedAnnotationId(id)
-  }, [])
+  const selectAnnotation = useCallback(
+    (id: string | null) => {
+      const selectedId =
+        id === null || annotationExists(documentStore, id) ? id : null
+      paneDispatch({ type: 'select', session, id: selectedId })
+    },
+    [documentStore, session],
+  )
 
-  const deleteAnnotation = useCallback((id: string) => {
-    setAnnotations((current) =>
-      current.filter((annotation) => annotation.id !== id),
-    )
-    setSelectedAnnotationId((current) => (current === id ? null : current))
-  }, [])
+  const deleteAnnotation = useCallback(
+    (id: string) => {
+      const before = documentStore.getSnapshot().annotations
+      const deletedIndex = before.findIndex(
+        (annotation) => annotation.id === id,
+      )
+      if (deletedIndex < 0) return
+      documentStore.deleteAnnotation(id)
+      if (selectedAnnotationId === id) {
+        const after = documentStore.getSnapshot().annotations
+        const replacement = after[Math.min(deletedIndex, after.length - 1)]
+        paneDispatch({
+          type: 'select',
+          session,
+          id: replacement?.id ?? null,
+        })
+      }
+    },
+    [documentStore, selectedAnnotationId, session],
+  )
 
   const setAnnotationColor = useCallback(
     (id: string, color: [number, number, number]) => {
-      setAnnotations((current) =>
-        current.map((annotation) =>
-          annotation.id === id ? { ...annotation, color } : annotation,
-        ),
-      )
+      documentStore.setAnnotationColor(id, color)
     },
-    [],
+    [documentStore],
   )
 
-  const renameAnnotation = useCallback((id: string, name: string) => {
-    const trimmed = name.trim()
-    if (!trimmed) return
-    setAnnotations((current) =>
-      current.map((annotation) =>
-        annotation.id === id ? { ...annotation, name: trimmed } : annotation,
-      ),
+  const renameAnnotation = useCallback(
+    (id: string, name: string) => {
+      documentStore.renameAnnotation(id, name)
+    },
+    [documentStore],
+  )
+
+  const undo = useCallback(() => {
+    const before = documentStore.getSnapshot().annotations
+    documentStore.undo()
+    const after = documentStore.getSnapshot().annotations
+    const restored = after.find(
+      (annotation) =>
+        !before.some((previous) => previous.id === annotation.id),
     )
-  }, [])
+    if (restored) {
+      paneDispatch({ type: 'select', session, id: restored.id })
+    } else if (
+      selectedAnnotationId &&
+      !after.some((annotation) => annotation.id === selectedAnnotationId)
+    ) {
+      paneDispatch({ type: 'select', session, id: null })
+    }
+  }, [documentStore, selectedAnnotationId, session])
+
+  const exportAnnotations = useCallback(
+    async (imageName?: string): Promise<boolean> => {
+      if (!session) return false
+      const snapshot = documentStore.getSnapshot()
+      return saveAnnotationsGeoJson(
+        snapshot.annotations,
+        imageName ?? session.fileName,
+      )
+    },
+    [documentStore, session],
+  )
 
   return {
     tool,
     setTool,
-    annotations,
+    annotations: document.annotations,
     selectedAnnotationId,
     addAnnotation,
     selectAnnotation,
     deleteAnnotation,
     setAnnotationColor,
     renameAnnotation,
+    canUndo: document.history.length > 0,
+    undo,
+    exportAnnotations,
   }
 }

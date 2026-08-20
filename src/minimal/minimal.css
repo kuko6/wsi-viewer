@@ -803,6 +803,22 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   background: rgba(255, 255, 255, 0.055);
 }
 
+.minimal-annotation-toolbar button:focus-visible,
+.minimal-annotation-export:focus-visible,
+.minimal-annotation-name:focus-visible,
+.minimal-annotation-delete:focus-visible,
+.minimal-annotation-swatch:focus-within {
+  outline: 2px solid rgb(var(--minimal-accent-rgb));
+  outline-offset: -2px;
+}
+
+.minimal-annotation-toolbar button:disabled,
+.minimal-annotation-toolbar button:disabled:hover {
+  color: #69696e;
+  background: transparent;
+  cursor: default;
+}
+
 .minimal-annotation-toolbar button:not(.minimal-annotation-list button).selected {
   color: rgb(var(--minimal-accent-rgb));
   background: rgb(var(--minimal-accent-rgb) / 0.07);
@@ -819,6 +835,29 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   width: 36px;
   justify-content: center;
   padding: 0;
+}
+
+@media (max-width: 680px) {
+  .minimal-annotation-toolbar {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .minimal-annotation-toolbar button:not(.minimal-annotation-list button) {
+    width: 34px;
+    flex: 0 0 34px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .minimal-annotation-toolbar button:not(.minimal-annotation-list button) > span {
+    display: none;
+  }
+
+  .minimal-annotation-separator {
+    margin: 0 1px;
+  }
 }
 
 .minimal-annotation-drawer {
@@ -899,6 +938,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   min-width: 0;
 }
 
+.minimal-annotation-list-heading-copy {
+  flex: 1;
+}
+
 .minimal-annotation-list-heading h2 {
   margin: 0;
   font-size: 0.82rem;
@@ -912,6 +955,53 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--minimal-muted);
   font-size: 0.65rem;
   overflow-wrap: anywhere;
+}
+
+.minimal-annotation-list-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+  color: var(--minimal-muted);
+  font-size: 0.65rem;
+}
+
+.minimal-annotation-export {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  color: #c7c7ca;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.minimal-annotation-export:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.minimal-annotation-export:disabled,
+.minimal-annotation-export:disabled:hover {
+  color: #66666b;
+  background: transparent;
+  cursor: default;
+}
+
+.minimal-annotation-export-error {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(248, 113, 113, 0.18);
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.16);
+  font-size: 0.68rem;
+  line-height: 1.4;
 }
 
 .minimal-annotation-list-empty {

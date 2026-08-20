@@ -63,6 +63,8 @@ export function MinimalPaneLayout(props: {
   onCloseImage: (paneId: string) => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
+  annotationListOpen: boolean
+  onAnnotationListOpenChange: (open: boolean) => void
   toolDockHidden: boolean
   onToolDockHiddenChange: (hidden: boolean) => void
   anchorPaneId: string
@@ -178,6 +180,8 @@ export function MinimalPaneLayout(props: {
               onCloseImage={() => props.onCloseImage(pane.id)}
               openTool={props.openTool}
               onOpenToolChange={props.onOpenToolChange}
+              annotationListOpen={props.annotationListOpen}
+              onAnnotationListOpenChange={props.onAnnotationListOpenChange}
               toolDockHidden={props.toolDockHidden}
               onToolDockHiddenChange={props.onToolDockHiddenChange}
               isAnchor={pane.id === props.anchorPaneId}

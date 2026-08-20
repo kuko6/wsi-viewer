@@ -23,6 +23,8 @@ export function MinimalPane(props: {
   onCloseImage: () => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
+  annotationListOpen: boolean
+  onAnnotationListOpenChange: (open: boolean) => void
   toolDockHidden: boolean
   onToolDockHiddenChange: (hidden: boolean) => void
   isAnchor: boolean
@@ -50,6 +52,10 @@ export function MinimalPane(props: {
     x: number
     y: number
   } | null>(null)
+  const [annotationsExporting, setAnnotationsExporting] = useState(false)
+  const [annotationExportError, setAnnotationExportError] = useState<
+    string | null
+  >(null)
   const channels = useMinimalChannels(pane.session)
   const {
     tool: annotationTool,
@@ -61,17 +67,50 @@ export function MinimalPane(props: {
     deleteAnnotation,
     setAnnotationColor,
     renameAnnotation,
-  } = useMinimalAnnotations(pane.id, pane.session?.id ?? null)
+    canUndo,
+    undo,
+    exportAnnotations,
+  } = useMinimalAnnotations(pane.session)
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
   })
 
-  // Closing the annotations drawer returns the pane to select mode so a
-  // hidden tool never silently blocks left-drag panning.
+  // Only the active pane may own an annotation gesture. The floating chrome
+  // follows pane activation, and hiding it must never leave an invisible
+  // drawing mode intercepting the canvas.
   useEffect(() => {
-    if (props.openTool !== 'annotations') setAnnotationTool(null)
-  }, [props.openTool, setAnnotationTool])
+    if (
+      !props.active ||
+      pane.loading ||
+      props.openTool !== 'annotations' ||
+      props.toolDockHidden
+    ) {
+      setAnnotationTool(null)
+    }
+  }, [pane.loading, props.active, props.openTool, props.toolDockHidden, setAnnotationTool])
+
+  useEffect(() => {
+    setAnnotationsExporting(false)
+    setAnnotationExportError(null)
+  }, [pane.session?.id])
+
+  const exportAnnotationDocument = useCallback(async () => {
+    setAnnotationExportError(null)
+    setAnnotationsExporting(true)
+    try {
+      await exportAnnotations(pane.session?.fileName)
+    } catch (error) {
+      console.error('Unable to export annotations', error)
+      setAnnotationExportError(
+        error instanceof Error
+          ? error.message
+          : 'Could not save the annotation file.',
+      )
+    } finally {
+      setAnnotationsExporting(false)
+    }
+  }, [exportAnnotations, pane.session?.fileName])
 
   const openFiles = (files: FileList | File[]) => {
     const selected = Array.from(files)
@@ -216,8 +255,14 @@ export function MinimalPane(props: {
           fileName={pane.session?.fileName ?? null}
           loading={pane.loading}
           channels={channels}
-          metadata={pane.session?.metadata as OmeLikeMetadata | null}
+          metadata={
+            pane.session
+              ? pane.session.metadata as OmeLikeMetadata
+              : null
+          }
           openTool={props.openTool}
+          annotationListOpen={props.annotationListOpen}
+          onAnnotationListOpenChange={props.onAnnotationListOpenChange}
           toolDockHidden={props.toolDockHidden}
           annotationTool={annotationTool ?? 'select'}
           onAnnotationToolChange={(tool) =>
@@ -229,6 +274,11 @@ export function MinimalPane(props: {
           onDeleteAnnotation={deleteAnnotation}
           onSetAnnotationColor={setAnnotationColor}
           onRenameAnnotation={renameAnnotation}
+          annotationCanUndo={canUndo}
+          onUndoAnnotation={undo}
+          annotationsExporting={annotationsExporting}
+          annotationExportError={annotationExportError}
+          onExportAnnotations={() => void exportAnnotationDocument()}
           isAnchor={props.isAnchor}
           canLink={props.canLink}
           synchronized={props.synchronized}

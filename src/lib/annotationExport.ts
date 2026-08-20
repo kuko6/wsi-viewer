@@ -128,7 +128,9 @@ function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
 
   return {
     type: 'Feature',
-    id: crypto.randomUUID(),
+    // The document owns annotation identity. Reusing it means repeated exports
+    // can be diffed or round-tripped without every feature appearing new.
+    id: annotation.id,
     geometry: { type: 'Polygon', coordinates: [ring] },
     properties,
   }
@@ -146,7 +148,7 @@ export function annotationsToGeoJson(
 
 // "<image>-annotations.geojson", stripping the (possibly doubled) image
 // extension so the suggested name reads cleanly in the save dialog.
-function exportFileName(imageName?: string): string {
+export function annotationExportFileName(imageName?: string): string {
   const base = (imageName ?? 'annotations')
     .replace(/\.ome\.tiff?$/i, '')
     .replace(/\.tiff?$/i, '')
@@ -162,16 +164,36 @@ export function downloadAnnotationsGeoJson(
   annotations: ImageAnnotation[],
   imageName?: string,
 ): void {
-  if (annotations.length === 0) return
   const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
   const blob = new Blob([json], { type: 'application/geo+json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = exportFileName(imageName)
+  a.download = annotationExportFileName(imageName)
   document.body.appendChild(a)
   a.click()
   a.remove()
   // Revoke on the next tick so the download has a chance to start first.
   setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+// Electron uses a native Save As dialog so export feels like an optional,
+// explicit action. The regular browser build keeps a download fallback.
+export async function saveAnnotationsGeoJson(
+  annotations: ImageAnnotation[],
+  imageName?: string,
+): Promise<boolean> {
+  const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
+  if (typeof window !== 'undefined' && window.ipcRenderer?.invoke) {
+    const filePath = await window.ipcRenderer.invoke<string | null>(
+      'annotations:save',
+      {
+        json,
+        defaultPath: annotationExportFileName(imageName),
+      },
+    )
+    return filePath !== null
+  }
+  downloadAnnotationsGeoJson(annotations, imageName)
+  return true
 }

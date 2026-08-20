@@ -41,6 +41,7 @@ const SEND_CHANNELS = new Set([
 ])
 
 const INVOKE_CHANNELS = new Set([
+  'annotations:save',
   'image:close-slide',
   'image-directory:close',
   'image-directory:open-entry',
