@@ -413,7 +413,10 @@ export function MinimalWorkspace() {
   }, [synchronizationEligiblePaneCount, synchronized])
 
   useEffect(() => {
-    if (openTool === 'channels' && activePane?.session == null) {
+    if (
+      (openTool === 'channels' || openTool === 'info') &&
+      activePane?.session == null
+    ) {
       setOpenTool(null)
     }
   }, [activePane?.session, openTool])

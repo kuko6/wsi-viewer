@@ -828,6 +828,57 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   max-height: calc(100vh - 32px);
 }
 
+.minimal-info-drawer {
+  width: min(218px, calc(100vw - 94px));
+  min-width: 0;
+  flex: 0 1 300px;
+  max-height: calc(100vh - 32px);
+}
+
+.minimal-info-panel {
+  display: flex;
+  max-height: calc(100vh - 34px);
+  flex-direction: column;
+}
+
+.minimal-info-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 6px 14px 12px;
+}
+
+.minimal-info-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.minimal-info-row:last-child {
+  border-bottom: 0;
+}
+
+.minimal-info-row dt {
+  flex: none;
+  color: var(--minimal-muted);
+  font-size: 0.7rem;
+}
+
+.minimal-info-row dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: #e4e4e6;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .minimal-annotation-panel {
   display: flex;
   max-height: calc(100vh - 34px);
@@ -1042,6 +1093,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
   .minimal-annotation-drawer {
     width: min(280px, calc(100vw - 68px));
+  }
+
+  .minimal-info-drawer {
+    width: min(300px, calc(100vw - 68px));
   }
 
   .minimal-pane-menu {

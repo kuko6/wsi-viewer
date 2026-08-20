@@ -3,23 +3,36 @@ import { createPortal } from "react-dom";
 import {
   IconChevronLeft,
   IconChevronRight,
+  IconInfoSquareRounded,
   IconLayersSubtract,
   IconLayout,
   type IconProps,
 } from "@tabler/icons-react";
 
-import { IconAnnotationBlob } from '../../icons/custom'
+import { IconAnnotationBlob } from "../../icons/custom";
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
 import type { ImageAnnotation } from "../../types";
+import type { OmeLikeMetadata } from "../../lib/imageLoaders/types";
 import { AnnotationListPanel } from "./AnnotationListPanel";
 import { ChannelPanel } from "./ChannelPanel";
+import { InfoPanel } from "./InfoPanel";
 import { MinimalPaneOptions } from "./MinimalPaneOptions";
 import { AnnotationToolbar } from "./AnnotationToolbar";
 
-export type MinimalViewerTool = "pane" | "channels" | "annotations" | null;
+export type MinimalViewerTool =
+  | "pane"
+  | "channels"
+  | "annotations"
+  | "info"
+  | null;
 
-export type MinimalAnnotationTool = "select" | "freehand" | "polygon" | "click" | "shape";
+export type MinimalAnnotationTool =
+  | "select"
+  | "freehand"
+  | "polygon"
+  | "click"
+  | "shape";
 
 type IconComponent = ComponentType<IconProps>;
 
@@ -33,6 +46,7 @@ export function MinimalViewerChrome(props: {
   fileName: string | null;
   loading: boolean;
   channels: MinimalChannelControls;
+  metadata: OmeLikeMetadata | null;
   openTool: MinimalViewerTool;
   toolDockHidden: boolean;
   annotationTool: MinimalAnnotationTool;
@@ -107,6 +121,18 @@ export function MinimalViewerChrome(props: {
           event.stopPropagation();
         }}
       >
+        {!props.toolDockHidden && openTool === "info" && hasImage && (
+          <section
+            id="minimal-info-tools"
+            className="minimal-tool-surface minimal-info-drawer"
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="minimal-info-tools-title"
+          >
+            <InfoPanel fileName={props.fileName} metadata={props.metadata} />
+          </section>
+        )}
+
         {!props.toolDockHidden && openTool === "pane" && (
           <section
             id="minimal-pane-tools"
@@ -203,6 +229,20 @@ export function MinimalViewerChrome(props: {
               aria-label="Active pane tools"
               aria-orientation="vertical"
             >
+              {/* Image info */}
+              <button
+                type="button"
+                className={openTool === "info" ? "selected" : ""}
+                disabled={!hasImage}
+                aria-label="Image info"
+                aria-pressed={openTool === "info"}
+                aria-expanded={openTool === "info"}
+                aria-controls="minimal-info-tools"
+                title={hasImage ? "Info" : "Open an image to view its info"}
+                onClick={(event) => toggleTool("info", event.currentTarget)}
+              >
+                <ToolIcon icon={IconInfoSquareRounded} />
+              </button>
               {/* Pane tools */}
               <button
                 type="button"

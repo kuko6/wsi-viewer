@@ -4,6 +4,7 @@ import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
 import type { MinimalPaneState } from '../model/paneState'
 import type { MinimalViewportController } from '../model/viewport'
+import type { OmeLikeMetadata } from '../../lib/imageLoaders/types'
 import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
@@ -215,6 +216,7 @@ export function MinimalPane(props: {
           fileName={pane.session?.fileName ?? null}
           loading={pane.loading}
           channels={channels}
+          metadata={pane.session?.metadata as OmeLikeMetadata | null}
           openTool={props.openTool}
           toolDockHidden={props.toolDockHidden}
           annotationTool={annotationTool ?? 'select'}
