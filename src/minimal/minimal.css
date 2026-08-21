@@ -103,6 +103,79 @@ button {
   cursor: crosshair !important;
 }
 
+.minimal-viewer.editing-annotation-body canvas,
+.minimal-viewer.editing-annotation-body canvas:active {
+  cursor: move !important;
+}
+
+.minimal-viewer.editing-annotation-vertex canvas,
+.minimal-viewer.editing-annotation-vertex canvas:active {
+  cursor: pointer !important;
+}
+
+.minimal-annotation-quick-actions {
+  position: absolute;
+  z-index: 50;
+  display: flex;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 7px;
+  background: rgba(17, 17, 18, 0.94);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(12px) saturate(110%);
+  -webkit-backdrop-filter: blur(12px) saturate(110%);
+  animation: minimal-context-enter 90ms ease-out;
+}
+
+.minimal-annotation-quick-actions button,
+.minimal-annotation-quick-color {
+  position: relative;
+  display: grid;
+  width: 37px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  color: #d8d8da;
+  background: transparent;
+  cursor: pointer;
+}
+
+.minimal-annotation-quick-actions button {
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.minimal-annotation-quick-actions button:hover,
+.minimal-annotation-quick-color:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.minimal-annotation-quick-color span {
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.44);
+}
+
+.minimal-annotation-quick-color input {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.minimal-annotation-quick-actions button:focus-visible,
+.minimal-annotation-quick-color:focus-within {
+  outline: 2px solid rgba(255, 255, 255, 0.86);
+  outline-offset: -2px;
+}
+
 .minimal-image-label {
   position: absolute;
   z-index: 40;
@@ -784,7 +857,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   animation: minimal-rise-enter 120ms ease-out;
 }
 
-.minimal-annotation-toolbar button:not(.minimal-annotation-list button) {
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button,
+  .minimal-shape-menu > button
+) {
   display: flex;
   height: 34px;
   align-items: center;
@@ -798,7 +875,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   cursor: pointer;
 }
 
-.minimal-annotation-toolbar button:not(.minimal-annotation-list button):hover {
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button,
+  .minimal-shape-menu > button
+):hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.055);
 }
@@ -812,14 +893,23 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   outline-offset: -2px;
 }
 
-.minimal-annotation-toolbar button:disabled,
-.minimal-annotation-toolbar button:disabled:hover {
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button,
+  .minimal-shape-menu > button
+):disabled,
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button,
+  .minimal-shape-menu > button
+):disabled:hover {
   color: #69696e;
   background: transparent;
   cursor: default;
 }
 
-.minimal-annotation-toolbar button:not(.minimal-annotation-list button).selected {
+.minimal-annotation-toolbar .minimal-annotation-tool-button.selected,
+.minimal-annotation-toolbar .minimal-annotation-list-button.selected {
   color: rgb(var(--minimal-accent-rgb));
   background: rgb(var(--minimal-accent-rgb) / 0.07);
 }
@@ -837,6 +927,117 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: 0;
 }
 
+.minimal-smart-click-picker {
+  position: relative;
+}
+
+.minimal-smart-click-popover {
+  position: fixed;
+  z-index: 1500;
+  display: grid;
+  width: 270px;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--minimal-border);
+  border-radius: 9px;
+  color: var(--minimal-text);
+  background: var(--minimal-surface-strong);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+  backdrop-filter: var(--minimal-blur);
+  -webkit-backdrop-filter: var(--minimal-blur);
+  animation: minimal-smart-popover-enter 120ms ease-out;
+}
+
+.minimal-smart-click-popover header {
+  display: grid;
+  gap: 2px;
+}
+
+.minimal-smart-click-popover header strong {
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.minimal-smart-click-popover header span,
+.minimal-smart-click-hint {
+  color: var(--minimal-muted);
+  font-size: 0.66rem;
+  line-height: 1.35;
+}
+
+.minimal-smart-click-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 8px;
+}
+
+.minimal-smart-click-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  color: var(--minimal-muted);
+  font-size: 0.64rem;
+}
+
+.minimal-smart-click-fields select {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 5px;
+  color: var(--minimal-text);
+  background: rgba(255, 255, 255, 0.045);
+  font: inherit;
+  font-size: 0.68rem;
+}
+
+.minimal-smart-click-fields select:focus-visible,
+.minimal-smart-click-error button:focus-visible {
+  outline: 2px solid rgb(var(--minimal-accent-rgb));
+  outline-offset: 1px;
+}
+
+.minimal-smart-click-hint,
+.minimal-smart-click-status {
+  margin: 0;
+}
+
+.minimal-smart-click-status {
+  display: grid;
+  gap: 5px;
+  color: #cfcfd2;
+  font-size: 0.67rem;
+  line-height: 1.35;
+}
+
+.minimal-smart-click-status progress {
+  width: 100%;
+  height: 3px;
+  accent-color: rgb(var(--minimal-accent-rgb));
+}
+
+.minimal-smart-click-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+  color: #fca5a5;
+  font-size: 0.67rem;
+  line-height: 1.35;
+}
+
+.minimal-smart-click-error button {
+  flex: none;
+  padding: 4px 7px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 5px;
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.08);
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
 @media (max-width: 680px) {
   .minimal-annotation-toolbar {
     max-width: calc(100vw - 16px);
@@ -844,19 +1045,24 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
     overscroll-behavior-x: contain;
   }
 
-  .minimal-annotation-toolbar button:not(.minimal-annotation-list button) {
+  .minimal-annotation-toolbar .minimal-annotation-tool-button,
+  .minimal-annotation-toolbar .minimal-annotation-list-button {
     width: 34px;
     flex: 0 0 34px;
     justify-content: center;
     padding: 0;
   }
 
-  .minimal-annotation-toolbar button:not(.minimal-annotation-list button) > span {
+  .minimal-annotation-toolbar .minimal-annotation-tool-button > span {
     display: none;
   }
 
   .minimal-annotation-separator {
     margin: 0 1px;
+  }
+
+  .minimal-smart-click-popover {
+    width: min(270px, calc(100vw - 16px));
   }
 }
 
@@ -1129,6 +1335,17 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@keyframes minimal-smart-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

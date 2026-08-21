@@ -1,43 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { OrthographicView } from 'deck.gl'
 import { DETAIL_VIEW_ID, DetailView } from '@hms-dbmi/viv'
-import type { AnnotationPoint, ImageAnnotation } from '../types'
-
-type DeckInteractionEvent = {
-  srcEvent?: Event
-}
-
-type DeckInteractionInfo = {
-  coordinate?: number[] | null
-  x?: number
-  y?: number
-}
+import type {
+  ActiveAnnotationTool,
+  AnnotationPoint,
+  AnnotationTool,
+  ImageAnnotation,
+} from '../types'
+import type { SmartSegmentationPrompt } from '../lib/smartSegmentationExecution'
+import type { AnnotationGeometrySnapshot } from './model/annotationDocument'
+import {
+  makeEllipsePoints,
+  makeRectanglePoints,
+} from './lib/annotationGeometry'
+import {
+  type AnnotationPointerInfo,
+  type DeckInteractionEvent,
+  isRightButtonEvent,
+  validAnnotationPoint,
+} from './lib/annotationPointer'
+import { useMinimalAnnotationEditing } from './useMinimalAnnotationEditing'
 
 type ScreenPoint = [number, number]
 
 const MIN_SCREEN_SAMPLE_DISTANCE = 2
 const MAX_LIVE_DRAFT_POINTS = 2048
 
-function validPoint(coordinate?: number[] | null): AnnotationPoint | null {
-  if (
-    !coordinate ||
-    !Number.isFinite(coordinate[0]) ||
-    !Number.isFinite(coordinate[1])
-  ) {
-    return null
-  }
-  return [coordinate[0], coordinate[1]]
+function isShapeTool(
+  tool: ActiveAnnotationTool | null,
+): tool is 'rectangle' | 'ellipse' {
+  return tool === 'rectangle' || tool === 'ellipse'
 }
 
-function isRightButtonEvent(event?: Event): boolean {
-  if (!event || (!('button' in event) && !('buttons' in event))) return false
-  const button = 'button' in event ? event.button : undefined
-  const buttons = 'buttons' in event ? event.buttons : undefined
-  return button === 2 || (typeof buttons === 'number' && (buttons & 2) !== 0)
+function shapePoints(
+  tool: 'rectangle' | 'ellipse',
+  start: AnnotationPoint,
+  end: AnnotationPoint,
+  constrain: boolean,
+): AnnotationPoint[] {
+  return tool === 'rectangle'
+    ? makeRectanglePoints(start, end, constrain)
+    : makeEllipsePoints(start, end, constrain)
+}
+
+function shiftKeyForEvent(event?: Event): boolean {
+  return Boolean(event && 'shiftKey' in event && event.shiftKey)
 }
 
 function screenPointForEvent(
-  info: DeckInteractionInfo,
+  info: AnnotationPointerInfo,
   event: DeckInteractionEvent,
 ): ScreenPoint | null {
   if (Number.isFinite(info.x) && Number.isFinite(info.y)) {
@@ -76,27 +87,26 @@ function pointInAnnotationPolygon(
   return inside
 }
 
-// While an annotation tool is active, left-drag must draw instead of panning.
-// Viv's DetailView hardcodes `controller: true`, so subclass it to swap in an
-// OrthographicView that disables drag panning (and double-click zoom) for the
-// duration of the tool.
-class AnnotatableDetailView extends DetailView {
-  annotationMode: boolean
+// Drawing and geometry editing temporarily own left-drag. Viv's DetailView
+// hardcodes `controller: true`, so subclass it to disable Deck panning only
+// while the pointer is over an editable region/handle or a gesture is active.
+class InteractiveDetailView extends DetailView {
+  blockDragPan: boolean
 
   constructor(args: {
     id: string
     height: number
     width: number
-    annotationMode: boolean
+    blockDragPan: boolean
   }) {
-    const { annotationMode, ...viewArgs } = args
+    const { blockDragPan, ...viewArgs } = args
     super(viewArgs)
-    this.annotationMode = annotationMode
+    this.blockDragPan = blockDragPan
   }
 
   getDeckGlView() {
     return new OrthographicView({
-      controller: this.annotationMode
+      controller: this.blockDragPan
         ? {
             dragPan: false,
             dragRotate: false,
@@ -116,37 +126,79 @@ class AnnotatableDetailView extends DetailView {
   }
 }
 
-// Pointer-level annotation interaction: freehand draft collection, draft
-// lifecycle, and click-to-select. deck.gl reports drag coordinates in image
-// pixels (the viewport unprojects them even without pickable layers), so this
-// hook stays coordinate-agnostic and only ever hands AnnotationPoints up.
+// Pointer-level annotation coordination: freehand drafts, click selection,
+// temporary Space-panning, and the focused geometry-editing hook. deck.gl
+// reports drag coordinates in image pixels, so none of these paths needs to
+// know about the TIFF pyramid or the current zoom.
 export function useMinimalAnnotationInteraction(args: {
   height: number
   width: number
-  annotationTool: 'freehand' | null
+  annotationTool: ActiveAnnotationTool | null
+  smartSegmentationBusy: boolean
+  editingAllowed: boolean
   annotations: ImageAnnotation[]
+  selectedAnnotationId: string | null
   sessionId: string | null
-  onCreateAnnotation: (points: AnnotationPoint[]) => void
+  onCreateAnnotation: (
+    points: AnnotationPoint[],
+    tool?: AnnotationTool,
+  ) => void
+  onSmartSegment: (prompt: SmartSegmentationPrompt) => void
   onSelectAnnotation: (id: string | null) => void
+  onPreviewAnnotationPoints: (id: string, points: AnnotationPoint[]) => void
+  onRestoreAnnotationGeometry: (
+    id: string,
+    geometry: AnnotationGeometrySnapshot,
+  ) => void
+  onCommitAnnotationGeometry: (
+    id: string,
+    previous: AnnotationGeometrySnapshot,
+  ) => void
 }) {
   const {
     annotationTool,
     annotations,
+    editingAllowed,
     height,
+    onCommitAnnotationGeometry,
     onCreateAnnotation,
+    onPreviewAnnotationPoints,
+    onRestoreAnnotationGeometry,
     onSelectAnnotation,
+    onSmartSegment,
+    selectedAnnotationId,
     sessionId,
+    smartSegmentationBusy,
     width,
   } = args
   const [draftPoints, setDraftPoints] = useState<AnnotationPoint[]>([])
+  const [polygonHoverPoint, setPolygonHoverPoint] =
+    useState<AnnotationPoint | null>(null)
   const [temporaryPan, setTemporaryPan] = useState(false)
   const drawingRef = useRef(false)
   const draftRef = useRef<AnnotationPoint[]>([])
+  const draftStartRef = useRef<AnnotationPoint | null>(null)
+  const draftStartScreenRef = useRef<ScreenPoint | null>(null)
   const lastScreenPointRef = useRef<ScreenPoint | null>(null)
   const publishFrameRef = useRef<number | null>(null)
   const temporaryPanRef = useRef(false)
-  const annotationMode = annotationTool !== null
+  const annotationMode =
+    annotationTool !== null &&
+    !(annotationTool === 'smart' && smartSegmentationBusy)
   const drawingMode = annotationMode && !temporaryPan
+  const editing = useMinimalAnnotationEditing({
+    enabled: editingAllowed && annotationTool === null,
+    temporarilyPanning: temporaryPan,
+    annotations,
+    selectedAnnotationId,
+    sessionId,
+    onSelectAnnotation,
+    onPreviewAnnotationPoints,
+    onRestoreAnnotationGeometry,
+    onCommitAnnotationGeometry,
+  })
+  const navigationOverrideAvailable =
+    annotationMode || editing.selectedAnnotation !== null
 
   const cancelScheduledPublication = useCallback(() => {
     if (publishFrameRef.current !== null) {
@@ -170,10 +222,13 @@ export function useMinimalAnnotationInteraction(args: {
     (publish: boolean) => {
       drawingRef.current = false
       draftRef.current = []
+      draftStartRef.current = null
+      draftStartScreenRef.current = null
       lastScreenPointRef.current = null
       cancelScheduledPublication()
       if (publish) {
         setDraftPoints((current) => (current.length === 0 ? current : []))
+        setPolygonHoverPoint(null)
       }
     },
     [cancelScheduledPublication],
@@ -187,13 +242,12 @@ export function useMinimalAnnotationInteraction(args: {
   }, [annotationTool, discardDraft, sessionId])
 
   // Holding Space temporarily restores the ordinary Deck controller, matching
-  // common graphics tools: the user can navigate a large image without
-  // leaving Freehand and then continue drawing on release. Do not steal Space
-  // from text-editing controls or an in-progress stroke; toolbar buttons are
-  // intentionally allowed because Chromium leaves focus on Freehand after it
-  // is selected.
+  // common graphics tools: the user can navigate without leaving Freehand or
+  // deselecting an editable annotation. Do not steal Space from text-editing
+  // controls or an in-progress gesture; toolbar buttons are intentionally
+  // allowed because Chromium leaves focus on the selected tool.
   useEffect(() => {
-    if (!annotationMode) {
+    if (!navigationOverrideAvailable) {
       temporaryPanRef.current = false
       setTemporaryPan(false)
       return
@@ -217,6 +271,7 @@ export function useMinimalAnnotationInteraction(args: {
         event.code !== 'Space' ||
         event.repeat ||
         drawingRef.current ||
+        editing.geometryEditing ||
         isEditableTarget(event.target)
       ) {
         return
@@ -240,16 +295,20 @@ export function useMinimalAnnotationInteraction(args: {
       window.removeEventListener('blur', stopTemporaryPan)
       temporaryPanRef.current = false
     }
-  }, [annotationMode])
+  }, [editing.geometryEditing, navigationOverrideAvailable])
 
   // deck.gl normally supplies drag-end even when the pointer leaves the
   // canvas. Window interruption and pointer cancellation are the exceptional
   // paths; discard rather than committing an incomplete stroke.
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState !== 'visible') discardDraft(true)
+      if (document.visibilityState !== 'visible') {
+        discardDraft(true)
+      }
     }
-    const handleInterruption = () => discardDraft(true)
+    const handleInterruption = () => {
+      discardDraft(true)
+    }
     window.addEventListener('blur', handleInterruption)
     window.addEventListener('pointercancel', handleInterruption)
     document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -262,24 +321,76 @@ export function useMinimalAnnotationInteraction(args: {
     }
   }, [discardDraft])
 
+  const finishPolygonDraft = useCallback(() => {
+    if (draftRef.current.length < 3) return false
+    const completed = [...draftRef.current]
+    draftRef.current = []
+    setDraftPoints([])
+    setPolygonHoverPoint(null)
+    onCreateAnnotation(completed, 'polygon')
+    return true
+  }, [onCreateAnnotation])
+
+  useEffect(() => {
+    if (annotationTool !== 'polygon') return
+    const isTextInput = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    const handlePolygonKeyDown = (event: KeyboardEvent) => {
+      if (isTextInput(event.target)) return
+      if (event.key === 'Enter' && draftRef.current.length >= 3) {
+        event.preventDefault()
+        event.stopPropagation()
+        finishPolygonDraft()
+        return
+      }
+      if (
+        (event.key === 'Backspace' || event.key === 'Delete') &&
+        draftRef.current.length > 0
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        draftRef.current = draftRef.current.slice(0, -1)
+        setDraftPoints([...draftRef.current])
+        setPolygonHoverPoint(null)
+        return
+      }
+      if (event.key === 'Escape' && draftRef.current.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        discardDraft(true)
+      }
+    }
+    // Capture before the global chrome Escape handler so cancelling an
+    // unfinished polygon does not also close the annotation toolbar.
+    window.addEventListener('keydown', handlePolygonKeyDown, true)
+    return () =>
+      window.removeEventListener('keydown', handlePolygonKeyDown, true)
+  }, [annotationTool, discardDraft, finishPolygonDraft])
+
+  const panBlockedByEditing =
+    !temporaryPan &&
+    (editing.geometryEditing || editing.editHover !== null)
+
   const detailView = useMemo(
     () =>
-      new AnnotatableDetailView({
+      new InteractiveDetailView({
         id: DETAIL_VIEW_ID,
         width,
         height,
-        annotationMode: drawingMode,
+        blockDragPan: drawingMode || panBlockedByEditing,
       }),
-    [drawingMode, height, width],
+    [drawingMode, height, panBlockedByEditing, width],
   )
 
   const appendDraftPoint = useCallback(
     (
-      info: DeckInteractionInfo,
+      info: AnnotationPointerInfo,
       event: DeckInteractionEvent,
       force = false,
     ) => {
-      const point = validPoint(info.coordinate)
+      const point = validAnnotationPoint(info.coordinate)
       if (!point) return
       const previous = draftRef.current[draftRef.current.length - 1]
       if (previous && point[0] === previous[0] && point[1] === previous[1]) {
@@ -325,62 +436,174 @@ export function useMinimalAnnotationInteraction(args: {
 
   const handleDragStart = useCallback(
     (
-      info: DeckInteractionInfo,
+      info: AnnotationPointerInfo,
       event: DeckInteractionEvent,
     ) => {
       if (isRightButtonEvent(event.srcEvent)) return
       if (temporaryPanRef.current) return
-      if (annotationTool !== 'freehand' || sessionId === null) return
-      const point = validPoint(info.coordinate)
+      if (
+        (annotationTool !== 'freehand' &&
+          annotationTool !== 'smart' &&
+          !isShapeTool(annotationTool)) ||
+        (annotationTool === 'smart' && smartSegmentationBusy) ||
+        sessionId === null
+      ) {
+        return
+      }
+      const point = validAnnotationPoint(info.coordinate)
       if (!point) return
       event.srcEvent?.preventDefault()
       // Starting a new stroke clears the current selection so the fresh shape
       // doesn't inherit the old highlight.
       onSelectAnnotation(null)
       drawingRef.current = true
-      draftRef.current = [point]
+      draftStartRef.current = point
+      draftStartScreenRef.current = screenPointForEvent(info, event)
+      draftRef.current = annotationTool === 'freehand' ? [point] : []
       lastScreenPointRef.current = screenPointForEvent(info, event)
-      requestDraftPublication()
+      if (annotationTool === 'freehand') {
+        requestDraftPublication()
+      } else {
+        setDraftPoints([])
+      }
     },
     [
       annotationTool,
       onSelectAnnotation,
       requestDraftPublication,
       sessionId,
+      smartSegmentationBusy,
     ],
   )
 
   const handleDrag = useCallback(
     (
-      info: DeckInteractionInfo,
+      info: AnnotationPointerInfo,
       event: DeckInteractionEvent,
     ) => {
-      if (!drawingRef.current || annotationTool !== 'freehand') return
+      if (!drawingRef.current || !annotationTool) return
       event.srcEvent?.preventDefault()
-      appendDraftPoint(info, event)
+      if (annotationTool === 'freehand') {
+        appendDraftPoint(info, event)
+        return
+      }
+      if (annotationTool === 'smart') {
+        const start = draftStartRef.current
+        const end = validAnnotationPoint(info.coordinate)
+        if (!start || !end) return
+        const next = makeRectanglePoints(
+          start,
+          end,
+          shiftKeyForEvent(event.srcEvent),
+        )
+        draftRef.current = next
+        setDraftPoints(next)
+        return
+      }
+      if (!isShapeTool(annotationTool)) return
+      const start = draftStartRef.current
+      const end = validAnnotationPoint(info.coordinate)
+      if (!start || !end) return
+      const next = shapePoints(
+        annotationTool,
+        start,
+        end,
+        shiftKeyForEvent(event.srcEvent),
+      )
+      draftRef.current = next
+      setDraftPoints(next)
     },
     [appendDraftPoint, annotationTool],
   )
 
   const handleDragEnd = useCallback(
     (
-      info: DeckInteractionInfo,
+      info: AnnotationPointerInfo,
       event: DeckInteractionEvent,
     ) => {
       if (!drawingRef.current) return
       event.srcEvent?.preventDefault()
-      appendDraftPoint(info, event, true)
+      const completedTool = annotationTool
+      let smartPrompt: SmartSegmentationPrompt | null = null
+      if (completedTool === 'freehand') {
+        appendDraftPoint(info, event, true)
+      } else if (isShapeTool(completedTool)) {
+        const start = draftStartRef.current
+        const end = validAnnotationPoint(info.coordinate)
+        if (start && end) {
+          draftRef.current = shapePoints(
+            completedTool,
+            start,
+            end,
+            shiftKeyForEvent(event.srcEvent),
+          )
+        }
+      } else if (completedTool === 'smart') {
+        const start = draftStartRef.current
+        const end = validAnnotationPoint(info.coordinate)
+        const startScreen = draftStartScreenRef.current
+        const endScreen = screenPointForEvent(info, event)
+        const dragged = Boolean(
+          startScreen &&
+          endScreen &&
+          Math.hypot(
+            endScreen[0] - startScreen[0],
+            endScreen[1] - startScreen[1],
+          ) >= 4,
+        )
+        if (start && end && dragged) {
+          draftRef.current = makeRectanglePoints(
+            start,
+            end,
+            shiftKeyForEvent(event.srcEvent),
+          )
+          if (draftRef.current.length >= 4) {
+            const xs = draftRef.current.map((point) => point[0])
+            const ys = draftRef.current.map((point) => point[1])
+            const box = {
+              minX: Math.min(...xs),
+              minY: Math.min(...ys),
+              maxX: Math.max(...xs),
+              maxY: Math.max(...ys),
+            }
+            smartPrompt = {
+              point: [
+                (box.minX + box.maxX) / 2,
+                (box.minY + box.maxY) / 2,
+              ],
+              box,
+            }
+          } else {
+            // Deck has already classified this as a drag, so no subsequent
+            // click event will rescue a horizontal, vertical, or sub-pixel
+            // box. Treat it as the point prompt the gesture started from.
+            smartPrompt = { point: start }
+          }
+        } else if (start) {
+          smartPrompt = { point: start }
+        }
+      }
       drawingRef.current = false
       const completed = [...draftRef.current]
       draftRef.current = []
+      draftStartRef.current = null
+      draftStartScreenRef.current = null
       lastScreenPointRef.current = null
       cancelScheduledPublication()
       setDraftPoints((current) => (current.length === 0 ? current : []))
-      if (completed.length >= 3) {
-        onCreateAnnotation(completed)
+      if (completedTool === 'smart') {
+        if (smartPrompt) onSmartSegment(smartPrompt)
+      } else if (completed.length >= 3) {
+        onCreateAnnotation(completed, completedTool ?? 'freehand')
       }
     },
-    [appendDraftPoint, cancelScheduledPublication, onCreateAnnotation],
+    [
+      annotationTool,
+      appendDraftPoint,
+      cancelScheduledPublication,
+      onCreateAnnotation,
+      onSmartSegment,
+    ],
   )
 
   const handleDeckClick = useCallback(
@@ -388,7 +611,39 @@ export function useMinimalAnnotationInteraction(args: {
       info: { coordinate?: number[] | null },
       event?: { srcEvent?: MouseEvent },
     ) => {
-      if (isRightButtonEvent(event?.srcEvent)) return
+      if (
+        temporaryPanRef.current ||
+        isRightButtonEvent(event?.srcEvent)
+      ) {
+        return
+      }
+      const point = validAnnotationPoint(info.coordinate)
+      if (!point) return
+      if (annotationTool === 'smart') {
+        if (smartSegmentationBusy) return
+        event?.srcEvent?.preventDefault()
+        onSelectAnnotation(null)
+        onSmartSegment({ point })
+        return
+      }
+      if (annotationTool === 'polygon') {
+        event?.srcEvent?.preventDefault()
+        onSelectAnnotation(null)
+        const previous = draftRef.current[draftRef.current.length - 1]
+        if (
+          !previous ||
+          Math.hypot(point[0] - previous[0], point[1] - previous[1]) >= 0.5
+        ) {
+          draftRef.current = [...draftRef.current, point]
+          setDraftPoints([...draftRef.current])
+        }
+        setPolygonHoverPoint(null)
+        if ((event?.srcEvent?.detail ?? 1) >= 2) {
+          finishPolygonDraft()
+        }
+        return
+      }
+      if (annotationTool !== null) return
       const coordinate = info.coordinate
       if (!coordinate) return
       const [x, y] = coordinate
@@ -401,17 +656,64 @@ export function useMinimalAnnotationInteraction(args: {
       }
       onSelectAnnotation(null)
     },
-    [annotations, onSelectAnnotation],
+    [
+      annotationTool,
+      annotations,
+      finishPolygonDraft,
+      onSelectAnnotation,
+      onSmartSegment,
+      smartSegmentationBusy,
+    ],
+  )
+
+  const handleDeckHover = useCallback(
+    (info: AnnotationPointerInfo) => {
+      if (
+        annotationTool !== 'polygon' ||
+        temporaryPanRef.current ||
+        draftRef.current.length === 0
+      ) {
+        setPolygonHoverPoint(null)
+        return
+      }
+      setPolygonHoverPoint(validAnnotationPoint(info.coordinate))
+    },
+    [annotationTool],
+  )
+
+  const handlePolygonDraftVertexClick = useCallback(
+    (
+      info: AnnotationPointerInfo<{ index: number }>,
+      event: DeckInteractionEvent,
+    ) => {
+      if (
+        temporaryPanRef.current ||
+        annotationTool !== 'polygon' ||
+        info.object?.index !== 0 ||
+        draftRef.current.length < 3 ||
+        isRightButtonEvent(event.srcEvent)
+      ) {
+        return false
+      }
+      event.srcEvent?.preventDefault()
+      event.srcEvent?.stopPropagation()
+      return finishPolygonDraft()
+    },
+    [annotationTool, finishPolygonDraft],
   )
 
   return {
     annotationMode,
     temporaryPan,
+    ...editing,
     detailView,
     draftPoints,
+    polygonHoverPoint,
+    handleDeckHover,
     handleDeckClick,
     handleDrag,
     handleDragEnd,
     handleDragStart,
+    handlePolygonDraftVertexClick,
   }
 }

@@ -12,6 +12,7 @@ import {
 import { IconAnnotationBlob } from "../../icons/custom";
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
+import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
 import type { ImageAnnotation } from "../../types";
 import type { OmeLikeMetadata } from "../../lib/imageLoaders/types";
 import { AnnotationListPanel } from "./AnnotationListPanel";
@@ -32,7 +33,8 @@ export type MinimalAnnotationTool =
   | "freehand"
   | "polygon"
   | "click"
-  | "shape";
+  | "rectangle"
+  | "ellipse";
 
 type IconComponent = ComponentType<IconProps>;
 
@@ -46,6 +48,7 @@ export function MinimalViewerChrome(props: {
   fileName: string | null;
   loading: boolean;
   channels: MinimalChannelControls;
+  smartSegmentation: MinimalSmartSegmentationController;
   metadata: OmeLikeMetadata | null;
   openTool: MinimalViewerTool;
   annotationListOpen: boolean;
@@ -64,6 +67,8 @@ export function MinimalViewerChrome(props: {
   onRenameAnnotation: (id: string, name: string) => void;
   annotationCanUndo: boolean;
   onUndoAnnotation: () => void;
+  annotationCanRedo: boolean;
+  onRedoAnnotation: () => void;
   annotationsExporting: boolean;
   annotationExportError: string | null;
   onExportAnnotations: () => void;
@@ -87,7 +92,9 @@ export function MinimalViewerChrome(props: {
   const {
     active,
     annotationCanUndo,
+    annotationCanRedo,
     onOpenToolChange,
+    onRedoAnnotation,
     onUndoAnnotation,
     openTool,
     toolDockHidden,
@@ -102,17 +109,28 @@ export function MinimalViewerChrome(props: {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement && target.isContentEditable);
-      if (
-        openTool === "annotations" &&
-        !editingText &&
-        !event.shiftKey &&
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "z" &&
-        annotationCanUndo
-      ) {
-        event.preventDefault();
-        onUndoAnnotation();
-        return;
+      if (openTool === "annotations" && !editingText) {
+        const key = event.key.toLowerCase();
+        const modifier = event.metaKey || event.ctrlKey;
+        const redoShortcut =
+          modifier &&
+          ((key === "z" && event.shiftKey) ||
+            (key === "y" && !event.shiftKey));
+        if (redoShortcut && annotationCanRedo) {
+          event.preventDefault();
+          onRedoAnnotation();
+          return;
+        }
+        if (
+          modifier &&
+          key === "z" &&
+          !event.shiftKey &&
+          annotationCanUndo
+        ) {
+          event.preventDefault();
+          onUndoAnnotation();
+          return;
+        }
       }
       if (event.key !== "Escape") return;
       onOpenToolChange(null);
@@ -127,6 +145,8 @@ export function MinimalViewerChrome(props: {
     openTool,
     active,
     annotationCanUndo,
+    annotationCanRedo,
+    onRedoAnnotation,
     onUndoAnnotation,
     toolDockHidden,
   ]);
@@ -363,10 +383,10 @@ export function MinimalViewerChrome(props: {
           <AnnotationToolbar
             activeTool={props.annotationTool}
             onToolChange={props.onAnnotationToolChange}
-            canUndo={props.annotationCanUndo}
-            onUndo={props.onUndoAnnotation}
             listOpen={props.annotationListOpen}
             onListOpenChange={props.onAnnotationListOpenChange}
+            channels={props.channels.channels}
+            smartSegmentation={props.smartSegmentation}
           />
         )}
     </>,

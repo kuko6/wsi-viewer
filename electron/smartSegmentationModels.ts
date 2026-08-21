@@ -688,9 +688,6 @@ async function confirmModelDownload(
       `Detected hardware: ${hardware.summary}.\n\n` +
       `Selected model: ${model.name}. ` +
       `${recommendation.detail}\n\n` +
-      'You can change models later from the Smart Segment controls. ' +
-      'Add checkpoint... supports SAM or micro-sam ViT-B, ViT-L, ' +
-      'and ViT-H files; larger checkpoints need more RAM / unified GPU memory.\n\n' +
       "The model will be downloaded once and stored in this app's data directory.\n\n" +
       `Download source:\n${model.url}\n\n` +
       'Do you want to download it now?',

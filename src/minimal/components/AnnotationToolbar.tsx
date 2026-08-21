@@ -2,11 +2,12 @@ import {
   type ComponentType,
   type Ref,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
-  IconArrowBackUp,
   IconClick,
   IconList,
   IconOvalVertical,
@@ -16,13 +17,17 @@ import {
   IconRectangle,
   IconSketching,
 } from "@tabler/icons-react";
+import type { MinimalChannel } from "../useMinimalChannels";
+import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
+import { SmartClickPopover } from "./SmartClickPopover";
 
 type AnnotationTool =
   | "select"
   | "freehand"
   | "polygon"
   | "click"
-  | "shape";
+  | "rectangle"
+  | "ellipse";
 
 type GeometricShape = "rectangle" | "ellipse";
 
@@ -40,6 +45,7 @@ type AnnotationToolButtonProps = {
   buttonRef?: Ref<HTMLButtonElement>;
   menuOpen?: boolean;
   menuControls?: string;
+  menuKind?: "menu" | "dialog";
   hint?: string;
   onClick?: () => void;
 };
@@ -52,6 +58,7 @@ function AnnotationToolButton({
   buttonRef,
   menuOpen,
   menuControls,
+  menuKind = "menu",
   hint,
   onClick,
 }: AnnotationToolButtonProps) {
@@ -61,11 +68,11 @@ function AnnotationToolButton({
       type="button"
       title={hint ?? label}
       aria-label={hint ?? label}
-      className={selected ? "selected" : ""}
+      className={`minimal-annotation-tool-button${selected ? " selected" : ""}`}
       aria-pressed={selected}
       aria-expanded={menuOpen}
       aria-controls={menuControls}
-      aria-haspopup={menuControls ? "menu" : undefined}
+      aria-haspopup={menuControls ? menuKind : undefined}
       disabled={disabled}
       onClick={onClick}
     >
@@ -78,17 +85,53 @@ function AnnotationToolButton({
 export function AnnotationToolbar(props: {
   activeTool: AnnotationTool;
   onToolChange: (tool: AnnotationTool) => void;
-  canUndo: boolean;
-  onUndo: () => void;
   listOpen: boolean;
   onListOpenChange: (open: boolean) => void;
+  channels: MinimalChannel[];
+  smartSegmentation: MinimalSmartSegmentationController;
 }) {
   const { activeTool, onToolChange } = props;
   const [shape, setShape] = useState<GeometricShape>("rectangle");
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [smartPopoverOpen, setSmartPopoverOpen] = useState(false);
+  const [smartPopoverPosition, setSmartPopoverPosition] = useState({
+    left: 8,
+    bottom: 54,
+  });
   const shapeMenuRef = useRef<HTMLDivElement>(null);
   const shapeTriggerRef = useRef<HTMLButtonElement>(null);
+  const smartTriggerRef = useRef<HTMLButtonElement>(null);
   const ShapeIcon = shape === "rectangle" ? IconRectangle : IconOvalVertical;
+
+  useEffect(() => {
+    if (activeTool === "rectangle" || activeTool === "ellipse") {
+      setShape(activeTool);
+    }
+  }, [activeTool]);
+
+  useEffect(() => {
+    if (activeTool !== "click") setSmartPopoverOpen(false);
+  }, [activeTool]);
+
+  useLayoutEffect(() => {
+    if (!smartPopoverOpen) return;
+    const positionPopover = () => {
+      const bounds = smartTriggerRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+      const width = Math.min(270, window.innerWidth - 16);
+      setSmartPopoverPosition({
+        left: Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8)),
+        bottom: Math.max(8, window.innerHeight - bounds.top + 9),
+      });
+    };
+    positionPopover();
+    window.addEventListener("resize", positionPopover);
+    document.addEventListener("scroll", positionPopover, true);
+    return () => {
+      window.removeEventListener("resize", positionPopover);
+      document.removeEventListener("scroll", positionPopover, true);
+    };
+  }, [smartPopoverOpen]);
 
   useEffect(() => {
     if (!shapeMenuOpen) return;
@@ -112,7 +155,15 @@ export function AnnotationToolbar(props: {
       className="minimal-annotation-toolbar"
       aria-label="Annotation tools"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !shapeMenuOpen) return;
+        if (event.key !== "Escape") return;
+        if (smartPopoverOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          setSmartPopoverOpen(false);
+          smartTriggerRef.current?.focus();
+          return;
+        }
+        if (!shapeMenuOpen) return;
         event.preventDefault();
         event.stopPropagation();
         setShapeMenuOpen(false);
@@ -123,16 +174,38 @@ export function AnnotationToolbar(props: {
         label="Select"
         icon={IconPointer2}
         selected={activeTool === "select"}
+        hint="Select and edit — drag inside to move, drag a vertex to reshape, click an edge to add, or Option-click a vertex to delete"
         onClick={() => onToolChange("select")}
       />
-      <AnnotationToolButton
-        label="Click"
-        icon={IconClick}
-        selected={activeTool === "click"}
-        disabled
-        hint="Click annotation — planned"
-        onClick={() => onToolChange("click")}
-      />
+      <div className="minimal-smart-click-picker">
+        <AnnotationToolButton
+          buttonRef={smartTriggerRef}
+          label="Click"
+          icon={IconClick}
+          selected={activeTool === "click"}
+          hint="Smart Click — click an object or drag a box; hold Space to pan"
+          menuOpen={activeTool === "click" && smartPopoverOpen}
+          menuControls="minimal-smart-click-settings"
+          menuKind="dialog"
+          onClick={() => {
+            if (activeTool === "click") {
+              setSmartPopoverOpen((open) => !open);
+              return;
+            }
+            onToolChange("click");
+            setSmartPopoverOpen(true);
+          }}
+        />
+        {activeTool === "click" && smartPopoverOpen &&
+          createPortal(
+            <SmartClickPopover
+              channels={props.channels}
+              controller={props.smartSegmentation}
+              style={smartPopoverPosition}
+            />,
+            document.body,
+          )}
+      </div>
       <AnnotationToolButton
         label="Freehand"
         icon={IconSketching}
@@ -144,8 +217,7 @@ export function AnnotationToolbar(props: {
         label="Polygon"
         icon={IconPolygon}
         selected={activeTool === "polygon"}
-        disabled
-        hint="Polygon annotation — planned"
+        hint="Polygon annotation — click to place points, then double-click or press Enter to finish"
         onClick={() => onToolChange("polygon")}
       />
       <div ref={shapeMenuRef} className="minimal-shape-picker">
@@ -162,6 +234,7 @@ export function AnnotationToolbar(props: {
               aria-checked={shape === "rectangle"}
               onClick={() => {
                 setShape("rectangle");
+                onToolChange("rectangle");
                 setShapeMenuOpen(false);
                 shapeTriggerRef.current?.focus();
               }}
@@ -176,6 +249,7 @@ export function AnnotationToolbar(props: {
               aria-checked={shape === "ellipse"}
               onClick={() => {
                 setShape("ellipse");
+                onToolChange("ellipse");
                 setShapeMenuOpen(false);
                 shapeTriggerRef.current?.focus();
               }}
@@ -189,35 +263,18 @@ export function AnnotationToolbar(props: {
           buttonRef={shapeTriggerRef}
           label="Shape"
           icon={ShapeIcon}
-          selected={activeTool === "shape"}
-          disabled
-          hint="Rectangle and ellipse annotations — planned"
+          selected={activeTool === "rectangle" || activeTool === "ellipse"}
+          hint={`${shape === "rectangle" ? "Rectangle" : "Ellipse"} annotation — drag to draw; hold Shift to constrain`}
           menuOpen={shapeMenuOpen}
           menuControls="minimal-annotation-shape-menu"
           onClick={() => {
-            onToolChange("shape");
+            onToolChange(shape);
             setShapeMenuOpen((open) => !open);
           }}
         />
       </div>
 
       <div className="minimal-annotation-separator" aria-hidden="true" />
-
-      <button
-        type="button"
-        className="minimal-annotation-undo-button"
-        title={
-          props.canUndo
-            ? "Undo last annotation change"
-            : "Nothing to undo"
-        }
-        aria-label="Undo last annotation change"
-        disabled={!props.canUndo}
-        onClick={props.onUndo}
-      >
-        <ToolIcon icon={IconArrowBackUp} />
-        <span>Undo</span>
-      </button>
 
       <button
         type="button"

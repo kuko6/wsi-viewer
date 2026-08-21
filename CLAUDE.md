@@ -1,24 +1,37 @@
-# CLAUDE.md
+# Repository agent guide
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents working in this repository.
+`AGENTS.md` is a symlink to this file, so keep the instructions here valid for
+both entry points.
 
 ## What this is
 
 An Electron + React + Vite desktop app that renders whole-slide microscopy
 images (OME-TIFF / plain TIFF) from **local disk** using [Viv](https://github.com/hms-dbmi/viv)
-(deck.gl + luma.gl under the hood). On top of viewing it adds: a multi-pane
-workspace, channel/contrast controls, QuPath-style GeoJSON segmentation
-overlays, manual annotations + per-channel quantification, and view-only
-image processing (downcast to 8-bit, morphology, thresholding).
+(deck.gl + luma.gl under the hood). There are currently two renderer surfaces:
+
+- the **legacy/full app** under `src/App.tsx`, with segmentation, smart
+  segmentation, measurement, image processing, and the original controls; and
+- the **minimal rewrite** under `src/minimal/`, which is the active clean
+  foundation for opening images, channels, panes, linked views, image info,
+  and manual annotations.
+
+They deliberately share Electron, the secure local-file protocol, image
+loaders, color/contrast helpers, and pure pane-layout transforms. Do not assume
+that a feature in the legacy surface is already available in the minimal one.
 
 ## Commands
 
 ```bash
 npm install
-npm run dev           # Vite dev server + Electron (vite-plugin-electron); opens devtools
+npm run dev           # default/legacy Vite + Electron development surface
+npm run dev:legacy    # explicit legacy surface
+npm run dev:minimal   # minimal rewrite surface
 npm run build:sidecar # uv/PyInstaller macOS arm64 Python sidecar in sidecar/dist/
 npm run build         # build sidecar → tsc → vite build → electron-builder (release/)
 npm run build:app     # tsc → vite build → electron-builder; reuses existing sidecar/dist/
+npm run build:app:minimal # tsc → minimal Vite build → electron-builder
+npm exec -- tsc --noEmit # clean TypeScript gate without packaging
 npm run lint          # eslint, --max-warnings 0 (CI-strict: warnings fail)
 ```
 
@@ -91,7 +104,134 @@ filesystem locations. Registrations are tied to the originating renderer and
 released with the image loader (or immediately after GeoJSON parsing). Keep
 raw paths out of protocol URLs and generic renderer IPC.
 
-## Renderer architecture
+## Renderer surfaces
+
+`src/main.tsx` selects the renderer at build/dev time. Only Vite mode
+`minimal` imports `src/minimal/MinimalApp.tsx`; every other mode imports the
+legacy `src/App.tsx`. Keep mode-specific CSS dynamically imported beside its
+surface so a minimal bundle does not silently pull in the legacy UI.
+
+### Minimal rewrite (`src/minimal/`)
+
+```
+MinimalApp
+ └─ MinimalWorkspace (layout, active pane, native-menu coordination, linking)
+     └─ MinimalPaneLayout (recursive split geometry + parked pane rendering)
+         └─ MinimalPane (pane-local channels, annotations, file drop, chrome)
+             ├─ MinimalVivViewer (persistent Viv/deck canvas + annotation layers)
+             ├─ MinimalViewerChrome (active-pane floating tools/drawers)
+             └─ MinimalPaneContextMenu (the same pane actions on right click)
+```
+
+#### Pane, image-session, and layout ownership
+
+- `MinimalWorkspace.tsx` owns the logical `LayoutNode`, active pane, view
+  anchor, delta synchronization, and the one floating tool selection. It reuses
+  the pure transforms in `lib/paneLayout.ts` for split, resize, center-swap, and
+  edge docking. The filename chip is the pane drag handle; never make the
+  viewer canvas itself draggable because that would steal Viv pan gestures.
+- The minimal workspace is capped at **four visible panes**. Multi-file open
+  uses the active/origin pane for the first file, creates right-hand panes for
+  accepted additional files, and explicitly releases native registrations for
+  files beyond capacity. Keep `commitLayout()` before `openSource()` for new
+  pane IDs: the pool rejects sources for panes not yet visible.
+- `useMinimalPanePool.ts` owns physical pane runtimes and async generations.
+  Closed panes are **parked offscreen, not unmounted**, then reused by later
+  splits. This intentionally bounds Deck/WebGL contexts by the concurrent-pane
+  high-water mark and avoids repeatedly exercising the luma 9.2 canvas-observer
+  teardown leak.
+- `ImageSessionRegistry` owns loader arrays and uses pane IDs as an owner set.
+  Mirrors acquire the same exact `ImageSession`; only the final owner disposes
+  it. Never release a menu registration separately after a successful
+  `loadImage()`—the loader array already owns that capability.
+- Image close/replacement follows the same essential Viv rule as legacy:
+  synchronously render `BLANK_LOADER`, wait `afterViewerDiff()` (two animation
+  frames), then release the session. Preserve generation checks before and
+  after load/retirement so stale async results cannot attach to a reused pane.
+- View matching copies **position and zoom** from the chosen anchor but leaves
+  pane-specific rotation alone. Live synchronization applies pan/zoom deltas
+  from whichever pane moves, preserving pre-existing pane offsets. View updates
+  travel through imperative `MinimalViewportController`s instead of forcing a
+  full React workspace render on every pointer frame.
+
+#### Minimal channels and viewer
+
+- `useMinimalChannels.ts` owns state per pane, even when mirrored panes share
+  an image session. Automatic contrast work is cached per `ImageSession`, while
+  each pane keeps independently editable visibility, colors, and limits.
+- RGB-named channels (`Red`, `Green`, `Blue`) always use the canonical integer
+  range **0–255**. Contrast inputs accept only non-negative safe integers and
+  do not impose an arbitrary upper bound; changing one edge keeps `high > low`.
+- Preserve the loaded-slot/visibility split and `MAX_VIV_CHANNELS = 10`.
+  Hiding or recoloring a loaded channel must stay a uniform-only update; it
+  must not remove its selection and trigger a tile reload. A new channel can
+  replace only a hidden loaded slot when all ten slots are occupied.
+- `MinimalVivViewer.tsx` keeps one Viv canvas mounted per physical pane, uses
+  `useDevicePixels={false}`, and caps the image tile cache at 64. Its view state
+  is local/imperative; `initialViewState` is not a general controlled prop.
+
+#### Minimal chrome and pane interactions
+
+- The interface is intentionally full-bleed: no image axes, permanent sidebars,
+  or always-visible pane borders. The active pane renders the floating dock via
+  `MinimalViewerChrome`; drawers overlay the image and must not resize the Viv
+  stage or cause tile refetches.
+- Channel and annotation drawers are sticky: ordinary clicks on the image do
+  not close them, and switching active panes keeps the surface open while its
+  contents update for the new pane. Hiding the dock does deactivate annotation
+  drawing so an invisible tool cannot capture the canvas.
+- Pane operations are available through both the floating Pane surface and a
+  custom right-click context menu. Both use pane-bound callbacks; do not route
+  renderer context actions back through global IPC state.
+- The minimal native menu uses `src/minimal/nativeMenu.ts`, reports
+  `surface: 'minimal'`, and deduplicates content-equal menu states. The legacy
+  `menuBridge.ts` remains the full app's bridge; do not make the minimal surface
+  depend on it.
+
+#### Minimal annotations
+
+- Annotation documents are session-owned in
+  `model/annotationDocument.ts`: a `WeakMap<ImageSession, store>` shares saved
+  annotations and bounded undo/redo history between mirrors. The active tool,
+  draft gesture, and selection remain pane-local. Export is optional; there are
+  deliberately **no unsaved-changes warnings or close/quit blockers**.
+- Implemented drawing tools are Smart Click, Freehand, Polygon, Rectangle, and
+  Ellipse. Freehand is sampled and simplified to a bounded editable polygon.
+  Polygon uses click-to-place, double-click/Enter/click-first-point to finish,
+  Backspace/Delete to remove the latest draft point, and Escape to cancel.
+  Rectangle/Ellipse use drag-to-create with Shift constraining to a
+  square/circle.
+- Minimal Smart Click accepts a point or dragged box plus a Nucleus/Clump mode
+  and raw source channel. `useMinimalSmartSegmentation.ts` owns its pane-local
+  UI/generation state and uses the renderer-global lock plus the shared
+  `smartSegmentationExecution.ts` crop/inference path. Successful results are
+  committed as ordinary editable polygon annotations; the minimal surface uses
+  the default managed model and does not expose the legacy model library.
+- Select mode supports moving a whole annotation and dragging vertices.
+  Freehand/Polygon edges expose one hover insertion handle; click it to add a
+  vertex, and Option-click a real vertex to delete it (never below three).
+  Rectangles preserve orthogonal corners. Ellipses expose four resize handles
+  derived from the stored geometry extrema, not assumed vertex indexes.
+- Committed annotations remain canvas-selectable while the annotation surface is
+  closed. A direct annotation hit selects it, reveals the dock, switches to the
+  Annotations surface, and opens the annotation list; an empty-canvas hit only
+  clears selection.
+- Space temporarily restores normal Viv panning while drawing/editing. Every
+  annotation click path—including polygon close handles—must ignore events
+  while temporary pan is active, or navigation will mutate the document.
+- Committed overlays are outline-only `PathLayer`s. Keep committed geometry and
+  live draft layers memoized separately so a pointer sample does not rebuild
+  every annotation. The selected annotation uses its own color; edit vertices
+  are white with a blue outline. Do not reintroduce the discarded inner
+  contrast stroke.
+- Annotation history has no toolbar buttons. Use `Cmd/Ctrl+Z` for undo and
+  `Cmd/Ctrl+Shift+Z` (plus `Ctrl+Y`) for redo. A committed edit clears the redo
+  branch; transient geometry previews/cancelled drags do not.
+- Annotation points and exports remain level-0 image-pixel coordinates.
+  GeoJSON export is a QuPath-style Polygon FeatureCollection and preserves the
+  stable annotation UUID across repeated exports.
+
+### Legacy/full renderer architecture
 
 ```
 App (multi-pane manager)

@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { IconTrash } from '@tabler/icons-react'
+import { OrthographicViewport } from 'deck.gl'
 import {
   ColorPaletteExtension,
   DETAIL_VIEW_ID,
@@ -12,8 +14,16 @@ import {
   getDefaultInitialViewState,
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
+import type { AnnotationGeometrySnapshot } from '../model/annotationDocument'
 import type { MinimalViewportController } from '../model/viewport'
-import type { AnnotationPoint, ImageAnnotation } from '../../types'
+import type {
+  ActiveAnnotationTool,
+  AnnotationPoint,
+  AnnotationTool,
+  ImageAnnotation,
+} from '../../types'
+import type { SmartSegmentationPrompt } from '../../lib/smartSegmentationExecution'
+import { hexToRgb, rgbToHex } from '../../lib/color'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
 
@@ -49,6 +59,64 @@ const EMPTY_VIEW_STATE = {
   rotationOrbit: 0,
 }
 
+type MinimalOrthographicViewState = {
+  target?: [number, number] | [number, number, number]
+  zoom?: number | [number, number]
+}
+
+function annotationActionsPosition(
+  annotation: ImageAnnotation,
+  viewState: object | null,
+  dimensions: { width: number; height: number },
+): { left: number; top: number } | null {
+  if (
+    !viewState ||
+    annotation.points.length === 0 ||
+    dimensions.width <= 0 ||
+    dimensions.height <= 0
+  ) {
+    return null
+  }
+  const camera = viewState as MinimalOrthographicViewState
+  const viewport = new OrthographicViewport({
+    width: dimensions.width,
+    height: dimensions.height,
+    target: camera.target,
+    zoom: camera.zoom,
+  })
+  const projected = annotation.points.map((point) =>
+    viewport.project([point[0], point[1], 0]),
+  )
+  const xs = projected.map((point) => point[0])
+  const ys = projected.map((point) => point[1])
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  if (
+    maxX < 0 ||
+    minX > dimensions.width ||
+    maxY < 0 ||
+    minY > dimensions.height
+  ) {
+    return null
+  }
+
+  const pillWidth = 76
+  const pillHeight = 34
+  const gutter = 8
+  const left = Math.max(
+    gutter,
+    Math.min(maxX - pillWidth, dimensions.width - pillWidth - gutter),
+  )
+  const below = maxY + 10
+  const top =
+    below + pillHeight <= dimensions.height - gutter
+      ? below
+      : Math.max(gutter, minY - pillHeight - 10)
+  return { left, top }
+}
+
 export function MinimalVivViewer(props: {
   paneId: string
   session: ImageSession | null
@@ -57,11 +125,33 @@ export function MinimalVivViewer(props: {
   colors: [number, number, number][]
   contrastLimits: [number, number][]
   channelsVisible: boolean[]
-  annotationTool: 'freehand' | null
+  annotationTool: ActiveAnnotationTool | null
+  annotationEditingEnabled: boolean
+  smartSegmentationBusy: boolean
+  smartSegmentationPrompt: SmartSegmentationPrompt | null
+  smartSegmentationError: string | null
   annotations: ImageAnnotation[]
   selectedAnnotationId: string | null
-  onCreateAnnotation: (points: AnnotationPoint[]) => void
+  onCreateAnnotation: (
+    points: AnnotationPoint[],
+    tool?: AnnotationTool,
+  ) => void
+  onSmartSegment: (prompt: SmartSegmentationPrompt) => void
   onSelectAnnotation: (id: string | null) => void
+  onPreviewAnnotationPoints: (id: string, points: AnnotationPoint[]) => void
+  onRestoreAnnotationGeometry: (
+    id: string,
+    geometry: AnnotationGeometrySnapshot,
+  ) => void
+  onCommitAnnotationGeometry: (
+    id: string,
+    previous: AnnotationGeometrySnapshot,
+  ) => void
+  onDeleteAnnotation: (id: string) => void
+  onSetAnnotationColor: (
+    id: string,
+    color: [number, number, number],
+  ) => void
   registerViewportController: (
     controller: MinimalViewportController,
   ) => () => void
@@ -147,17 +237,54 @@ export function MinimalVivViewer(props: {
     height: Math.max(1, dimensions.height),
     width: Math.max(1, dimensions.width),
     annotationTool: props.annotationTool,
+    smartSegmentationBusy: props.smartSegmentationBusy,
+    editingAllowed: props.annotationEditingEnabled,
     annotations: props.annotations,
+    selectedAnnotationId: props.selectedAnnotationId,
     sessionId: session?.id ?? null,
     onCreateAnnotation: props.onCreateAnnotation,
+    onSmartSegment: props.onSmartSegment,
     onSelectAnnotation: props.onSelectAnnotation,
+    onPreviewAnnotationPoints: props.onPreviewAnnotationPoints,
+    onRestoreAnnotationGeometry: props.onRestoreAnnotationGeometry,
+    onCommitAnnotationGeometry: props.onCommitAnnotationGeometry,
   })
   const overlayLayers = useMinimalAnnotationLayers({
     annotations: props.annotations,
     selectedAnnotationId: props.selectedAnnotationId,
+    draftTool: props.annotationTool,
     draftPoints: interaction.draftPoints,
+    polygonHoverPoint: interaction.polygonHoverPoint,
+    smartSegmentationPrompt: props.smartSegmentationPrompt,
+    smartSegmentationError: props.smartSegmentationError !== null,
     hasImage: session !== null,
+    editingEnabled: interaction.editingEnabled,
+    selectedAnnotation: interaction.selectedAnnotation,
+    vertexHandles: interaction.vertexHandles,
+    insertionHandle: interaction.insertionHandle,
+    onAnnotationBodyHover: interaction.handleAnnotationBodyHover,
+    onAnnotationBodyDragStart: interaction.handleAnnotationBodyDragStart,
+    onAnnotationEdgeClick: interaction.handleAnnotationEdgeClick,
+    onAnnotationEdgeHover: interaction.handleAnnotationEdgeHover,
+    onVertexHover: interaction.handleVertexHover,
+    onVertexClick: interaction.handleVertexClick,
+    onVertexDragStart: interaction.handleVertexDragStart,
+    onGeometryDrag: interaction.handleGeometryDrag,
+    onGeometryDragEnd: interaction.handleGeometryDragEnd,
+    onPolygonDraftVertexClick:
+      interaction.handlePolygonDraftVertexClick,
   })
+  const quickActionPosition = useMemo(
+    () =>
+      interaction.selectedAnnotation
+        ? annotationActionsPosition(
+            interaction.selectedAnnotation,
+            viewState,
+            dimensions,
+          )
+        : null,
+    [dimensions, interaction.selectedAnnotation, viewState],
+  )
 
   const hasImage = session !== null
   const layerConfig = {
@@ -177,6 +304,14 @@ export function MinimalVivViewer(props: {
         interaction.annotationMode && !interaction.temporaryPan
           ? ' annotating'
           : ''
+      }${
+        interaction.editHover === 'body' ? ' editing-annotation-body' : ''
+      }${
+        interaction.editHover === 'vertex'
+          ? ' editing-annotation-vertex'
+          : ''
+      }${
+        props.smartSegmentationBusy ? ' smart-segmentation-busy' : ''
       }`}
       ref={containerRef}
     >
@@ -197,25 +332,73 @@ export function MinimalVivViewer(props: {
         deckProps={{
           id: `minimal-deck-${props.paneId}`,
           layers: overlayLayers,
-          onClick: interaction.annotationMode
-            ? undefined
-            : interaction.handleDeckClick,
+          onClick: interaction.handleDeckClick,
+          onHover:
+            props.annotationTool === 'polygon'
+              ? interaction.handleDeckHover
+              : undefined,
           onDragStart:
-            props.annotationTool === 'freehand'
+            props.annotationTool && props.annotationTool !== 'polygon'
               ? interaction.handleDragStart
               : undefined,
           onDrag:
-            props.annotationTool === 'freehand'
+            props.annotationTool && props.annotationTool !== 'polygon'
               ? interaction.handleDrag
               : undefined,
           onDragEnd:
-            props.annotationTool === 'freehand'
+            props.annotationTool && props.annotationTool !== 'polygon'
               ? interaction.handleDragEnd
               : undefined,
         }}
         // @ts-expect-error VivViewer accepts useDevicePixels but omits it from its .d.ts
         useDevicePixels={false}
       />
+      {interaction.selectedAnnotation && quickActionPosition && (
+        <div
+          className="minimal-annotation-quick-actions"
+          style={quickActionPosition}
+          role="toolbar"
+          aria-label={`Actions for ${interaction.selectedAnnotation.name}`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <label
+            className="minimal-annotation-quick-color"
+            title={`Color for ${interaction.selectedAnnotation.name}`}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                backgroundColor: rgbToHex(
+                  interaction.selectedAnnotation.color,
+                ),
+              }}
+            />
+            <input
+              type="color"
+              value={rgbToHex(interaction.selectedAnnotation.color)}
+              aria-label={`Color for ${interaction.selectedAnnotation.name}`}
+              onChange={(event) =>
+                props.onSetAnnotationColor(
+                  interaction.selectedAnnotation!.id,
+                  hexToRgb(event.target.value),
+                )
+              }
+            />
+          </label>
+          <button
+            type="button"
+            aria-label={`Delete ${interaction.selectedAnnotation.name}; Undo can restore it`}
+            title={`Delete ${interaction.selectedAnnotation.name} — Undo can restore it`}
+            onClick={() =>
+              props.onDeleteAnnotation(interaction.selectedAnnotation!.id)
+            }
+          >
+            <IconTrash aria-hidden="true" size={16} stroke={1.6} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

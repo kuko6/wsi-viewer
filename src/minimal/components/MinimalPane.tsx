@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
@@ -8,6 +8,10 @@ import type { OmeLikeMetadata } from '../../lib/imageLoaders/types'
 import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
+import {
+  useMinimalSmartSegmentation,
+  type SmartSegmentationPrompt,
+} from '../useMinimalSmartSegmentation'
 import { MinimalVivViewer } from './MinimalVivViewer'
 import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
 import {
@@ -46,6 +50,14 @@ export function MinimalPane(props: {
   onViewStateChange: (viewState: object) => void
 }) {
   const { pane } = props
+  const {
+    annotationListOpen,
+    onAnnotationListOpenChange,
+    onOpenToolChange,
+    onToolDockHiddenChange,
+    openTool,
+    toolDockHidden,
+  } = props
   const paneRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [contextMenuPoint, setContextMenuPoint] = useState<{
@@ -63,14 +75,77 @@ export function MinimalPane(props: {
     annotations,
     selectedAnnotationId,
     addAnnotation,
+    addSmartAnnotation,
     selectAnnotation,
     deleteAnnotation,
     setAnnotationColor,
     renameAnnotation,
+    previewAnnotationPoints,
+    restoreAnnotationGeometry,
+    commitAnnotationGeometry,
     canUndo,
     undo,
+    canRedo,
+    redo,
     exportAnnotations,
   } = useMinimalAnnotations(pane.session)
+  const visibleChannelIndices = useMemo(
+    () =>
+      channels.channelsVisible.flatMap((visible, index) =>
+        visible ? [index] : [],
+      ),
+    [channels.channelsVisible],
+  )
+  const smartSegmentation = useMinimalSmartSegmentation({
+    session: pane.session,
+    visibleChannelIndices,
+    channelCount: channels.channels.length,
+    onCommit: addSmartAnnotation,
+  })
+  const {
+    busy: smartSegmentationBusy,
+    globallyBusy: smartSegmentationGloballyBusy,
+    run: runSmartSegmentationRequest,
+  } = smartSegmentation
+  const runSmartSegmentation = useCallback(
+    (prompt: SmartSegmentationPrompt) => {
+      if (smartSegmentationBusy || smartSegmentationGloballyBusy) return
+      selectAnnotation(null)
+      void runSmartSegmentationRequest(prompt)
+    },
+    [
+      runSmartSegmentationRequest,
+      selectAnnotation,
+      smartSegmentationBusy,
+      smartSegmentationGloballyBusy,
+    ],
+  )
+  const selectAnnotationFromViewer = useCallback(
+    (id: string | null) => {
+      selectAnnotation(id)
+      if (id === null) return
+
+      // Committed annotations remain clickable while another tool surface is
+      // open. Bring the complete annotation UI back for a direct canvas
+      // selection so the selected document entry and its controls are visible.
+      if (toolDockHidden) onToolDockHiddenChange(false)
+      if (openTool !== 'annotations') {
+        onOpenToolChange('annotations')
+      }
+      if (!annotationListOpen) {
+        onAnnotationListOpenChange(true)
+      }
+    },
+    [
+      annotationListOpen,
+      onAnnotationListOpenChange,
+      onOpenToolChange,
+      onToolDockHiddenChange,
+      openTool,
+      selectAnnotation,
+      toolDockHidden,
+    ],
+  )
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
@@ -180,10 +255,27 @@ export function MinimalPane(props: {
           contrastLimits={channels.activeContrastLimits}
           channelsVisible={channels.activeVisible}
           annotationTool={annotationTool}
+          annotationEditingEnabled={
+            props.active &&
+            !pane.loading &&
+            props.openTool === 'annotations' &&
+            !props.toolDockHidden
+          }
+          smartSegmentationBusy={
+            smartSegmentationBusy || smartSegmentationGloballyBusy
+          }
+          smartSegmentationPrompt={smartSegmentation.prompt}
+          smartSegmentationError={smartSegmentation.error}
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
           onCreateAnnotation={addAnnotation}
-          onSelectAnnotation={selectAnnotation}
+          onSmartSegment={runSmartSegmentation}
+          onSelectAnnotation={selectAnnotationFromViewer}
+          onPreviewAnnotationPoints={previewAnnotationPoints}
+          onRestoreAnnotationGeometry={restoreAnnotationGeometry}
+          onCommitAnnotationGeometry={commitAnnotationGeometry}
+          onDeleteAnnotation={deleteAnnotation}
+          onSetAnnotationColor={setAnnotationColor}
           registerViewportController={props.registerViewportController}
           onViewStateChange={props.onViewStateChange}
         />
@@ -255,6 +347,7 @@ export function MinimalPane(props: {
           fileName={pane.session?.fileName ?? null}
           loading={pane.loading}
           channels={channels}
+          smartSegmentation={smartSegmentation}
           metadata={
             pane.session
               ? pane.session.metadata as OmeLikeMetadata
@@ -264,9 +357,15 @@ export function MinimalPane(props: {
           annotationListOpen={props.annotationListOpen}
           onAnnotationListOpenChange={props.onAnnotationListOpenChange}
           toolDockHidden={props.toolDockHidden}
-          annotationTool={annotationTool ?? 'select'}
+          annotationTool={
+            annotationTool === 'smart'
+              ? 'click'
+              : annotationTool ?? 'select'
+          }
           onAnnotationToolChange={(tool) =>
-            setAnnotationTool(tool === 'freehand' ? 'freehand' : null)
+            setAnnotationTool(
+              tool === 'select' ? null : tool === 'click' ? 'smart' : tool,
+            )
           }
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
@@ -276,6 +375,8 @@ export function MinimalPane(props: {
           onRenameAnnotation={renameAnnotation}
           annotationCanUndo={canUndo}
           onUndoAnnotation={undo}
+          annotationCanRedo={canRedo}
+          onRedoAnnotation={redo}
           annotationsExporting={annotationsExporting}
           annotationExportError={annotationExportError}
           onExportAnnotations={() => void exportAnnotationDocument()}

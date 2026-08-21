@@ -6,15 +6,22 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { saveAnnotationsGeoJson } from '../lib/annotationExport'
-import type { AnnotationPoint } from '../types'
+import type { SmartSegmentationCommit } from '../lib/smartSegmentationExecution'
+import type {
+  ActiveAnnotationTool,
+  AnnotationPoint,
+  AnnotationTool,
+} from '../types'
+import { preparePolygonPoints } from './lib/annotationGeometry'
 import { prepareFreehandPoints } from './lib/freehandAnnotation'
 import {
   annotationDocumentFor,
+  type AnnotationGeometrySnapshot,
   type AnnotationDocumentStore,
 } from './model/annotationDocument'
 import type { ImageSession } from './model/imageSession'
 
-type MinimalAnnotationTool = 'freehand' | null
+type MinimalAnnotationTool = ActiveAnnotationTool | null
 
 type PaneAnnotationState = {
   session: ImageSession | null
@@ -115,11 +122,28 @@ export function useMinimalAnnotations(session: ImageSession | null) {
   )
 
   const addAnnotation = useCallback(
-    (points: AnnotationPoint[]) => {
+    (points: AnnotationPoint[], annotationTool: AnnotationTool = 'freehand') => {
       if (!session) return
-      const prepared = prepareFreehandPoints(points)
+      const prepared =
+        annotationTool === 'freehand'
+          ? prepareFreehandPoints(points)
+          : preparePolygonPoints(points)
       if (!prepared) return
-      const id = documentStore.createAnnotation(prepared)
+      const id = documentStore.createAnnotation(prepared, annotationTool)
+      paneDispatch({ type: 'select', session, id })
+    },
+    [documentStore, session],
+  )
+
+  const addSmartAnnotation = useCallback(
+    (result: SmartSegmentationCommit) => {
+      if (!session) return
+      const prepared = preparePolygonPoints(result.points)
+      if (!prepared) return
+      const id = documentStore.createAnnotation(prepared, 'polygon', {
+        namePrefix: result.namePrefix,
+        smartSegmentation: result.provenance,
+      })
       paneDispatch({ type: 'select', session, id })
     },
     [documentStore, session],
@@ -169,9 +193,48 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     [documentStore],
   )
 
+  const previewAnnotationPoints = useCallback(
+    (id: string, points: AnnotationPoint[]) => {
+      documentStore.previewAnnotationPoints(id, points)
+    },
+    [documentStore],
+  )
+
+  const restoreAnnotationGeometry = useCallback(
+    (id: string, geometry: AnnotationGeometrySnapshot) => {
+      documentStore.restoreAnnotationGeometry(id, geometry)
+    },
+    [documentStore],
+  )
+
+  const commitAnnotationGeometry = useCallback(
+    (id: string, previous: AnnotationGeometrySnapshot) => {
+      documentStore.commitAnnotationGeometry(id, previous)
+    },
+    [documentStore],
+  )
+
   const undo = useCallback(() => {
     const before = documentStore.getSnapshot().annotations
     documentStore.undo()
+    const after = documentStore.getSnapshot().annotations
+    const restored = after.find(
+      (annotation) =>
+        !before.some((previous) => previous.id === annotation.id),
+    )
+    if (restored) {
+      paneDispatch({ type: 'select', session, id: restored.id })
+    } else if (
+      selectedAnnotationId &&
+      !after.some((annotation) => annotation.id === selectedAnnotationId)
+    ) {
+      paneDispatch({ type: 'select', session, id: null })
+    }
+  }, [documentStore, selectedAnnotationId, session])
+
+  const redo = useCallback(() => {
+    const before = documentStore.getSnapshot().annotations
+    documentStore.redo()
     const after = documentStore.getSnapshot().annotations
     const restored = after.find(
       (annotation) =>
@@ -205,12 +268,18 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     annotations: document.annotations,
     selectedAnnotationId,
     addAnnotation,
+    addSmartAnnotation,
     selectAnnotation,
     deleteAnnotation,
     setAnnotationColor,
     renameAnnotation,
+    previewAnnotationPoints,
+    restoreAnnotationGeometry,
+    commitAnnotationGeometry,
     canUndo: document.history.length > 0,
     undo,
+    canRedo: document.future.length > 0,
+    redo,
     exportAnnotations,
   }
 }
