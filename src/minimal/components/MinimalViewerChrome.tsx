@@ -13,7 +13,10 @@ import { IconAnnotationBlob } from "../../icons/custom";
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
-import type { ImageAnnotation } from "../../types";
+import type {
+  ImageAnnotation,
+  MinimalPaneActions,
+} from "../../types";
 import type { OmeLikeMetadata } from "../../lib/imageLoaders/types";
 import { AnnotationListPanel } from "./AnnotationListPanel";
 import { ChannelPanel } from "./ChannelPanel";
@@ -78,15 +81,7 @@ export function MinimalViewerChrome(props: {
   canClosePane: boolean;
   onOpenToolChange: (tool: MinimalViewerTool) => void;
   onToolDockHiddenChange: (hidden: boolean) => void;
-  onOpenImage: () => void;
-  onCloseImage: () => void;
-  onSplitRight: () => void;
-  onSplitBelow: () => void;
-  onMirror: () => void;
-  onSetAnchor: () => void;
-  onMatchToAnchor: () => void;
-  onToggleSynchronized: () => void;
-  onClosePane: () => void;
+  actions: MinimalPaneActions;
 }) {
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const {
@@ -212,15 +207,7 @@ export function MinimalViewerChrome(props: {
               synchronized={props.synchronized}
               canClosePane={props.canClosePane}
               onRequestClose={() => props.onOpenToolChange(null)}
-              onOpenImage={props.onOpenImage}
-              onCloseImage={props.onCloseImage}
-              onSplitRight={props.onSplitRight}
-              onSplitBelow={props.onSplitBelow}
-              onMirror={props.onMirror}
-              onSetAnchor={props.onSetAnchor}
-              onMatchToAnchor={props.onMatchToAnchor}
-              onToggleSynchronized={props.onToggleSynchronized}
-              onClosePane={props.onClosePane}
+              actions={props.actions}
             />
           </section>
         )}

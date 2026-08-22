@@ -15,7 +15,10 @@ import {
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
 import type { AnnotationGeometrySnapshot } from '../model/annotationDocument'
-import type { MinimalViewportController } from '../model/viewport'
+import type {
+  MinimalViewportController,
+  PanZoomViewState,
+} from '../model/viewport'
 import type {
   ActiveAnnotationTool,
   AnnotationPoint,
@@ -24,6 +27,7 @@ import type {
 } from '../../types'
 import type { SmartSegmentationPrompt } from '../../lib/smartSegmentationExecution'
 import { hexToRgb, rgbToHex } from '../../lib/color'
+import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
 
@@ -120,7 +124,7 @@ function annotationActionsPosition(
 export function MinimalVivViewer(props: {
   paneId: string
   session: ImageSession | null
-  initialViewState: object | null
+  initialViewState: PanZoomViewState | null
   selections: { t: number; c: number; z: number }[]
   colors: [number, number, number][]
   contrastLimits: [number, number][]
@@ -155,7 +159,7 @@ export function MinimalVivViewer(props: {
   registerViewportController: (
     controller: MinimalViewportController,
   ) => () => void
-  onViewStateChange: (viewState: object) => void
+  onViewStateChange: (viewState: PanZoomViewState) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
@@ -167,7 +171,9 @@ export function MinimalVivViewer(props: {
   onViewStateChangeRef.current = props.onViewStateChange
   const { registerViewportController } = props
   const extensions = useMemo(() => [new ColorPaletteExtension()], [])
-  const applyViewState = useCallback((nextViewState: object) => {
+  // The Viv/deck boundary stays untyped; the pool's internal contract is the
+  // narrow PanZoomViewState, so cast once where deck hands us its view state.
+  const applyViewState = useCallback((nextViewState: PanZoomViewState) => {
     if (sessionIdRef.current === null) return
     setViewState(nextViewState)
   }, [])
@@ -228,7 +234,11 @@ export function MinimalVivViewer(props: {
     sessionIdRef.current = sessionId
     const nextViewState =
       props.initialViewState ??
-      getDefaultInitialViewState(session.loader, dimensions, 0.5)
+      (getDefaultInitialViewState(
+        session.loader,
+        dimensions,
+        0.5,
+      ) as PanZoomViewState)
     setViewState(nextViewState)
     onViewStateChangeRef.current(nextViewState)
   }, [dimensions, props.initialViewState, session, viewState])
@@ -326,8 +336,11 @@ export function MinimalVivViewer(props: {
         ]}
         onViewStateChange={({ viewState }) => {
           if (!session) return
-          setViewState(viewState)
-          onViewStateChangeRef.current(viewState)
+          // deck.gl 9.3 emits per-axis zoomX/zoomY; normalize to our scalar
+          // zoom contract before storing or syncing (see orthoViewState.ts).
+          const normalized = normalizeOrthoViewState(viewState)
+          setViewState(normalized)
+          onViewStateChangeRef.current(normalized as PanZoomViewState)
         }}
         deckProps={{
           id: `minimal-deck-${props.paneId}`,

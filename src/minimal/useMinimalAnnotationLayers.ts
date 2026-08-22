@@ -48,6 +48,13 @@ type PolygonDraftHandle = {
   position: AnnotationPoint
 }
 
+// Overlays draw on top of the imagery and must never z-fight with it or
+// self-occlude, so every annotation layer shares one deck parameters object.
+const OVERLAY_DEPTH_PARAMS = {
+  depthCompare: 'always' as const,
+  depthWriteEnabled: false,
+}
+
 // deck.gl overlays for manual annotations. Saved shapes are outline-only paths
 // because transparent GeoJSON polygons still pay the triangulation cost. The
 // saved and draft layers are memoized independently so a live stroke never
@@ -149,10 +156,7 @@ export function useMinimalAnnotationLayers(args: {
       onDragStart: args.onAnnotationBodyDragStart,
       onDrag: args.onGeometryDrag,
       onDragEnd: args.onGeometryDragEnd,
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [
     args.onAnnotationBodyDragStart,
@@ -183,10 +187,7 @@ export function useMinimalAnnotationLayers(args: {
         getColor: selectedAnnotationId,
         getWidth: selectedAnnotationId,
       },
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [annotationPaths, hasImage, selectedAnnotationId])
 
@@ -218,10 +219,7 @@ export function useMinimalAnnotationLayers(args: {
       widthMinPixels: 10,
       onHover: args.onAnnotationEdgeHover,
       onClick: args.onAnnotationEdgeClick,
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [
     args.onAnnotationEdgeClick,
@@ -247,10 +245,7 @@ export function useMinimalAnnotationLayers(args: {
       lineWidthMinPixels: 1.25,
       getFillColor: [250, 250, 250, 245],
       getLineColor: EDIT_HANDLE_OUTLINE,
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [editingEnabled, hasImage, insertionHandle])
 
@@ -282,10 +277,7 @@ export function useMinimalAnnotationLayers(args: {
       getColor: ANNOTATION_DRAFT_COLOR,
       getWidth: 2,
       widthUnits: 'pixels',
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [draftPoints, draftTool, hasImage, polygonHoverPoint])
 
@@ -316,10 +308,7 @@ export function useMinimalAnnotationLayers(args: {
           getColor: color,
           getWidth: 1.5,
           widthUnits: 'pixels',
-          parameters: {
-            depthCompare: 'always',
-            depthWriteEnabled: false,
-          },
+          parameters: OVERLAY_DEPTH_PARAMS,
         }),
       )
     }
@@ -338,10 +327,7 @@ export function useMinimalAnnotationLayers(args: {
         lineWidthMinPixels: 1.5,
         getFillColor: [18, 18, 20, 230],
         getLineColor: color,
-        parameters: {
-          depthCompare: 'always',
-          depthWriteEnabled: false,
-        },
+        parameters: OVERLAY_DEPTH_PARAMS,
       }),
     )
     return layers
@@ -368,10 +354,7 @@ export function useMinimalAnnotationLayers(args: {
       getFillColor: [24, 24, 24, 245],
       getLineColor: ANNOTATION_DRAFT_COLOR,
       onClick: args.onPolygonDraftVertexClick,
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [args.onPolygonDraftVertexClick, draftPoints, draftTool, hasImage])
 
@@ -396,10 +379,7 @@ export function useMinimalAnnotationLayers(args: {
       onDragStart: args.onVertexDragStart,
       onDrag: args.onGeometryDrag,
       onDragEnd: args.onGeometryDragEnd,
-      parameters: {
-        depthCompare: 'always',
-        depthWriteEnabled: false,
-      },
+      parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [
     args.onGeometryDrag,

@@ -13,6 +13,7 @@ import {
 } from '../../lib/paneLayout'
 import type { PaneDropZone } from '../../types'
 import { useMinimalPanePool } from '../useMinimalPanePool'
+import type { PanZoomViewState } from '../model/viewport'
 import {
   reportMinimalMenuState,
   subscribeMinimalMenu,
@@ -41,9 +42,7 @@ export function MinimalWorkspace() {
     mirrorPane: mirrorPaneSession,
     openSource,
     closeImage,
-    beginPaneClose,
-    finishPaneClose,
-    cancelPaneClose,
+    closePane: closePaneRuntime,
     dismissError,
     registerViewportController,
     recordViewState,
@@ -283,41 +282,32 @@ export function MinimalWorkspace() {
       if (visiblePaneIds.length - closingPaneIds.size <= 1) return
       closingPaneIds.add(paneId)
 
-      const closing = beginPaneClose(paneId)
-      if (activePaneIdRef.current === paneId) {
-        const paneIndex = visiblePaneIds.indexOf(paneId)
-        const fallback =
-          visiblePaneIds
-            .slice(paneIndex + 1)
-            .find((id) => !closingPaneIds.has(id)) ??
-          [...visiblePaneIds]
-            .slice(0, paneIndex)
-            .reverse()
-            .find((id) => !closingPaneIds.has(id))
-        if (fallback) activatePane(fallback)
-      }
-
-      let parked = false
       try {
-        if (!(await closing) || !layoutRef.current) return
+        if (activePaneIdRef.current === paneId) {
+          const paneIndex = visiblePaneIds.indexOf(paneId)
+          const fallback =
+            visiblePaneIds
+              .slice(paneIndex + 1)
+              .find((id) => !closingPaneIds.has(id)) ??
+            [...visiblePaneIds]
+              .slice(0, paneIndex)
+              .reverse()
+              .find((id) => !closingPaneIds.has(id))
+          if (fallback) activatePane(fallback)
+        }
+
+        if (!(await closePaneRuntime(paneId)) || !layoutRef.current) return
+        // The pool has already retired the session and reset the runtime.
+        // removePaneFromLayout can only return null if the pane vanished from
+        // the layout concurrently, in which case there is nothing left to do.
         const nextLayout = removePaneFromLayout(layoutRef.current, paneId)
         if (!nextLayout) return
         commitLayout(resetLayoutSizes(nextLayout))
-        finishPaneClose(paneId)
-        parked = true
       } finally {
         closingPaneIds.delete(paneId)
-        if (!parked) cancelPaneClose(paneId)
       }
     },
-    [
-      activatePane,
-      beginPaneClose,
-      cancelPaneClose,
-      canUsePane,
-      commitLayout,
-      finishPaneClose,
-    ],
+    [activatePane, canUsePane, closePaneRuntime, commitLayout],
   )
 
   const closePaneImage = useCallback(
@@ -449,7 +439,7 @@ export function MinimalWorkspace() {
   }, [anchorPaneId, canLink, matchVisiblePanesViewTo])
 
   const handleViewStateChange = useCallback(
-    (paneId: string, viewState: object) => {
+    (paneId: string, viewState: PanZoomViewState) => {
       recordViewState(paneId, viewState, synchronizedRef.current)
     },
     [recordViewState],
@@ -463,7 +453,6 @@ export function MinimalWorkspace() {
         activePaneId={activePaneId}
         onActivate={activatePane}
         onOpenSources={openSources}
-        onCloseImage={(paneId) => void closePaneImage(paneId)}
         openTool={openTool}
         onOpenToolChange={setOpenTool}
         annotationListOpen={annotationListOpen}
@@ -473,14 +462,16 @@ export function MinimalWorkspace() {
         anchorPaneId={anchorPaneId}
         canLink={canLink}
         synchronized={synchronized}
-        onSplitPane={splitPane}
-        onMirrorPane={mirrorPane}
-        onSetAnchor={setSynchronizationAnchor}
-        onMatchToAnchor={matchToAnchor}
-        onToggleSynchronized={() =>
-          setSynchronized((current) => !current)
-        }
-        onClosePane={(paneId) => void closePane(paneId)}
+        paneActionCallbacks={{
+          closeImage: (paneId) => void closePaneImage(paneId),
+          splitPane,
+          mirrorPane,
+          setAnchor: setSynchronizationAnchor,
+          matchToAnchor,
+          toggleSynchronized: () =>
+            setSynchronized((current) => !current),
+          closePane: (paneId) => void closePane(paneId),
+        }}
         onPaneDrop={movePane}
         onDismissError={dismissError}
         registerViewportController={registerViewportController}

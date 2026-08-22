@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import type { MinimalPaneActions } from '../../types'
 import {
   IconFolderOpen,
   IconLayoutColumns,
@@ -69,15 +70,7 @@ export function MinimalPaneOptions(props: {
   synchronized: boolean
   canClosePane: boolean
   onRequestClose: () => void
-  onOpenImage: () => void
-  onCloseImage: () => void
-  onSplitRight: () => void
-  onSplitBelow: () => void
-  onMirror: () => void
-  onSetAnchor: () => void
-  onMatchToAnchor: () => void
-  onToggleSynchronized: () => void
-  onClosePane: () => void
+  actions: MinimalPaneActions
 }) {
   const contextMenu = props.variant === 'context'
   const runAction = (action: () => void) => {
@@ -99,34 +92,34 @@ export function MinimalPaneOptions(props: {
         icon={IconFolderOpen}
         label="Open image"
         disabled={props.loading}
-        onClick={() => runAction(props.onOpenImage)}
+        onClick={() => runAction(props.actions.openImage)}
       />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconX}
         label="Close image"
         disabled={!props.hasImage}
-        onClick={() => runAction(props.onCloseImage)}
+        onClick={() => runAction(props.actions.closeImage)}
       />
       <div className="minimal-action-separator" role="separator" />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconLayoutColumns}
         label="Split right"
-        onClick={() => runAction(props.onSplitRight)}
+        onClick={() => runAction(props.actions.splitRight)}
       />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconLayoutRows}
         label="Split below"
-        onClick={() => runAction(props.onSplitBelow)}
+        onClick={() => runAction(props.actions.splitBelow)}
       />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconSquareHalf}
         label="Mirror pane"
         disabled={!props.hasImage}
-        onClick={() => runAction(props.onMirror)}
+        onClick={() => runAction(props.actions.mirror)}
       />
       <div className="minimal-action-separator" role="separator" />
       <PaneOption
@@ -137,7 +130,7 @@ export function MinimalPaneOptions(props: {
         active={props.isAnchor}
         checked={props.isAnchor}
         title="Use this pane as the source for one-shot view matching"
-        onClick={() => runAction(props.onSetAnchor)}
+        onClick={() => runAction(props.actions.setAnchor)}
       />
       <PaneOption
         contextMenu={contextMenu}
@@ -145,7 +138,7 @@ export function MinimalPaneOptions(props: {
         label="Match view to anchor"
         disabled={!props.canLink}
         title="Match the anchor position and zoom while preserving each pane's rotation"
-        onClick={() => runAction(props.onMatchToAnchor)}
+        onClick={() => runAction(props.actions.matchToAnchor)}
       />
       <PaneOption
         contextMenu={contextMenu}
@@ -157,8 +150,8 @@ export function MinimalPaneOptions(props: {
         title="Move and zoom panes together while preserving their offsets"
         onClick={
           contextMenu
-            ? () => runAction(props.onToggleSynchronized)
-            : props.onToggleSynchronized
+            ? () => runAction(props.actions.toggleSynchronized)
+            : props.actions.toggleSynchronized
         }
       />
       <div className="minimal-action-separator" role="separator" />
@@ -168,7 +161,7 @@ export function MinimalPaneOptions(props: {
         label="Close pane"
         disabled={!props.canClosePane}
         destructive
-        onClick={() => runAction(props.onClosePane)}
+        onClick={() => runAction(props.actions.closePane)}
       />
     </div>
   )

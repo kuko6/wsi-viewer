@@ -66,18 +66,10 @@ function copyPrompt(prompt: SmartSegmentationPrompt): SmartSegmentationPrompt {
 
 function defaultChannel(
   visibleChannelIndices: number[],
-  channelCount: number,
 ): number {
-  const validVisible = visibleChannelIndices.filter(
-    (index) =>
-      Number.isSafeInteger(index) && index >= 0 && index < channelCount,
-  )
-  // The single-visible-channel case is the common microscopy workflow. With
-  // several visible channels the first remains the least surprising raw input;
-  // composited display colors and contrast are never used for model inference.
-  return validVisible.length === 1
-    ? validVisible[0]
-    : validVisible[0] ?? 0
+  // With several visible channels the first remains the least surprising raw
+  // input; composited display colors and contrast are never used for inference.
+  return visibleChannelIndices[0] ?? 0
 }
 
 function isAborted(error: unknown, signal: AbortSignal): boolean {
@@ -100,23 +92,18 @@ export function useMinimalSmartSegmentation({
   const [globallyBusy, setGloballyBusy] = useState(false)
 
   const generationRef = useRef(0)
-  const requestIdRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const lastPromptRef = useRef<SmartSegmentationPrompt | null>(null)
   const channelExplicitRef = useRef(false)
   const onCommitRef = useRef(onCommit)
   onCommitRef.current = onCommit
 
-  const automaticChannel = defaultChannel(
-    visibleChannelIndices,
-    channelCount,
-  )
+  const automaticChannel = defaultChannel(visibleChannelIndices)
 
   useEffect(() => {
     generationRef.current++
     abortRef.current?.abort()
     abortRef.current = null
-    requestIdRef.current = null
     lastPromptRef.current = null
     channelExplicitRef.current = false
     setChannelState(0)
@@ -132,10 +119,11 @@ export function useMinimalSmartSegmentation({
 
   useEffect(() => {
     return onSmartSegmentationStatus((status) => {
-      // Model consent/download/loading events are renderer-global. Request IDs
-      // keep a pane from displaying another pane's progress while the shared
-      // sidecar lock is held.
-      if (status.requestId !== requestIdRef.current) return
+      // Model consent/download/loading events are renderer-global, so every
+      // pane receives them. The shared sidecar lock allows one run at a time;
+      // a non-null controller means this pane owns it. That also stops a
+      // finished pane from displaying another pane's later progress.
+      if (!abortRef.current) return
       setUi((current) => ({
         ...current,
         message: status.message,
@@ -192,7 +180,6 @@ export function useMinimalSmartSegmentation({
       const controller = new AbortController()
       const requestId = crypto.randomUUID()
       abortRef.current = controller
-      requestIdRef.current = requestId
       lastPromptRef.current = prompt
       setUi({
         busy: true,
@@ -214,12 +201,7 @@ export function useMinimalSmartSegmentation({
           signal: controller.signal,
           namePrefix: mode === 'nucleus' ? 'Nucleus' : 'Clump',
           onStatus: (status) => {
-            if (
-              generation !== generationRef.current ||
-              requestIdRef.current !== requestId
-            ) {
-              return
-            }
+            if (generation !== generationRef.current) return
             setUi((current) => ({
               ...current,
               message: status.message,
@@ -229,8 +211,7 @@ export function useMinimalSmartSegmentation({
         })
         if (
           controller.signal.aborted ||
-          generation !== generationRef.current ||
-          requestIdRef.current !== requestId
+          generation !== generationRef.current
         ) {
           return
         }
@@ -270,7 +251,6 @@ export function useMinimalSmartSegmentation({
         releaseSmartSegmentationLock()
         if (generation === generationRef.current) {
           abortRef.current = null
-          requestIdRef.current = null
         }
       }
     },

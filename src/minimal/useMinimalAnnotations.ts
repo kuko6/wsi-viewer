@@ -214,41 +214,36 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     [documentStore],
   )
 
+  // Undo and redo share one body: apply the history move, then keep the
+  // selection on the restored annotation (or drop it if it no longer exists).
+  const applyHistoryMove = useCallback(
+    (move: (store: AnnotationDocumentStore) => void) => {
+      const before = documentStore.getSnapshot().annotations
+      move(documentStore)
+      const after = documentStore.getSnapshot().annotations
+      const restored = after.find(
+        (annotation) =>
+          !before.some((previous) => previous.id === annotation.id),
+      )
+      if (restored) {
+        paneDispatch({ type: 'select', session, id: restored.id })
+      } else if (
+        selectedAnnotationId &&
+        !after.some((annotation) => annotation.id === selectedAnnotationId)
+      ) {
+        paneDispatch({ type: 'select', session, id: null })
+      }
+    },
+    [documentStore, selectedAnnotationId, session],
+  )
+
   const undo = useCallback(() => {
-    const before = documentStore.getSnapshot().annotations
-    documentStore.undo()
-    const after = documentStore.getSnapshot().annotations
-    const restored = after.find(
-      (annotation) =>
-        !before.some((previous) => previous.id === annotation.id),
-    )
-    if (restored) {
-      paneDispatch({ type: 'select', session, id: restored.id })
-    } else if (
-      selectedAnnotationId &&
-      !after.some((annotation) => annotation.id === selectedAnnotationId)
-    ) {
-      paneDispatch({ type: 'select', session, id: null })
-    }
-  }, [documentStore, selectedAnnotationId, session])
+    applyHistoryMove((store) => store.undo())
+  }, [applyHistoryMove])
 
   const redo = useCallback(() => {
-    const before = documentStore.getSnapshot().annotations
-    documentStore.redo()
-    const after = documentStore.getSnapshot().annotations
-    const restored = after.find(
-      (annotation) =>
-        !before.some((previous) => previous.id === annotation.id),
-    )
-    if (restored) {
-      paneDispatch({ type: 'select', session, id: restored.id })
-    } else if (
-      selectedAnnotationId &&
-      !after.some((annotation) => annotation.id === selectedAnnotationId)
-    ) {
-      paneDispatch({ type: 'select', session, id: null })
-    }
-  }, [documentStore, selectedAnnotationId, session])
+    applyHistoryMove((store) => store.redo())
+  }, [applyHistoryMove])
 
   const exportAnnotations = useCallback(
     async (imageName?: string): Promise<boolean> => {

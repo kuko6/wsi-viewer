@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
+import type { MinimalPaneActions } from '../../types'
 import { MinimalPaneOptions } from './MinimalPaneOptions'
 
 type MenuPoint = { x: number; y: number }
@@ -19,15 +20,7 @@ export function MinimalPaneContextMenu(props: {
   synchronized: boolean
   canClosePane: boolean
   onClose: (restoreFocus?: boolean) => void
-  onOpenImage: () => void
-  onCloseImage: () => void
-  onSplitRight: () => void
-  onSplitBelow: () => void
-  onMirror: () => void
-  onSetAnchor: () => void
-  onMatchToAnchor: () => void
-  onToggleSynchronized: () => void
-  onClosePane: () => void
+  actions: MinimalPaneActions
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState(props.point)
@@ -153,15 +146,7 @@ export function MinimalPaneContextMenu(props: {
         synchronized={props.synchronized}
         canClosePane={props.canClosePane}
         onRequestClose={() => props.onClose()}
-        onOpenImage={props.onOpenImage}
-        onCloseImage={props.onCloseImage}
-        onSplitRight={props.onSplitRight}
-        onSplitBelow={props.onSplitBelow}
-        onMirror={props.onMirror}
-        onSetAnchor={props.onSetAnchor}
-        onMatchToAnchor={props.onMatchToAnchor}
-        onToggleSynchronized={props.onToggleSynchronized}
-        onClosePane={props.onClosePane}
+        actions={props.actions}
       />
     </div>,
     document.body,

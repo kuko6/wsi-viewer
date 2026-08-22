@@ -15,7 +15,10 @@ import {
   type LayoutRect,
 } from '../../lib/paneLayout'
 import type { MinimalPaneState } from '../model/paneState'
-import type { MinimalViewportController } from '../model/viewport'
+import type {
+  MinimalViewportController,
+  PanZoomViewState,
+} from '../model/viewport'
 import { MinimalPane } from './MinimalPane'
 import type { MinimalViewerTool } from './MinimalViewerChrome'
 
@@ -60,7 +63,6 @@ export function MinimalPaneLayout(props: {
   activePaneId: string
   onActivate: (paneId: string) => void
   onOpenSources: (paneId: string, sources: ImageSource[]) => void
-  onCloseImage: (paneId: string) => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
   annotationListOpen: boolean
@@ -70,12 +72,15 @@ export function MinimalPaneLayout(props: {
   anchorPaneId: string
   canLink: boolean
   synchronized: boolean
-  onSplitPane: (paneId: string, direction: LayoutDirection) => void
-  onMirrorPane: (paneId: string) => void
-  onSetAnchor: (paneId: string) => void
-  onMatchToAnchor: () => void
-  onToggleSynchronized: () => void
-  onClosePane: (paneId: string) => void
+  paneActionCallbacks: {
+    closeImage: (paneId: string) => void
+    splitPane: (paneId: string, direction: LayoutDirection) => void
+    mirrorPane: (paneId: string) => void
+    setAnchor: (paneId: string) => void
+    matchToAnchor: () => void
+    toggleSynchronized: () => void
+    closePane: (paneId: string) => void
+  }
   onPaneDrop: (
     sourceId: string,
     targetId: string,
@@ -86,7 +91,10 @@ export function MinimalPaneLayout(props: {
     paneId: string,
     controller: MinimalViewportController,
   ) => () => void
-  onViewStateChange: (paneId: string, viewState: object) => void
+  onViewStateChange: (
+    paneId: string,
+    viewState: PanZoomViewState,
+  ) => void
   onResize: (
     splitId: string,
     dividerIndex: number,
@@ -177,7 +185,6 @@ export function MinimalPaneLayout(props: {
               onOpenSources={(sources) =>
                 props.onOpenSources(pane.id, sources)
               }
-              onCloseImage={() => props.onCloseImage(pane.id)}
               openTool={props.openTool}
               onOpenToolChange={props.onOpenToolChange}
               annotationListOpen={props.annotationListOpen}
@@ -188,13 +195,20 @@ export function MinimalPaneLayout(props: {
               canLink={props.canLink}
               synchronized={props.synchronized}
               canClosePane={geometry.paneRects.size > 1}
-              onSplitRight={() => props.onSplitPane(pane.id, 'row')}
-              onSplitBelow={() => props.onSplitPane(pane.id, 'column')}
-              onMirror={() => props.onMirrorPane(pane.id)}
-              onSetAnchor={() => props.onSetAnchor(pane.id)}
-              onMatchToAnchor={props.onMatchToAnchor}
-              onToggleSynchronized={props.onToggleSynchronized}
-              onClosePane={() => props.onClosePane(pane.id)}
+              paneActions={{
+                closeImage: () =>
+                  props.paneActionCallbacks.closeImage(pane.id),
+                splitRight: () =>
+                  props.paneActionCallbacks.splitPane(pane.id, 'row'),
+                splitBelow: () =>
+                  props.paneActionCallbacks.splitPane(pane.id, 'column'),
+                mirror: () => props.paneActionCallbacks.mirrorPane(pane.id),
+                setAnchor: () => props.paneActionCallbacks.setAnchor(pane.id),
+                matchToAnchor: props.paneActionCallbacks.matchToAnchor,
+                toggleSynchronized:
+                  props.paneActionCallbacks.toggleSynchronized,
+                closePane: () => props.paneActionCallbacks.closePane(pane.id),
+              }}
               onPaneDrop={(sourceId, zone) =>
                 props.onPaneDrop(sourceId, pane.id, zone)
               }

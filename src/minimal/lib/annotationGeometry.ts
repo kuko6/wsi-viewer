@@ -3,7 +3,7 @@ import type { AnnotationPoint } from '../../types'
 const MIN_ANNOTATION_AREA_PX = 1
 export const ELLIPSE_VERTEX_COUNT = 48
 
-function polygonArea(points: AnnotationPoint[]): number {
+export function polygonArea(points: AnnotationPoint[]): number {
   if (points.length < 3) return 0
   const [originX, originY] = points[0]
   let twiceArea = 0
@@ -16,7 +16,11 @@ function polygonArea(points: AnnotationPoint[]): number {
   }
   return Math.abs(twiceArea) / 2
 }
-export function preparePolygonPoints(
+
+// Shared stroke/polygon cleanup: reject non-finite vertices outright (silently
+// dropping them could connect unrelated parts of a stroke into a region),
+// collapse repeats closer than 0.5px, and drop an explicit closing vertex.
+export function cleanClosedPolygonPoints(
   points: AnnotationPoint[],
 ): AnnotationPoint[] | null {
   if (
@@ -47,7 +51,15 @@ export function preparePolygonPoints(
   ) {
     cleaned.pop()
   }
-  return cleaned.length >= 3 && polygonArea(cleaned) >= MIN_ANNOTATION_AREA_PX
+  return cleaned
+}
+
+export function preparePolygonPoints(
+  points: AnnotationPoint[],
+): AnnotationPoint[] | null {
+  const cleaned = cleanClosedPolygonPoints(points)
+  return cleaned !== null && cleaned.length >= 3 &&
+    polygonArea(cleaned) >= MIN_ANNOTATION_AREA_PX
     ? cleaned
     : null
 }

@@ -37,64 +37,51 @@ function minimalMenuStatesEqual(
   )
 }
 
+const MENU_EVENTS = [
+  'menu:open-image',
+  'menu:open-images',
+  'menu:close-image',
+  'menu:split-right',
+  'menu:split-below',
+  'menu:mirror',
+  'menu:set-sync-anchor',
+  'menu:match-to-anchor',
+  'menu:toggle-sync',
+  'menu:close-pane',
+] as const
+
+const MENU_EVENT_HANDLERS: Record<
+  (typeof MENU_EVENTS)[number],
+  (handlers: MinimalMenuHandlers, payload: unknown) => void
+> = {
+  'menu:open-image': (h, source) =>
+    h.openImages([source as LocalResourceRegistration]),
+  'menu:open-images': (h, sources) =>
+    h.openImages(sources as LocalResourceRegistration[]),
+  'menu:close-image': (h) => h.closeImage(),
+  'menu:split-right': (h) => h.splitRight(),
+  'menu:split-below': (h) => h.splitBelow(),
+  'menu:mirror': (h) => h.mirror(),
+  'menu:set-sync-anchor': (h) => h.setAnchor(),
+  'menu:match-to-anchor': (h) => h.matchToAnchor(),
+  'menu:toggle-sync': (h) => h.toggleSync(),
+  'menu:close-pane': (h) => h.closePane(),
+}
+
 export function subscribeMinimalMenu(
   handlers: MinimalMenuHandlers,
 ): () => void {
   const ipcRenderer = window.ipcRenderer
   if (!ipcRenderer) return () => undefined
 
-  const offOpen = ipcRenderer.on(
-    'menu:open-image',
-    (source: LocalResourceRegistration) => handlers.openImages([source]),
+  // Menu clicks arrive as one IPC event per action; map each channel onto its
+  // handler key so adding an item is one row here, not two copy-pasted calls.
+  const offs = MENU_EVENTS.map((event) =>
+    ipcRenderer.on(event, (payload) =>
+      MENU_EVENT_HANDLERS[event](handlers, payload),
+    ),
   )
-  const offOpenImages = ipcRenderer.on(
-    'menu:open-images',
-    (sources: LocalResourceRegistration[]) => handlers.openImages(sources),
-  )
-  const offClose = ipcRenderer.on(
-    'menu:close-image',
-    () => handlers.closeImage(),
-  )
-  const offSplitRight = ipcRenderer.on(
-    'menu:split-right',
-    () => handlers.splitRight(),
-  )
-  const offSplitBelow = ipcRenderer.on(
-    'menu:split-below',
-    () => handlers.splitBelow(),
-  )
-  const offMirror = ipcRenderer.on(
-    'menu:mirror',
-    () => handlers.mirror(),
-  )
-  const offSetAnchor = ipcRenderer.on(
-    'menu:set-sync-anchor',
-    () => handlers.setAnchor(),
-  )
-  const offMatch = ipcRenderer.on(
-    'menu:match-to-anchor',
-    () => handlers.matchToAnchor(),
-  )
-  const offToggleSync = ipcRenderer.on(
-    'menu:toggle-sync',
-    () => handlers.toggleSync(),
-  )
-  const offClosePane = ipcRenderer.on(
-    'menu:close-pane',
-    () => handlers.closePane(),
-  )
-  return () => {
-    offOpen()
-    offOpenImages()
-    offClose()
-    offSplitRight()
-    offSplitBelow()
-    offMirror()
-    offSetAnchor()
-    offMatch()
-    offToggleSync()
-    offClosePane()
-  }
+  return () => offs.forEach((off) => off())
 }
 
 export function reportMinimalMenuState(state: MinimalMenuState) {

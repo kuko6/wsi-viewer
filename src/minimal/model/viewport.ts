@@ -1,5 +1,14 @@
+// Internal pan/zoom contract for orthographic view states as produced and
+// consumed by this pane pool. The Viv boundary stays untyped (`object`, per
+// repo convention) — these helpers only ever see view states our own
+// controller wrote, so no runtime shape guards are needed here.
+export type PanZoomViewState = {
+  target: [number, number, number]
+  zoom: number
+}
+
 export type MinimalViewportController = {
-  applyViewState: (viewState: object) => void
+  applyViewState: (viewState: PanZoomViewState) => void
 }
 
 export type ViewStateDelta = {
@@ -8,54 +17,30 @@ export type ViewStateDelta = {
   dz: number
 }
 
-function asRecord(viewState: object): Record<string, unknown> {
-  return viewState as Record<string, unknown>
+export function cloneViewState(viewState: PanZoomViewState): PanZoomViewState {
+  return { ...viewState, target: [...viewState.target] }
 }
 
-function targetOf(viewState: object): [number, number, number] {
-  const target = asRecord(viewState).target
-  if (!Array.isArray(target)) return [0, 0, 0]
-  return [
-    typeof target[0] === 'number' ? target[0] : 0,
-    typeof target[1] === 'number' ? target[1] : 0,
-    typeof target[2] === 'number' ? target[2] : 0,
-  ]
-}
-
-function zoomOf(viewState: object): number {
-  const zoom = asRecord(viewState).zoom
-  return typeof zoom === 'number' ? zoom : 0
-}
-
-export function cloneViewState(viewState: object): object {
-  const record = asRecord(viewState)
-  return {
-    ...record,
-    ...(Array.isArray(record.target) ? { target: [...record.target] } : {}),
-  }
-}
-
+// Match copies position and zoom but leaves pane-local rotation untouched.
 export function matchViewStatePositionAndZoom(
-  viewState: object,
-  sourceViewState: object,
-): object {
+  viewState: PanZoomViewState,
+  sourceViewState: PanZoomViewState,
+): PanZoomViewState {
   return {
-    ...asRecord(viewState),
-    target: targetOf(sourceViewState),
-    zoom: zoomOf(sourceViewState),
+    ...viewState,
+    target: [...sourceViewState.target],
+    zoom: sourceViewState.zoom,
   }
 }
 
 export function viewStateDelta(
-  previous: object,
-  next: object,
+  previous: PanZoomViewState,
+  next: PanZoomViewState,
 ): ViewStateDelta {
-  const previousTarget = targetOf(previous)
-  const nextTarget = targetOf(next)
   return {
-    dx: nextTarget[0] - previousTarget[0],
-    dy: nextTarget[1] - previousTarget[1],
-    dz: zoomOf(next) - zoomOf(previous),
+    dx: next.target[0] - previous.target[0],
+    dy: next.target[1] - previous.target[1],
+    dz: next.zoom - previous.zoom,
   }
 }
 
@@ -69,18 +54,16 @@ export function isZeroViewStateDelta(delta: ViewStateDelta): boolean {
 }
 
 export function applyViewStateDelta(
-  viewState: object,
+  viewState: PanZoomViewState,
   delta: ViewStateDelta,
-): object {
-  const record = asRecord(viewState)
-  const target = targetOf(viewState)
+): PanZoomViewState {
   return {
-    ...record,
+    ...viewState,
     target: [
-      target[0] + delta.dx,
-      target[1] + delta.dy,
-      target[2],
+      viewState.target[0] + delta.dx,
+      viewState.target[1] + delta.dy,
+      viewState.target[2],
     ],
-    zoom: zoomOf(viewState) + delta.dz,
+    zoom: viewState.zoom + delta.dz,
   }
 }

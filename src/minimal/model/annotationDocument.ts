@@ -10,58 +10,24 @@ const MAX_UNDO_HISTORY = 100
 const COLOR_EDIT_COALESCE_MS = 1000
 const ANNOTATION_COLOR: [number, number, number] = [142, 226, 250]
 
-type AnnotationDocumentSnapshot = {
-  annotations: ImageAnnotation[]
-}
-
 export type AnnotationGeometrySnapshot = Pick<
   ImageAnnotation,
   'points' | 'quantification'
 >
-
-export type AnnotationDocumentState = {
-  annotations: ImageAnnotation[]
-  history: AnnotationDocumentSnapshot[]
-  future: AnnotationDocumentSnapshot[]
-  nextAnnotationIndex: number
-  lastColorEdit: { id: string; changedAt: number } | null
-}
 
 export type CreateAnnotationOptions = {
   namePrefix?: string
   smartSegmentation?: SmartSegmentationProvenance
 }
 
-type AnnotationDocumentAction =
-  | {
-      type: 'create'
-      id: string
-      createdAt: number
-      points: AnnotationPoint[]
-      tool: AnnotationTool
-      options?: CreateAnnotationOptions
-    }
-  | { type: 'delete'; id: string }
-  | { type: 'rename'; id: string; name: string }
-  | {
-      type: 'color'
-      id: string
-      color: [number, number, number]
-      changedAt: number
-    }
-  | { type: 'preview-points'; id: string; points: AnnotationPoint[] }
-  | {
-      type: 'restore-geometry'
-      id: string
-      geometry: AnnotationGeometrySnapshot
-    }
-  | {
-      type: 'commit-geometry'
-      id: string
-      previous: AnnotationGeometrySnapshot
-    }
-  | { type: 'undo' }
-  | { type: 'redo' }
+type AnnotationDocumentState = {
+  annotations: ImageAnnotation[]
+  // Undo/redo hold full annotation-array snapshots, oldest last / newest last.
+  history: ImageAnnotation[][]
+  future: ImageAnnotation[][]
+  nextAnnotationIndex: number
+  lastColorEdit: { id: string; changedAt: number } | null
+}
 
 export type AnnotationDocumentStore = {
   getSnapshot: () => AnnotationDocumentState
@@ -90,32 +56,6 @@ export type AnnotationDocumentStore = {
   redo: () => void
 }
 
-function createAnnotationDocumentState(): AnnotationDocumentState {
-  return {
-    annotations: [],
-    history: [],
-    future: [],
-    nextAnnotationIndex: 1,
-    lastColorEdit: null,
-  }
-}
-
-function pushHistory(
-  state: AnnotationDocumentState,
-): AnnotationDocumentSnapshot[] {
-  return pushHistorySnapshot(state, state.annotations)
-}
-
-function pushHistorySnapshot(
-  state: AnnotationDocumentState,
-  annotations: ImageAnnotation[],
-): AnnotationDocumentSnapshot[] {
-  const next = [...state.history, { annotations }]
-  return next.length > MAX_UNDO_HISTORY
-    ? next.slice(next.length - MAX_UNDO_HISTORY)
-    : next
-}
-
 function pointsEqual(
   left: AnnotationPoint[],
   right: AnnotationPoint[],
@@ -129,205 +69,10 @@ function pointsEqual(
   )
 }
 
-function commitAnnotations(
-  state: AnnotationDocumentState,
-  annotations: ImageAnnotation[],
-  recordHistory = true,
-): AnnotationDocumentState {
-  return {
-    ...state,
-    annotations,
-    history: recordHistory ? pushHistory(state) : state.history,
-    // Any committed edit starts a new branch. Preview/restore actions bypass
-    // this helper so cancelling a drag does not destroy a valid redo stack.
-    future: [],
-    lastColorEdit: null,
-  }
-}
-
-function annotationDocumentReducer(
-  state: AnnotationDocumentState,
-  action: AnnotationDocumentAction,
-): AnnotationDocumentState {
-  switch (action.type) {
-    case 'create': {
-      const index = state.nextAnnotationIndex
-      const annotation: ImageAnnotation = {
-        id: action.id,
-        name: `${action.options?.namePrefix ?? 'Annotation'} ${index}`,
-        tool: action.tool,
-        points: action.points,
-        color: ANNOTATION_COLOR,
-        createdAt: action.createdAt,
-        quantification: {
-          status: 'pending',
-          visibleChannels: [],
-        },
-        smartSegmentation: action.options?.smartSegmentation,
-      }
-      return {
-        ...commitAnnotations(state, [...state.annotations, annotation]),
-        nextAnnotationIndex: index + 1,
-      }
-    }
-    case 'delete': {
-      if (!state.annotations.some((annotation) => annotation.id === action.id)) {
-        return state
-      }
-      return commitAnnotations(
-        state,
-        state.annotations.filter((annotation) => annotation.id !== action.id),
-      )
-    }
-    case 'rename': {
-      const annotation = state.annotations.find(
-        (candidate) => candidate.id === action.id,
-      )
-      if (!annotation || annotation.name === action.name) return state
-      return commitAnnotations(
-        state,
-        state.annotations.map((candidate) =>
-          candidate.id === action.id
-            ? { ...candidate, name: action.name }
-            : candidate,
-        ),
-      )
-    }
-    case 'color': {
-      const annotation = state.annotations.find(
-        (candidate) => candidate.id === action.id,
-      )
-      if (
-        !annotation ||
-        annotation.color.every((value, index) => value === action.color[index])
-      ) {
-        return state
-      }
-      const coalesced = Boolean(
-        state.lastColorEdit?.id === action.id &&
-        action.changedAt - state.lastColorEdit.changedAt <=
-          COLOR_EDIT_COALESCE_MS,
-      )
-      return {
-        ...commitAnnotations(
-          state,
-          state.annotations.map((candidate) =>
-            candidate.id === action.id
-              ? { ...candidate, color: action.color }
-              : candidate,
-          ),
-          !coalesced,
-        ),
-        lastColorEdit: { id: action.id, changedAt: action.changedAt },
-      }
-    }
-    case 'preview-points': {
-      const annotation = state.annotations.find(
-        (candidate) => candidate.id === action.id,
-      )
-      if (!annotation || pointsEqual(annotation.points, action.points)) {
-        return state
-      }
-      return {
-        ...state,
-        annotations: state.annotations.map((candidate) =>
-          candidate.id === action.id
-            ? {
-                ...candidate,
-                points: action.points,
-                // Geometry-dependent measurements are no longer valid while
-                // the region is being reshaped or moved.
-                quantification: {
-                  status: 'pending' as const,
-                  visibleChannels: candidate.quantification.visibleChannels,
-                },
-              }
-            : candidate,
-        ),
-        lastColorEdit: null,
-      }
-    }
-    case 'restore-geometry': {
-      const annotation = state.annotations.find(
-        (candidate) => candidate.id === action.id,
-      )
-      if (!annotation) return state
-      return {
-        ...state,
-        annotations: state.annotations.map((candidate) =>
-          candidate.id === action.id
-            ? {
-                ...candidate,
-                points: action.geometry.points,
-                quantification: action.geometry.quantification,
-              }
-            : candidate,
-        ),
-        lastColorEdit: null,
-      }
-    }
-    case 'commit-geometry': {
-      const annotation = state.annotations.find(
-        (candidate) => candidate.id === action.id,
-      )
-      if (!annotation) return state
-      if (pointsEqual(annotation.points, action.previous.points)) {
-        return {
-          ...state,
-          annotations: state.annotations.map((candidate) =>
-            candidate.id === action.id
-              ? {
-                  ...candidate,
-                  points: action.previous.points,
-                  quantification: action.previous.quantification,
-                }
-              : candidate,
-          ),
-          lastColorEdit: null,
-        }
-      }
-      const previousAnnotations = state.annotations.map((candidate) =>
-        candidate.id === action.id
-          ? {
-              ...candidate,
-              points: action.previous.points,
-              quantification: action.previous.quantification,
-            }
-          : candidate,
-      )
-      return {
-        ...state,
-        history: pushHistorySnapshot(state, previousAnnotations),
-        future: [],
-        lastColorEdit: null,
-      }
-    }
-    case 'undo': {
-      const previous = state.history[state.history.length - 1]
-      if (!previous) return state
-      return {
-        ...state,
-        annotations: previous.annotations,
-        history: state.history.slice(0, -1),
-        future: [
-          ...state.future,
-          { annotations: state.annotations },
-        ].slice(-MAX_UNDO_HISTORY),
-        lastColorEdit: null,
-      }
-    }
-    case 'redo': {
-      const next = state.future[state.future.length - 1]
-      if (!next) return state
-      return {
-        ...state,
-        annotations: next.annotations,
-        history: pushHistorySnapshot(state, state.annotations),
-        future: state.future.slice(0, -1),
-        lastColorEdit: null,
-      }
-    }
-  }
+function boundedHistory(history: ImageAnnotation[][]): ImageAnnotation[][] {
+  return history.length > MAX_UNDO_HISTORY
+    ? history.slice(history.length - MAX_UNDO_HISTORY)
+    : history
 }
 
 function normalizeColor(
@@ -340,15 +85,47 @@ function normalizeColor(
 }
 
 function createAnnotationDocumentStore(): AnnotationDocumentStore {
-  let state = createAnnotationDocumentState()
+  let state: AnnotationDocumentState = {
+    annotations: [],
+    history: [],
+    future: [],
+    nextAnnotationIndex: 1,
+    lastColorEdit: null,
+  }
   const listeners = new Set<() => void>()
 
-  const dispatch = (action: AnnotationDocumentAction) => {
-    const next = annotationDocumentReducer(state, action)
-    if (next === state) return
-    state = next
-    listeners.forEach((listener) => listener())
+  const emit = () => listeners.forEach((listener) => listener())
+
+  // One history discipline for every committed change: snapshot the current
+  // annotations, start a fresh redo branch, and reset color coalescing.
+  // Preview/restore paths deliberately do not use this — cancelling a drag
+  // must not destroy a valid redo stack.
+  const beginCommittedChange = (): Pick<
+    AnnotationDocumentState,
+    'history' | 'future' | 'lastColorEdit'
+  > => ({
+    history: boundedHistory([...state.history, state.annotations]),
+    future: [] as ImageAnnotation[][],
+    lastColorEdit: null,
+  })
+
+  const commitState = (
+    annotations: ImageAnnotation[],
+    committed: ReturnType<typeof beginCommittedChange> & {
+      nextAnnotationIndex?: number
+    },
+  ) => {
+    state = { ...state, ...committed, annotations }
+    emit()
   }
+
+  const mapAnnotation = (
+    id: string,
+    update: (annotation: ImageAnnotation) => ImageAnnotation,
+  ): ImageAnnotation[] =>
+    state.annotations.map((annotation) =>
+      annotation.id === id ? update(annotation) : annotation,
+    )
 
   return {
     getSnapshot: () => state,
@@ -356,54 +133,183 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+
     createAnnotation: (points, tool, options) => {
-      const id = crypto.randomUUID()
-      dispatch({
-        type: 'create',
-        id,
-        createdAt: Date.now(),
-        points,
+      const index = state.nextAnnotationIndex
+      const annotation: ImageAnnotation = {
+        id: crypto.randomUUID(),
+        name: `${options?.namePrefix ?? 'Annotation'} ${index}`,
         tool,
-        options,
-      })
-      return id
+        points,
+        color: ANNOTATION_COLOR,
+        createdAt: Date.now(),
+        quantification: { status: 'pending', visibleChannels: [] },
+        smartSegmentation: options?.smartSegmentation,
+      }
+      commitState(
+        [...state.annotations, annotation],
+        {
+          ...beginCommittedChange(),
+          nextAnnotationIndex: index + 1,
+        },
+      )
+      return annotation.id
     },
-    deleteAnnotation: (id) => dispatch({ type: 'delete', id }),
+
+    deleteAnnotation: (id) => {
+      if (!state.annotations.some((annotation) => annotation.id === id)) return
+      commitState(
+        state.annotations.filter((annotation) => annotation.id !== id),
+        beginCommittedChange(),
+      )
+    },
+
     renameAnnotation: (id, name) => {
       const trimmed = name.trim()
-      if (trimmed) dispatch({ type: 'rename', id, name: trimmed })
+      const annotation = state.annotations.find(
+        (candidate) => candidate.id === id,
+      )
+      if (!trimmed || !annotation || annotation.name === trimmed) return
+      commitState(
+        mapAnnotation(id, (candidate) => ({ ...candidate, name: trimmed })),
+        beginCommittedChange(),
+      )
     },
+
     setAnnotationColor: (id, color) => {
       const normalized = normalizeColor(color)
-      if (!normalized) return
-      dispatch({
-        type: 'color',
-        id,
-        color: normalized,
-        changedAt: Date.now(),
-      })
+      const annotation = state.annotations.find(
+        (candidate) => candidate.id === id,
+      )
+      if (
+        !normalized ||
+        !annotation ||
+        annotation.color.every((value, index) => value === normalized[index])
+      ) {
+        return
+      }
+      const committed = beginCommittedChange()
+      // Rapid color scrubbing coalesces into one undo step.
+      const coalesced = Boolean(
+        state.lastColorEdit?.id === id &&
+          Date.now() - state.lastColorEdit.changedAt <=
+            COLOR_EDIT_COALESCE_MS,
+      )
+      commitState(
+        mapAnnotation(id, (candidate) => ({ ...candidate, color: normalized })),
+        {
+          history: coalesced ? state.history : committed.history,
+          future: committed.future,
+          lastColorEdit: { id, changedAt: Date.now() },
+        },
+      )
     },
+
+    // Live drag feedback. No history: the gesture's begin/commit owns that.
     previewAnnotationPoints: (id, points) => {
+      const annotation = state.annotations.find(
+        (candidate) => candidate.id === id,
+      )
       if (
         points.length < 3 ||
         points.some(
           (point) => !Number.isFinite(point[0]) || !Number.isFinite(point[1]),
-        )
+        ) ||
+        !annotation ||
+        pointsEqual(annotation.points, points)
       ) {
         return
       }
-      dispatch({
-        type: 'preview-points',
-        id,
-        points: points.map((point) => [point[0], point[1]]),
+      state = {
+        ...state,
+        annotations: mapAnnotation(id, (candidate) => ({
+          ...candidate,
+          points: points.map((point) => [point[0], point[1]]),
+          // Geometry-dependent measurements are invalid while reshaping.
+          quantification: {
+            status: 'pending' as const,
+            visibleChannels: candidate.quantification.visibleChannels,
+          },
+        })),
+        lastColorEdit: null,
+      }
+      emit()
+    },
+
+    // Gesture cancelled: put back the pre-drag geometry without touching
+    // history (it was never advanced).
+    restoreAnnotationGeometry: (id, geometry) => {
+      if (!state.annotations.some((candidate) => candidate.id === id)) return
+      state = {
+        ...state,
+        annotations: mapAnnotation(id, (candidate) => ({
+          ...candidate,
+          points: geometry.points,
+          quantification: geometry.quantification,
+        })),
+        lastColorEdit: null,
+      }
+      emit()
+    },
+
+    // Gesture finished. History records the document with the annotation
+    // reverted to its pre-drag geometry, so undo lands exactly where the
+    // gesture started. A no-op drag only restores quantification.
+    commitAnnotationGeometry: (id, previous) => {
+      const annotation = state.annotations.find(
+        (candidate) => candidate.id === id,
+      )
+      if (!annotation) return
+      if (pointsEqual(annotation.points, previous.points)) {
+        state = {
+          ...state,
+          annotations: mapAnnotation(id, (candidate) => ({
+            ...candidate,
+            points: previous.points,
+            quantification: previous.quantification,
+          })),
+          lastColorEdit: null,
+        }
+        emit()
+        return
+      }
+      const previousAnnotations = mapAnnotation(id, (candidate) => ({
+        ...candidate,
+        points: previous.points,
+        quantification: previous.quantification,
+      }))
+      commitState(state.annotations, {
+        history: boundedHistory([...state.history, previousAnnotations]),
+        future: [],
+        lastColorEdit: null,
       })
     },
-    restoreAnnotationGeometry: (id, geometry) =>
-      dispatch({ type: 'restore-geometry', id, geometry }),
-    commitAnnotationGeometry: (id, previous) =>
-      dispatch({ type: 'commit-geometry', id, previous }),
-    undo: () => dispatch({ type: 'undo' }),
-    redo: () => dispatch({ type: 'redo' }),
+
+    undo: () => {
+      const previous = state.history[state.history.length - 1]
+      if (!previous) return
+      state = {
+        ...state,
+        annotations: previous,
+        history: state.history.slice(0, -1),
+        future: boundedHistory([...state.future, state.annotations]),
+        lastColorEdit: null,
+      }
+      emit()
+    },
+
+    redo: () => {
+      const next = state.future[state.future.length - 1]
+      if (!next) return
+      state = {
+        ...state,
+        annotations: next,
+        history: boundedHistory([...state.history, state.annotations]),
+        future: state.future.slice(0, -1),
+        lastColorEdit: null,
+      }
+      emit()
+    },
   }
 }
 
@@ -412,12 +318,11 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
 // including its bounded undo history, disappear naturally after the image
 // session is released.
 const documentStores = new WeakMap<ImageSession, AnnotationDocumentStore>()
-const emptyDocumentStore = createAnnotationDocumentStore()
 
 export function annotationDocumentFor(
   session: ImageSession | null,
 ): AnnotationDocumentStore {
-  if (!session) return emptyDocumentStore
+  if (!session) return createAnnotationDocumentStore()
   const existing = documentStores.get(session)
   if (existing) return existing
   const created = createAnnotationDocumentStore()

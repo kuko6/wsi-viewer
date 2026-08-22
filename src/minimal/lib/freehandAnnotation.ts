@@ -1,4 +1,8 @@
 import type { AnnotationPoint } from '../../types'
+import {
+  cleanClosedPolygonPoints,
+  polygonArea,
+} from './annotationGeometry'
 
 const FREEHAND_MIN_VERTEX_COUNT = 3
 const FREEHAND_MAX_VERTEX_COUNT = 160
@@ -24,42 +28,6 @@ function capVertexCount(
     ]
     return [point[0], point[1]] as AnnotationPoint
   })
-}
-
-function cleanAnnotationPoints(
-  points: AnnotationPoint[],
-): AnnotationPoint[] | null {
-  // Do not silently repair a malformed polygon by dropping non-finite
-  // vertices: that can connect unrelated parts of the stroke into a region.
-  if (
-    points.some(
-      (point) => !Number.isFinite(point[0]) || !Number.isFinite(point[1]),
-    )
-  ) {
-    return null
-  }
-  const cleaned: AnnotationPoint[] = []
-  for (const point of points) {
-    const previous = cleaned[cleaned.length - 1]
-    if (
-      previous &&
-      Math.hypot(point[0] - previous[0], point[1] - previous[1]) < 0.5
-    ) {
-      continue
-    }
-    cleaned.push([point[0], point[1]])
-  }
-  const first = cleaned[0]
-  const last = cleaned[cleaned.length - 1]
-  if (
-    first &&
-    last &&
-    cleaned.length > 1 &&
-    Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.5
-  ) {
-    cleaned.pop()
-  }
-  return cleaned
 }
 
 function squaredDistanceToSegment(
@@ -119,19 +87,6 @@ function simplifyAnnotationPoints(
   return points.filter((_, index) => keep[index] === 1)
 }
 
-function polygonArea(points: AnnotationPoint[]): number {
-  const [originX, originY] = points[0]
-  let twiceArea = 0
-  for (let index = 0; index < points.length; index++) {
-    const current = points[index]
-    const next = points[(index + 1) % points.length]
-    twiceArea +=
-      (current[0] - originX) * (next[1] - originY) -
-      (next[0] - originX) * (current[1] - originY)
-  }
-  return Math.abs(twiceArea) / 2
-}
-
 function isUsablePolygon(points: AnnotationPoint[]): boolean {
   if (points.length < FREEHAND_MIN_VERTEX_COUNT) return false
   const area = polygonArea(points)
@@ -141,7 +96,7 @@ function isUsablePolygon(points: AnnotationPoint[]): boolean {
 export function prepareFreehandPoints(
   points: AnnotationPoint[],
 ): AnnotationPoint[] | null {
-  const cleaned = cleanAnnotationPoints(points)
+  const cleaned = cleanClosedPolygonPoints(points)
   if (!cleaned || !isUsablePolygon(cleaned)) return null
   const boundedInput = capVertexCount(
     cleaned,

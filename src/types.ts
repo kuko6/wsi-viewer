@@ -12,6 +12,21 @@ export type LoadedImage = {
 
 export type PaneDropZone = 'left' | 'right' | 'top' | 'bottom' | 'center'
 
+// The per-pane action bundle shared by the floating chrome and the context
+// menu, so pane operations are declared once instead of drilled through every
+// layer. `openImage` is added by MinimalPane (it owns the file input).
+export type MinimalPaneActions = {
+  openImage: () => void
+  closeImage: () => void
+  splitRight: () => void
+  splitBelow: () => void
+  mirror: () => void
+  setAnchor: () => void
+  matchToAnchor: () => void
+  toggleSynchronized: () => void
+  closePane: () => void
+}
+
 export type AnnotationPoint = [number, number]
 
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'

@@ -14,6 +14,7 @@ import {
   cloneViewState,
   isZeroViewStateDelta,
   matchViewStatePositionAndZoom,
+  type PanZoomViewState,
   viewStateDelta,
   type MinimalViewportController,
 } from './model/viewport'
@@ -21,7 +22,7 @@ import {
 type PaneRuntime = {
   generation: number
   session: ImageSession | null
-  viewState: object | null
+  viewState: PanZoomViewState | null
   retirement: Promise<void> | null
   viewportController: MinimalViewportController | null
   alive: boolean
@@ -107,7 +108,7 @@ export function useMinimalPanePool(
       paneId: string,
       runtime: PaneRuntime,
       session: ImageSession | null,
-      initialViewState: object | null = null,
+      initialViewState: PanZoomViewState | null = null,
     ) => {
       runtime.session = session
       runtime.viewState = initialViewState
@@ -332,7 +333,7 @@ export function useMinimalPanePool(
     ],
   )
 
-  const beginPaneClose = useCallback(
+  const closePane = useCallback(
     async (paneId: string): Promise<boolean> => {
       const runtime = runtimes.get(paneId)
       if (!runtime || !runtime.alive || runtime.closing) return false
@@ -344,15 +345,10 @@ export function useMinimalPanePool(
       if (runtime.session) {
         await retireCurrentSession(paneId, runtime, runtime.session)
       }
-      return runtime.alive
-    },
-    [retireCurrentSession, runtimes, updatePane],
-  )
-
-  const finishPaneClose = useCallback(
-    (paneId: string) => {
-      const runtime = runtimes.get(paneId)
-      if (!runtime) return
+      if (!runtime.alive) return false
+      // Fully reset the pane here. The caller removes it from the layout in
+      // the same task, so React batches both updates and the parked pane never
+      // renders as a visible empty pane.
       runtime.closing = false
       runtime.viewState = null
       updatePane(paneId, {
@@ -362,18 +358,9 @@ export function useMinimalPanePool(
         error: null,
         closing: false,
       })
+      return true
     },
-    [runtimes, updatePane],
-  )
-
-  const cancelPaneClose = useCallback(
-    (paneId: string) => {
-      const runtime = runtimes.get(paneId)
-      if (!runtime?.alive) return
-      runtime.closing = false
-      updatePane(paneId, { closing: false })
-    },
-    [runtimes, updatePane],
+    [retireCurrentSession, runtimes, updatePane],
   )
 
   const registerViewportController = useCallback(
@@ -391,7 +378,7 @@ export function useMinimalPanePool(
   )
 
   const recordViewState = useCallback(
-    (paneId: string, viewState: object, synchronized: boolean) => {
+    (paneId: string, viewState: PanZoomViewState, synchronized: boolean) => {
       const sourceRuntime = runtimes.get(paneId)
       if (
         !sourceRuntime?.alive ||
@@ -500,9 +487,7 @@ export function useMinimalPanePool(
     mirrorPane,
     openSource,
     closeImage,
-    beginPaneClose,
-    finishPaneClose,
-    cancelPaneClose,
+    closePane,
     dismissError,
     registerViewportController,
     recordViewState,

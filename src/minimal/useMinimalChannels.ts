@@ -228,12 +228,12 @@ export function useMinimalChannels(
   const canEnable = useCallback((index: number) => {
     const visible = visibleRef.current
     const loaded = loadedRef.current
-    return (
-      visible[index] ||
-      loaded.includes(index) ||
-      loaded.length < MAX_VIV_CHANNELS ||
-      loaded.some((channel) => !visible[channel])
-    )
+    // A channel is enableable when, in order:
+    if (visible[index]) return true // already shown (no-op toggle target)
+    if (loaded.includes(index)) return true // loaded but hidden — uniform-only flip
+    if (loaded.length < MAX_VIV_CHANNELS) return true // a free Viv slot exists
+    // All ten slots are taken: enabling requires replacing a hidden slot.
+    return loaded.some((channel) => !visible[channel])
   }, [])
 
   const toggleChannel = useCallback((index: number) => {

@@ -3,8 +3,9 @@ import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
 import type { MinimalPaneState } from '../model/paneState'
-import type { MinimalViewportController } from '../model/viewport'
+import type { MinimalViewportController, PanZoomViewState } from '../model/viewport'
 import type { OmeLikeMetadata } from '../../lib/imageLoaders/types'
+import type { MinimalPaneActions } from '../../types'
 import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
@@ -24,7 +25,6 @@ export function MinimalPane(props: {
   active: boolean
   onActivate: () => void
   onOpenSources: (sources: ImageSource[]) => void
-  onCloseImage: () => void
   openTool: MinimalViewerTool
   onOpenToolChange: (tool: MinimalViewerTool) => void
   annotationListOpen: boolean
@@ -35,19 +35,13 @@ export function MinimalPane(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
-  onSplitRight: () => void
-  onSplitBelow: () => void
-  onMirror: () => void
-  onSetAnchor: () => void
-  onMatchToAnchor: () => void
-  onToggleSynchronized: () => void
-  onClosePane: () => void
+  paneActions: Omit<MinimalPaneActions, 'openImage'>
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
   onDismissError: () => void
   registerViewportController: (
     controller: MinimalViewportController,
   ) => () => void
-  onViewStateChange: (viewState: object) => void
+  onViewStateChange: (viewState: PanZoomViewState) => void
 }) {
   const { pane } = props
   const {
@@ -150,6 +144,15 @@ export function MinimalPane(props: {
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
   })
+  // One action bundle for the chrome and context menu. openImage comes from
+  // this pane's hidden file input; everything else is bound by the layout.
+  const actions: MinimalPaneActions = useMemo(
+    () => ({
+      ...props.paneActions,
+      openImage: () => fileInputRef.current?.click(),
+    }),
+    [props.paneActions],
+  )
 
   // Only the active pane may own an annotation gesture. The floating chrome
   // follows pane activation, and hiding it must never leave an invisible
@@ -386,15 +389,7 @@ export function MinimalPane(props: {
           canClosePane={props.canClosePane}
           onOpenToolChange={props.onOpenToolChange}
           onToolDockHiddenChange={props.onToolDockHiddenChange}
-          onOpenImage={() => fileInputRef.current?.click()}
-          onCloseImage={props.onCloseImage}
-          onSplitRight={props.onSplitRight}
-          onSplitBelow={props.onSplitBelow}
-          onMirror={props.onMirror}
-          onSetAnchor={props.onSetAnchor}
-          onMatchToAnchor={props.onMatchToAnchor}
-          onToggleSynchronized={props.onToggleSynchronized}
-          onClosePane={props.onClosePane}
+          actions={actions}
         />
         {contextMenuPoint && (
           <MinimalPaneContextMenu
@@ -406,15 +401,7 @@ export function MinimalPane(props: {
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
             onClose={closeContextMenu}
-            onOpenImage={() => fileInputRef.current?.click()}
-            onCloseImage={props.onCloseImage}
-            onSplitRight={props.onSplitRight}
-            onSplitBelow={props.onSplitBelow}
-            onMirror={props.onMirror}
-            onSetAnchor={props.onSetAnchor}
-            onMatchToAnchor={props.onMatchToAnchor}
-            onToggleSynchronized={props.onToggleSynchronized}
-            onClosePane={props.onClosePane}
+            actions={actions}
           />
         )}
       </main>
