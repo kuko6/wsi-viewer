@@ -534,7 +534,14 @@ export async function loadTiff(source: ImageSource) {
         )
       }
       const result = await loadMultiTiff(
-        [[{ c: 0, t: 0, z: 0 }, electronFile]],
+        [
+          [
+            { c: 0, t: 0, z: 0 },
+            // Electron 32+ removed `path` from its File type augmentation;
+            // presence was verified above, satisfy viv's legacy signature.
+            electronFile as File & { path: string },
+          ],
+        ],
         { name: displayName, pool: getTilePool() },
       )
       return {

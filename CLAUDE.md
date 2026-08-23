@@ -4,6 +4,47 @@ This file provides guidance to coding agents working in this repository.
 `AGENTS.md` is a symlink to this file, so keep the instructions here valid for
 both entry points.
 
+## Project plan & direction
+
+**Goal:** complete redesign/reimplementation of the app so the code is usable,
+readable, maintainable — and the UI is as out of the way as possible:
+minimalistic yet complete, recognizable enough that non-technical users feel
+at home.
+
+**Open scope question:** department-specific tool vs universally easy-to-use
+modern app. Current lean: the second — but that makes the **extensions** idea
+important (see below).
+
+**Known pain point:** performance degrades quickly on large images — layer
+updates become painfully slow, to the point of unusability. Affects both RGB
+and IF images; likely a real architectural issue, not a quick fix.
+
+**Cross-platform deployment** needs thought: make the Python sidecar easier to
+deploy beyond macOS arm64 (currently MPS/CPU-only device selection, Mac-only
+packaging) and much smaller (~550 MB of the packaged app is bundled Python).
+
+### Currently implemented
+
+- Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
+  visible panes (cap worth reconsidering eventually)
+- Channel selection incl. automatic intensity selection (no histogram yet);
+  **max 10** active channels at once (Viv shader limit)
+- Annotations: all types + editing
+- Smart segmentation (one-click / drag-box, SAM-family sidecar)
+
+### Future plans (in rough priority)
+
+1. Finish annotations.
+2. Rework the Python sidecar — too big, not cross-platform (Mac/Linux/Windows).
+3. ~~Update dependencies~~ **done Aug 2026**: Electron 30→43, React 18→19,
+   viv 0.22.1 / deck.gl 9.3 / luma.gl 9.3, Vite 8, electron-builder 26.
+4. Histogram features (per-channel histograms exist only in legacy processing;
+   automatic intensity selection has no histogram UI in minimal).
+5. User settings — notably user-specified channel colors matched via regex on
+   channel names, plus personalization of annotation colors/theme.
+6. Extensions idea: non-essential features (e.g. one-click segmentation) could
+   ship as extensions rather than core app features.
+
 ## What this is
 
 An Electron + React + Vite desktop app that renders whole-slide microscopy
@@ -455,14 +496,17 @@ this code fights them deliberately:
 
 ## Important constraints & gotchas
 
-- **`MAX_VIV_CHANNELS = 10`** (`constants.ts`): Viv 0.21 hardcodes 10 channels
-  in its shaders and throws past that. Multiplex files (e.g. 18-channel) must be
-  down-selected. `Pane` keeps a stable set of "loaded slots" separate from
-  `channelsVisible`: hiding a channel is a shader-uniform flip (no tile reload);
-  only loading a *new* channel into a slot refetches tiles. Preserve this split.
-- **OME-XML namespace stripping** (`lib/loaders.ts`): Viv 0.21's OME-XML→JSON
+- **`MAX_VIV_CHANNELS = 10`** (`constants.ts`): Viv hardcodes 10 channels
+  in its shaders and throws past that (still `MAX_CHANNELS = 10` in
+  `@vivjs/constants@0.22.x`, verified after the Aug 2026 upgrade).
+  Multiplex files (e.g. 18-channel) must be down-selected. `Pane` keeps a
+  stable set of "loaded slots" separate from `channelsVisible`: hiding a
+  channel is a shader-uniform flip (no tile reload); only loading a *new*
+  channel into a slot refetches tiles. Preserve this split.
+- **OME-XML namespace stripping** (`lib/loaders.ts`): Viv's OME-XML→JSON
   converter chokes on namespace-prefixed elements (`ome:Image`) that tifffile.py
-  writes. `loadOmeTiffStripNs` monkeypatches `DOMParser.prototype.parseFromString`
+  writes (still true in 0.22.x). `loadOmeTiffStripNs` monkeypatches
+  `DOMParser.prototype.parseFromString`
   globally, **reference-counted** so parallel loads don't restore it mid-parse.
 - `loadAnyTiff` tries `loadOmeTiff` first, falls back to single-channel
   `loadMultiTiff` for plain TIFFs.
@@ -475,6 +519,58 @@ this code fights them deliberately:
 - The annotate-vs-pan cursor is driven from **CSS** (`.pane.annotating` in
   `index.css`), not deck — `VivViewer` hardcodes `getCursor` after spreading
   `deckProps`, so a `getCursor` passed in is ignored.
+
+### deck.gl 9.3 stack quirks (Aug 2026 upgrade)
+
+The rendering stack is: `@hms-dbmi/viv@0.22.1` (**exact pin** — Viv minors are
+declared breaking by upstream), `deck.gl ~9.3.x`, `@luma.gl/core ^9.3.x`,
+React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
+`~9.3.x` deck peers — move them **together**, never bump one alone.
+
+- **Per-axis zoom** (`src/lib/orthoViewState.ts`): deck.gl 9.3 changed
+  OrthographicView view states to carry `zoomX`/`zoomY` and to *ignore* scalar
+  `zoom` when those fields are present. Every view state crossing the deck
+  boundary is normalized back to scalar zoom via `normalizeOrthoViewState()` —
+  applied in `useViewerInteraction.handleViewStateChange` (legacy) and in
+  `MinimalVivViewer`'s `onViewStateChange` (minimal). Both sync layers
+  (`App.tsx` linking deltas; `src/minimal/model/viewport.ts`) speak scalar
+  zoom; skipping normalization silently kills zoom sync while panning still
+  works.
+- **Click delay workaround**: deck.gl ≥9.3.4 delays `onClick` by the
+  double-click recognition window (visgl/deck.gl#10384) — every canvas click
+  (selection, polygon placement) lags visibly. Both viewers pass
+  `eventRecognizerOptions: { click: { interval: 1 } }` via `deckProps`.
+  Double-click uses a separate recognizer and still works; re-verify if you
+  ever remove this.
+- **React `<StrictMode>` must stay OFF** (`src/main.tsx` has the full note):
+  its dev-only double-mount violates `useMinimalPanePool`'s single-mount
+  teardown contract — the unmount cleanup marks every pane runtime dead and
+  surviving refs never re-provision, so opening images fails with "target pane
+  is no longer available". Production never double-mounts, so leaving it off
+  costs nothing. Make the pool idempotent first if you want StrictMode.
+
+### Packaging & toolchain notes (Aug 2026)
+
+- **TypeScript stays on 5.x / 6.x line — do not jump to TS7**: typescript-eslint
+  typed linting has no TS7 support yet (no stable compiler API); it would break
+  the lint gate.
+- `electron-builder.json5` now carries the real `appId`
+  (`com.jakub.wsi-viewer`) and `productName` (WSI Viewer). Its `files` config
+  **excludes `node_modules` entirely** — Rolldown inlines all dependencies into
+  `dist/` + `dist-electron/`; shipping node_modules was ~36k files of dead
+  weight. Revisit only for native modules that can't be bundled.
+- **Wipe `release/` before repackaging after major toolchain changes**
+  (`rm -rf release && npm run build:app:minimal`). A dirty output dir once
+  produced a corrupt asar — index pointing at wrong byte ranges, Electron read
+  binary garbage where `package.json` should be, and exited silently with code
+  1 before any error reporting existed. Symptom: packaged app bounces in the
+  Dock and quits with zero output; dev mode runs fine.
+- Fresh `npm install` may block Electron's binary download behind npm's
+  install-scripts allowlist (`node_modules/electron/dist/` missing → app won't
+  start even though tsc passes). Fix: `npm install-scripts approve electron`,
+  or run `node install.js` inside `node_modules/electron`.
+- macOS builds are ad-hoc signed only (no Developer ID cert on this machine):
+  fine locally, real signing + notarization required before distribution.
 
 ## Conventions
 

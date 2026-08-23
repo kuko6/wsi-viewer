@@ -1,15 +1,21 @@
 // @see - https://www.electron.build/configuration/configuration
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
-  "appId": "YourAppID",
+  "appId": "com.japo.wsi-viewer",
   "asar": true,
-  "productName": "YourAppName",
+  "productName": "WSI Viewer",
   "directories": {
     "output": "release/${version}"
   },
+  // The renderer and main bundles are fully self-contained (Rolldown inlines
+  // all dependencies into dist/ and dist-electron/), so the default
+  // node_modules shipping (~36k files of dead weight) is excluded entirely.
+  // Revisit only if a runtime dependency ever moves back outside the bundle
+  // (e.g. a native module that can't be bundled).
   "files": [
     "dist",
-    "dist-electron"
+    "dist-electron",
+    "!**/node_modules/**"
   ],
   "extraResources": [
     {

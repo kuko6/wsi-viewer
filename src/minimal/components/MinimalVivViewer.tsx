@@ -344,6 +344,11 @@ export function MinimalVivViewer(props: {
         }}
         deckProps={{
           id: `minimal-deck-${props.paneId}`,
+          // deck.gl 9.3.4+ regression (#10384): the click recognizer waits out
+          // the double-click interval before firing onClick, adding a visible
+          // delay to every canvas click. Recognize clicks immediately;
+          // double-click still works via its own recognizer.
+          eventRecognizerOptions: { click: { interval: 1 } },
           layers: overlayLayers,
           onClick: interaction.handleDeckClick,
           onHover:

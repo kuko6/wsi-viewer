@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { normalizeOrthoViewState } from '../lib/orthoViewState'
 import { DetailView, DETAIL_VIEW_ID } from '@hms-dbmi/viv'
 import type {
   ActiveAnnotationTool,
@@ -336,7 +337,9 @@ export function useViewerInteraction(args: {
   const handleViewStateChange = useCallback(
     (next: { viewState: object }) => {
       startSettle()
-      onViewStateChange?.(next)
+      onViewStateChange?.({
+        viewState: normalizeOrthoViewState(next.viewState),
+      })
     },
     [onViewStateChange, startSettle],
   )
