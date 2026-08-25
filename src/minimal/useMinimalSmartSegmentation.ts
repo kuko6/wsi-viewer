@@ -7,9 +7,11 @@ import {
 import {
   acquireSmartSegmentationLock,
   DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+  listSmartSegmentationModels,
   onSmartSegmentationBusyChange,
   onSmartSegmentationStatus,
   releaseSmartSegmentationLock,
+  type SmartSegmentationModel,
 } from '../lib/smartSegmentation'
 import type { SmartSegmentationMode } from '../types'
 import type { ImageSession } from './model/imageSession'
@@ -39,6 +41,9 @@ export type MinimalSmartSegmentationController = {
   setMode: (mode: SmartSegmentationMode) => void
   channel: number
   setChannel: (channel: number) => void
+  models: SmartSegmentationModel[]
+  modelId: string
+  setModel: (modelId: string) => void
   busy: boolean
   globallyBusy: boolean
   message: string | null
@@ -87,6 +92,12 @@ export function useMinimalSmartSegmentation({
 }: UseMinimalSmartSegmentationArgs): MinimalSmartSegmentationController {
   const [mode, setModeState] = useState<SmartSegmentationMode>('nucleus')
   const [channel, setChannelState] = useState(0)
+  const [models, setModels] = useState<SmartSegmentationModel[]>([])
+  // Defaults to the shared built-in id; falls back to the first listed model
+  // once the catalog loads in case the default is ever renamed.
+  const [modelId, setModelState] = useState(
+    DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+  )
   const [ui, setUi] =
     useState<MinimalSmartSegmentationUiState>(INITIAL_UI_STATE)
   const [globallyBusy, setGloballyBusy] = useState(false)
@@ -116,6 +127,22 @@ export function useMinimalSmartSegmentation({
   }, [automaticChannel, session])
 
   useEffect(() => onSmartSegmentationBusyChange(setGloballyBusy), [])
+
+  useEffect(() => {
+    let cancelled = false
+    listSmartSegmentationModels().then((catalog) => {
+      if (cancelled || catalog.length === 0) return
+      setModels(catalog)
+      setModelState((current) =>
+        catalog.some((model) => model.id === current)
+          ? current
+          : catalog[0].id,
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     return onSmartSegmentationStatus((status) => {
@@ -157,6 +184,10 @@ export function useMinimalSmartSegmentation({
     [channelCount],
   )
 
+  const setModel = useCallback((nextModelId: string) => {
+    setModelState(nextModelId)
+  }, [])
+
   const run = useCallback(
     async (nextPrompt: SmartSegmentationPrompt) => {
       if (
@@ -196,7 +227,7 @@ export function useMinimalSmartSegmentation({
           prompt,
           channelIndex: requestChannel,
           mode,
-          modelId: DEFAULT_SMART_SEGMENTATION_MODEL_ID,
+          modelId,
           requestId,
           signal: controller.signal,
           namePrefix: mode === 'nucleus' ? 'Nucleus' : 'Clump',
@@ -254,7 +285,7 @@ export function useMinimalSmartSegmentation({
         }
       }
     },
-    [channel, channelCount, mode, session],
+    [channel, channelCount, mode, modelId, session],
   )
 
   const retry = useCallback(() => {
@@ -267,6 +298,9 @@ export function useMinimalSmartSegmentation({
     setMode,
     channel,
     setChannel,
+    models,
+    modelId,
+    setModel,
     busy: ui.busy,
     globallyBusy,
     message: ui.message,

@@ -42,11 +42,18 @@ if command -v uv >/dev/null 2>&1; then
     --python "${VENV_DIR}/bin/python" \
     -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
     -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
+  uv pip install \
+    --python "${VENV_DIR}/bin/python" \
+    --no-deps \
+    -r "${SCRIPT_DIR}/requirements-microsam-runtime-macos-arm64.txt"
 else
   "${VENV_DIR}/bin/python" -m pip install --upgrade pip
   "${VENV_DIR}/bin/python" -m pip install \
     -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
     -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
+  "${VENV_DIR}/bin/python" -m pip install \
+    --no-deps \
+    -r "${SCRIPT_DIR}/requirements-microsam-runtime-macos-arm64.txt"
 fi
 
 cd "${PROJECT_DIR}"

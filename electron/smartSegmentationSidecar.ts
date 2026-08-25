@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { ResolvedSmartSegmentationModel } from './smartSegmentationModels'
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const SIDECAR_PROTOCOL_VERSION = 2
 const SIDECAR_START_TIMEOUT_MS = 3 * 60 * 1000
 const SEGMENTATION_TIMEOUT_MS = 2 * 60 * 1000
 
@@ -30,15 +31,21 @@ export type SidecarSegmentRequest = {
 
 export type SidecarReady = {
   type: 'ready'
+  protocolVersion: number
   device: string
   model: string
   modelLoadMs: number
+  automaticMethod: 'ais' | 'amg'
 }
 
 export type SidecarResult = {
   type: 'result'
-  polygon: [number, number][]
-  score: number
+  /** Single-object path (point prompt or cluster mode). */
+  polygon?: [number, number][]
+  score?: number
+  /** Multi-nucleus path (nucleus mode with a dragged box). */
+  polygons?: { polygon: [number, number][]; score: number }[]
+  automaticMethod?: 'ais' | 'amg'
   model: string
   device: string
   needsLargerCrop: boolean
@@ -114,6 +121,9 @@ export class SmartSegmentationSidecar {
       '--model-name',
       model.name,
     ]
+    if (model.decoderPath) {
+      args.push('--decoder', model.decoderPath)
+    }
     // Only the checksum-pinned built-in preset may use PyTorch's legacy
     // pickle loader. User checkpoints must remain weights_only=True.
     if (model.allowUnsafeCheckpoint) {
@@ -282,6 +292,17 @@ export class SmartSegmentationSidecar {
 
   private handleMessage(message: SidecarMessage) {
     if (message.type === 'ready') {
+      if (message.protocolVersion !== SIDECAR_PROTOCOL_VERSION) {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error(
+              'Smart-segmentation sidecar is out of date; rebuild it with "npm run build:sidecar"',
+            ),
+          )
+        }
+        return
+      }
       if (this.readyTimeout) clearTimeout(this.readyTimeout)
       this.readyTimeout = null
       this.readyResolve?.(message)

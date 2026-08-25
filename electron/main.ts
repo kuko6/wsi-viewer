@@ -1134,10 +1134,10 @@ function createWindow() {
     event.preventDefault();
   });
 
-  win.webContents.on("console-message", (_e, level, message, line, source) => {
-    const levels = ["log", "warn", "error"];
+  win.webContents.on("console-message", (details) => {
     console.log(
-      `[renderer:${levels[level] ?? level}] ${message}  (${source}:${line})`,
+      `[renderer:${details.level}] ${details.message}  ` +
+        `(${details.sourceId}:${details.lineNumber})`,
     );
   });
   const rendererId = win.webContents.id;

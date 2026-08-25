@@ -3,7 +3,9 @@ import type {
   SmartSegmentationMode,
 } from '../types'
 
-export const DEFAULT_SMART_SEGMENTATION_MODEL_ID = 'builtin:vit_b_lm'
+// TinyViT model: lowest latency and memory on supported hardware; the
+// catalog keeps ViT-B/L/H selectable for accuracy-critical work.
+export const DEFAULT_SMART_SEGMENTATION_MODEL_ID = 'builtin:vit_t_lm'
 
 export type SmartSegmentationStage =
   | 'queued'
@@ -43,7 +45,7 @@ export type SmartSegmentationRequest = {
 export type SmartSegmentationModel = {
   id: string
   name: string
-  modelType: 'vit_b' | 'vit_l' | 'vit_h'
+  modelType: 'vit_b' | 'vit_l' | 'vit_h' | 'vit_t'
   source: 'download' | 'custom'
   available: boolean
   description?: string
@@ -72,10 +74,14 @@ export type SmartSegmentationModelDownloadResult = {
 }
 
 export type SmartSegmentationResponse = {
-  polygon: AnnotationPoint[]
-  score: number
+  /** Single-object path (point prompt or cluster mode). */
+  polygon?: AnnotationPoint[]
+  score?: number
+  /** Multi-nucleus path (nucleus mode with a dragged box). */
+  polygons?: { polygon: AnnotationPoint[]; score: number }[]
   model: string
   device: string
+  automaticMethod?: 'ais' | 'amg'
   needsLargerCrop: boolean
   timings: {
     normalizeMs: number

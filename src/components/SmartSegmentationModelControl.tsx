@@ -206,9 +206,9 @@ export function SmartSegmentationModelControl({
           </div>
 
           <div className="smart-model-note">
-            Add checkpoint accepts SAM or micro-sam ViT-B, ViT-L,
-            and ViT-H files. Larger models need more RAM / unified GPU
-            memory and may load more slowly.
+            Add checkpoint accepts SAM, MobileSAM, or micro-sam ViT-T,
+            ViT-B, ViT-L, and ViT-H files. Larger models need more RAM /
+            unified GPU memory and may load more slowly.
           </div>
         </div>
         <div className="export-dialog-actions smart-model-dialog-actions">

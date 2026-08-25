@@ -41,6 +41,24 @@ export function SmartClickPopover(props: {
           </select>
         </label>
         <label>
+          <span>Model</span>
+          <select
+            value={controller.modelId}
+            disabled={controller.busy || controller.models.length === 0}
+            onChange={(event) => controller.setModel(event.currentTarget.value)}
+          >
+            {controller.models.length === 0 && (
+              <option value={controller.modelId}>Loading…</option>
+            )}
+            {controller.models.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.name}
+                {model.available ? '' : ' (download on first use)'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           <span>Channel</span>
           <select
             value={controller.channel}

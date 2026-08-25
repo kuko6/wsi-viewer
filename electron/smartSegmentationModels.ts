@@ -21,7 +21,7 @@ import { totalmem } from 'node:os'
 import path from 'node:path'
 import { smartSegmentationSidecarPath } from './smartSegmentationSidecar'
 
-type SmartSegmentationModelType = 'vit_b' | 'vit_l' | 'vit_h'
+type SmartSegmentationModelType = 'vit_b' | 'vit_l' | 'vit_h' | 'vit_t'
 type SmartSegmentationRecommendationLevel =
   | 'recommended'
   | 'compatible'
@@ -55,6 +55,7 @@ export type ResolvedSmartSegmentationModel = {
   name: string
   modelType: SmartSegmentationModelType
   path: string
+  decoderPath?: string
   allowUnsafeCheckpoint: boolean
 }
 
@@ -64,6 +65,7 @@ type CustomModelRecord = {
   modelType: SmartSegmentationModelType
   fileName: string
   sha256: string
+  hasDecoder?: boolean
   importedAt: string
 }
 
@@ -81,7 +83,20 @@ type BuiltInSmartSegmentationModel = {
   fileName: string
   url: string
   officialXxh128: string
+  decoder?: {
+    fileName: string
+    url: string
+    officialXxh128: string
+  }
   description: string
+}
+
+type BuiltInModelArtifact = {
+  role: 'encoder' | 'decoder'
+  name: string
+  fileName: string
+  url: string
+  officialXxh128: string
 }
 
 export type SmartSegmentationModelStatus = {
@@ -99,12 +114,31 @@ type ReportModelStatus = (
   status: SmartSegmentationModelStatus,
 ) => void
 
-const DEFAULT_MODEL_ID = 'builtin:vit_b_lm'
+const DEFAULT_MODEL_ID = 'builtin:vit_t_lm'
 // micro-sam's registry pins xxh128 rather than SHA-256. Verify that
 // authoritative hash once, then persist SHA-256 for later launches.
 const BUILT_IN_MODELS: readonly BuiltInSmartSegmentationModel[] = [
   {
     id: DEFAULT_MODEL_ID,
+    name: 'MicroSAM ViT-T LM',
+    modelType: 'vit_t',
+    fileName: 'vit_t_lm-1.1.pt',
+    url:
+      'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+      'faithful-chicken/1.1/files/vit_t.pt',
+    officialXxh128: '72ec5074774761a6e5c05a08942f981e',
+    decoder: {
+      fileName: 'vit_t_lm_decoder-1.1.pt',
+      url:
+        'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+        'faithful-chicken/1.1/files/vit_t_decoder.pt',
+      officialXxh128: '3e914a5f397b0312cdd36813031f8823',
+    },
+    description:
+      'Tiny fast microscopy-tuned model. Lowest latency and memory; slight accuracy trade-off.',
+  },
+  {
+    id: 'builtin:vit_b_lm',
     name: 'MicroSAM ViT-B LM',
     modelType: 'vit_b',
     fileName: 'vit_b_lm-1.2.pt',
@@ -112,8 +146,15 @@ const BUILT_IN_MODELS: readonly BuiltInSmartSegmentationModel[] = [
       'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
       'diplomatic-bug/1.2/files/vit_b.pt',
     officialXxh128: 'fe9252a29f3f4ea53c15a06de471e186',
+    decoder: {
+      fileName: 'vit_b_lm_decoder-1.2.pt',
+      url:
+        'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+        'diplomatic-bug/1.2/files/vit_b_decoder.pt',
+      officialXxh128: '708b15ac620e235f90bb38612c4929ba',
+    },
     description:
-      'Microscopy-tuned generalist model. Fastest supported built-in option.',
+      'Microscopy-tuned generalist model. Balanced accuracy and memory use.',
   },
   {
     id: 'builtin:vit_l_lm',
@@ -124,6 +165,13 @@ const BUILT_IN_MODELS: readonly BuiltInSmartSegmentationModel[] = [
       'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
       'idealistic-rat/1.2/files/vit_l.pt',
     officialXxh128: '017f20677997d628426dec80a8018f9d',
+    decoder: {
+      fileName: 'vit_l_lm_decoder-1.2.pt',
+      url:
+        'https://uk1s3.embassy.ebi.ac.uk/public-datasets/bioimage.io/' +
+        'idealistic-rat/1.2/files/vit_l_decoder.pt',
+      officialXxh128: '2faeafa03819dfe03e7c46a44aaac64a',
+    },
     description:
       'Larger microscopy-tuned model. Uses more unified memory and loads slower.',
   },
@@ -200,21 +248,38 @@ function modelRecommendation(
   const hasMps = hardware.acceleration === 'apple-silicon-gpu'
   const memoryGb = hardware.systemMemoryGb
 
+  if (modelType === 'vit_t') {
+    if (hasMps) {
+      return {
+        level: 'recommended',
+        label: 'Fastest option',
+        detail:
+          'Tiny encoder: lowest latency and memory. Try this first for large selections.',
+      }
+    }
+    return {
+      level: 'caution',
+      label: 'Use with caution',
+      detail:
+        'Fastest supported model, but tuned expecting GPU acceleration.',
+    }
+  }
+
   if (modelType === 'vit_b') {
     if (memoryGb < 8) {
       return {
         level: 'caution',
-        label: 'Smallest supported model',
+        label: 'Lower-memory SAM option',
         detail:
-          'Use this first, but close other apps because system memory is low.',
+          'Prefer ViT-T on low-memory systems; close other apps before trying this.',
       }
     }
     return {
-      level: 'recommended',
-      label: 'Recommended for this computer',
+      level: 'compatible',
+      label: 'Balanced accuracy option',
       detail: hasMps
-        ? 'Best default for interactive clicks on Apple Silicon.'
-        : 'Best default when GPU acceleration is uncertain or unavailable.',
+        ? 'Try this if ViT-T misses objects and you can spare more unified memory.'
+        : 'More accurate than ViT-T on some images, but slower without GPU acceleration.',
     }
   }
 
@@ -260,12 +325,34 @@ function modelPaths() {
   }
 }
 
-function builtInModelPaths(model: BuiltInSmartSegmentationModel) {
+function builtInModelArtifacts(
+  model: BuiltInSmartSegmentationModel,
+): BuiltInModelArtifact[] {
+  const artifacts: BuiltInModelArtifact[] = [
+    {
+      role: 'encoder',
+      name: model.name,
+      fileName: model.fileName,
+      url: model.url,
+      officialXxh128: model.officialXxh128,
+    },
+  ]
+  if (model.decoder) {
+    artifacts.push({
+      role: 'decoder',
+      name: `${model.name} automatic-instance decoder`,
+      ...model.decoder,
+    })
+  }
+  return artifacts
+}
+
+function builtInArtifactPaths(artifact: BuiltInModelArtifact) {
   const paths = modelPaths()
   return {
-    model: path.join(paths.directory, model.fileName),
-    temporary: path.join(paths.directory, `${model.fileName}.download`),
-    manifest: path.join(paths.directory, `${model.fileName}.json`),
+    file: path.join(paths.directory, artifact.fileName),
+    temporary: path.join(paths.directory, `${artifact.fileName}.download`),
+    manifest: path.join(paths.directory, `${artifact.fileName}.json`),
   }
 }
 
@@ -320,7 +407,12 @@ async function sha256File(filePath: string): Promise<string> {
 function isModelType(
   value: unknown,
 ): value is SmartSegmentationModelType {
-  return value === 'vit_b' || value === 'vit_l' || value === 'vit_h'
+  return (
+    value === 'vit_b' ||
+    value === 'vit_l' ||
+    value === 'vit_h' ||
+    value === 'vit_t'
+  )
 }
 
 async function readCustomModels(): Promise<CustomModelRecord[]> {
@@ -341,6 +433,8 @@ async function readCustomModels(): Promise<CustomModelRecord[]> {
         path.basename(candidate.fileName) === candidate.fileName &&
         typeof candidate.sha256 === 'string' &&
         /^[a-f0-9]{64}$/.test(candidate.sha256) &&
+        (candidate.hasDecoder === undefined ||
+          typeof candidate.hasDecoder === 'boolean') &&
         typeof candidate.importedAt === 'string'
       )
     })
@@ -373,7 +467,13 @@ export async function listSmartSegmentationModels(): Promise<
         name: model.name,
         modelType: model.modelType,
         source: 'download' as const,
-        available: await fileExists(builtInModelPaths(model).model),
+        available: (
+          await Promise.all(
+            builtInModelArtifacts(model).map((artifact) =>
+              fileExists(builtInArtifactPaths(artifact).file),
+            ),
+          )
+        ).every(Boolean),
         description: model.description,
         recommendation: modelRecommendation(model.modelType, hardware),
         downloadUrl: model.url,
@@ -394,7 +494,10 @@ export async function listSmartSegmentationModels(): Promise<
 
 function inspectModel(
   filePath: string,
-): Promise<SmartSegmentationModelType> {
+): Promise<{
+  modelType: SmartSegmentationModelType
+  hasDecoder: boolean
+}> {
   const executable = smartSegmentationSidecarPath()
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['--inspect-model', filePath], {
@@ -434,13 +537,19 @@ function inspectModel(
         return
       }
       try {
-        const parsed = JSON.parse(stdout) as { modelType?: unknown }
+        const parsed = JSON.parse(stdout) as {
+          modelType?: unknown
+          hasDecoder?: unknown
+        }
         if (!isModelType(parsed.modelType)) {
           throw new Error(
             'The sidecar returned an unsupported model type',
           )
         }
-        resolve(parsed.modelType)
+        resolve({
+          modelType: parsed.modelType,
+          hasDecoder: parsed.hasDecoder === true,
+        })
       } catch (error) {
         reject(
           error instanceof Error
@@ -485,7 +594,7 @@ export async function importSmartSegmentationModel(
   }
 
   const sourcePath = result.filePaths[0]
-  const modelType = await inspectModel(sourcePath)
+  const { modelType, hasDecoder } = await inspectModel(sourcePath)
   const sha256 = await sha256File(sourcePath)
   const id = `custom:${sha256}`
   const existing = await readCustomModels()
@@ -520,6 +629,7 @@ export async function importSmartSegmentationModel(
     modelType,
     fileName,
     sha256,
+    hasDecoder,
     importedAt: new Date().toISOString(),
   }
   await writeCustomModels([...existing, record])
@@ -530,7 +640,7 @@ export async function importSmartSegmentationModel(
 }
 
 async function readModelManifest(
-  model: BuiltInSmartSegmentationModel,
+  artifact: BuiltInModelArtifact,
   filePath: string,
 ): Promise<ModelManifest | null> {
   try {
@@ -538,8 +648,8 @@ async function readModelManifest(
       await readFile(filePath, 'utf8'),
     ) as ModelManifest
     if (
-      parsed.url !== model.url ||
-      parsed.officialXxh128 !== model.officialXxh128 ||
+      parsed.url !== artifact.url ||
+      parsed.officialXxh128 !== artifact.officialXxh128 ||
       !/^[a-f0-9]{64}$/.test(parsed.sha256)
     ) {
       return null
@@ -608,11 +718,11 @@ function verifyOfficialModelHash(
 async function downloadModel(
   sender: WebContents,
   requestId: string,
-  model: BuiltInSmartSegmentationModel,
+  artifact: BuiltInModelArtifact,
   temporaryPath: string,
   reportStatus: ReportModelStatus,
 ): Promise<string> {
-  const response = await net.fetch(model.url, { redirect: 'follow' })
+  const response = await net.fetch(artifact.url, { redirect: 'follow' })
   if (!response.ok || !response.body) {
     throw new Error(
       `Model download failed with HTTP ${response.status}`,
@@ -642,10 +752,10 @@ async function downloadModel(
         stage: 'downloading-model',
         message:
           total > 0
-            ? `Downloading ${model.name} (${Math.round(
+            ? `Downloading ${artifact.name} (${Math.round(
                 received / 1048576,
               )} / ${Math.round(total / 1048576)} MB)...`
-            : `Downloading ${model.name} (${Math.round(
+            : `Downloading ${artifact.name} (${Math.round(
                 received / 1048576,
               )} MB)...`,
         progress:
@@ -667,6 +777,7 @@ async function confirmModelDownload(
   sender: WebContents,
   requestId: string,
   model: BuiltInSmartSegmentationModel,
+  artifacts: readonly BuiltInModelArtifact[],
   reportStatus: ReportModelStatus,
 ): Promise<void> {
   if (sender.isDestroyed()) {
@@ -680,6 +791,9 @@ async function confirmModelDownload(
   })
   const hardware = getSmartSegmentationHardwareProfile()
   const recommendation = modelRecommendation(model.modelType, hardware)
+  const downloadSources = artifacts
+    .map((artifact) => artifact.url)
+    .join('\n')
   const options: Electron.MessageBoxOptions = {
     type: 'question',
     title: 'Download Smart Segmentation Model?',
@@ -689,7 +803,7 @@ async function confirmModelDownload(
       `Selected model: ${model.name}. ` +
       `${recommendation.detail}\n\n` +
       "The model will be downloaded once and stored in this app's data directory.\n\n" +
-      `Download source:\n${model.url}\n\n` +
+      `Download sources:\n${downloadSources}\n\n` +
       'Do you want to download it now?',
     buttons: ['Download Model', 'Cancel'],
     defaultId: 0,
@@ -704,6 +818,89 @@ async function confirmModelDownload(
     throw new Error(
       'Smart-segmentation model download was canceled',
     )
+  }
+}
+
+async function writeModelManifest(
+  artifact: BuiltInModelArtifact,
+  manifestPath: string,
+  sha256: string,
+): Promise<void> {
+  await writeFile(
+    manifestPath,
+    JSON.stringify(
+      {
+        url: artifact.url,
+        officialXxh128: artifact.officialXxh128,
+        sha256,
+        downloadedAt: new Date().toISOString(),
+      } satisfies ModelManifest,
+      null,
+      2,
+    ),
+  )
+}
+
+async function validateCachedArtifact(
+  sender: WebContents,
+  requestId: string,
+  artifact: BuiltInModelArtifact,
+  reportStatus: ReportModelStatus,
+): Promise<boolean> {
+  const paths = builtInArtifactPaths(artifact)
+  if (!(await fileExists(paths.file))) return false
+  reportStatus(sender, requestId, {
+    stage: 'verifying-model',
+    message: `Verifying cached ${artifact.name}...`,
+  })
+  const manifest = await readModelManifest(artifact, paths.manifest)
+  if (manifest && (await sha256File(paths.file)) === manifest.sha256) {
+    return true
+  }
+  try {
+    await verifyOfficialModelHash(paths.file, artifact.officialXxh128)
+    await writeModelManifest(
+      artifact,
+      paths.manifest,
+      await sha256File(paths.file),
+    )
+    return true
+  } catch {
+    await unlinkIfPresent(paths.file)
+    await unlinkIfPresent(paths.manifest)
+    return false
+  }
+}
+
+async function downloadBuiltInArtifact(
+  sender: WebContents,
+  requestId: string,
+  artifact: BuiltInModelArtifact,
+  reportStatus: ReportModelStatus,
+): Promise<void> {
+  const paths = builtInArtifactPaths(artifact)
+  await unlinkIfPresent(paths.temporary)
+  try {
+    const sha256 = await downloadModel(
+      sender,
+      requestId,
+      artifact,
+      paths.temporary,
+      reportStatus,
+    )
+    reportStatus(sender, requestId, {
+      stage: 'verifying-model',
+      message: `Verifying ${artifact.name}...`,
+    })
+    await verifyOfficialModelHash(
+      paths.temporary,
+      artifact.officialXxh128,
+    )
+    await rename(paths.temporary, paths.file)
+    await writeModelManifest(artifact, paths.manifest, sha256)
+  } catch (error) {
+    await unlinkIfPresent(paths.temporary)
+    throw error
   }
 }
 
@@ -723,107 +920,59 @@ async function ensureBuiltInModel(
   }
 
   const paths = modelPaths()
-  const builtInPaths = builtInModelPaths(model)
   await mkdir(paths.directory, { recursive: true })
-  const manifest = await readModelManifest(model, builtInPaths.manifest)
-  if (await fileExists(builtInPaths.model)) {
-    reportStatus(sender, requestId, {
-      stage: 'verifying-model',
-      message: `Verifying cached ${model.name}...`,
-    })
+  const artifacts = builtInModelArtifacts(model)
+  const missing: BuiltInModelArtifact[] = []
+  for (const artifact of artifacts) {
     if (
-      manifest &&
-      (await sha256File(builtInPaths.model)) === manifest.sha256
+      !(await validateCachedArtifact(
+        sender,
+        requestId,
+        artifact,
+        reportStatus,
+      ))
     ) {
-      return {
-        id: model.id,
-        name: model.name,
-        modelType: model.modelType,
-        path: builtInPaths.model,
-        allowUnsafeCheckpoint: true,
-      }
-    }
-    try {
-      await verifyOfficialModelHash(
-        builtInPaths.model,
-        model.officialXxh128,
-      )
-      const sha256 = await sha256File(builtInPaths.model)
-      await writeFile(
-        builtInPaths.manifest,
-        JSON.stringify(
-          {
-            url: model.url,
-            officialXxh128: model.officialXxh128,
-            sha256,
-            downloadedAt: new Date().toISOString(),
-          } satisfies ModelManifest,
-          null,
-          2,
-        ),
-      )
-      return {
-        id: model.id,
-        name: model.name,
-        modelType: model.modelType,
-        path: builtInPaths.model,
-        allowUnsafeCheckpoint: true,
-      }
-    } catch {
-      await unlinkIfPresent(builtInPaths.model)
-      await unlinkIfPresent(builtInPaths.manifest)
+      missing.push(artifact)
     }
   }
 
-  await unlinkIfPresent(builtInPaths.temporary)
-  if (options.confirmDownload) {
-    await confirmModelDownload(sender, requestId, model, reportStatus)
-  }
-  reportStatus(sender, requestId, {
-    stage: 'downloading-model',
-    message: `Downloading ${model.name}...`,
-    progress: 0,
-  })
-  try {
-    const sha256 = await downloadModel(
+  if (missing.length > 0 && options.confirmDownload) {
+    await confirmModelDownload(
       sender,
       requestId,
       model,
-      builtInPaths.temporary,
+      missing,
       reportStatus,
     )
+  }
+  for (const artifact of missing) {
     reportStatus(sender, requestId, {
-      stage: 'verifying-model',
-      message: `Verifying ${model.name}...`,
+      stage: 'downloading-model',
+      message: `Downloading ${artifact.name}...`,
+      progress: 0,
     })
-    await verifyOfficialModelHash(
-      builtInPaths.temporary,
-      model.officialXxh128,
+    await downloadBuiltInArtifact(
+      sender,
+      requestId,
+      artifact,
+      reportStatus,
     )
-    await rename(builtInPaths.temporary, builtInPaths.model)
-    await writeFile(
-      builtInPaths.manifest,
-      JSON.stringify(
-        {
-          url: model.url,
-          officialXxh128: model.officialXxh128,
-          sha256,
-          downloadedAt: new Date().toISOString(),
-        } satisfies ModelManifest,
-        null,
-        2,
-      ),
-    )
-    return {
-      id: model.id,
-      name: model.name,
-      modelType: model.modelType,
-      path: builtInPaths.model,
-      allowUnsafeCheckpoint: true,
-    }
-  } catch (error) {
-    await unlinkIfPresent(builtInPaths.temporary)
-    throw error
+  }
+
+  const encoder = artifacts.find((artifact) => artifact.role === 'encoder')
+  const decoder = artifacts.find((artifact) => artifact.role === 'decoder')
+  if (!encoder) {
+    throw new Error(`Built-in model "${model.name}" has no encoder artifact`)
+  }
+  return {
+    id: model.id,
+    name: model.name,
+    modelType: model.modelType,
+    path: builtInArtifactPaths(encoder).file,
+    decoderPath: decoder
+      ? builtInArtifactPaths(decoder).file
+      : undefined,
+    allowUnsafeCheckpoint: true,
   }
 }
 
@@ -873,6 +1022,7 @@ export async function resolveSmartSegmentationModel(
     name: record.name,
     modelType: record.modelType,
     path: modelPath,
+    decoderPath: record.hasDecoder ? modelPath : undefined,
     allowUnsafeCheckpoint: false,
   }
 }

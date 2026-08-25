@@ -448,14 +448,16 @@ export function Pane(props: {
   }, [setPickedSegmentation, setSelectedAnnotationId])
 
   const commitSmartSegmentation = useCallback(({
-    points,
+    instances,
     namePrefix,
     provenance,
   }: SmartSegmentationCommit) => {
-    addAnnotation(points, 'polygon', {
-      namePrefix,
-      smartSegmentation: provenance,
-    })
+    for (const instance of instances) {
+      addAnnotation(instance.points, 'polygon', {
+        namePrefix,
+        smartSegmentation: { ...provenance, score: instance.score },
+      })
+    }
   }, [addAnnotation])
 
   const {

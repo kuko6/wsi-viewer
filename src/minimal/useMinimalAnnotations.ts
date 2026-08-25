@@ -138,13 +138,28 @@ export function useMinimalAnnotations(session: ImageSession | null) {
   const addSmartAnnotation = useCallback(
     (result: SmartSegmentationCommit) => {
       if (!session) return
-      const prepared = preparePolygonPoints(result.points)
-      if (!prepared) return
-      const id = documentStore.createAnnotation(prepared, 'polygon', {
-        namePrefix: result.namePrefix,
-        smartSegmentation: result.provenance,
-      })
-      paneDispatch({ type: 'select', session, id })
+      // One history entry for the whole batch so a multi-nucleus drag undoes
+      // as a single step.
+      const ids = documentStore.createAnnotations(
+        result.instances.flatMap((instance) => {
+          const prepared = preparePolygonPoints(instance.points)
+          if (!prepared) return []
+          return [
+            {
+              points: prepared,
+              tool: 'polygon' as const,
+              options: {
+                namePrefix: result.namePrefix,
+                smartSegmentation: {
+                  ...result.provenance,
+                  score: instance.score,
+                },
+              },
+            },
+          ]
+        }),
+      )
+      paneDispatch({ type: 'select', session, id: ids[0] ?? null })
     },
     [documentStore, session],
   )

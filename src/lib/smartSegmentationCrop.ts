@@ -72,6 +72,31 @@ const MODE_FALLBACK_PIXELS: Record<SmartSegmentationMode, number> = {
   cluster: 2048,
 }
 
+const NUCLEUS_AUTOMATIC_FIELD_MICRONS = 256
+const NUCLEUS_AUTOMATIC_FALLBACK_PIXELS = 1024
+
+/**
+ * Nucleus-mode drag tiling: automatic instance segmentation benefits from a
+ * wider field than a single click while still keeping nuclei large in SAM's
+ * fixed 1024² encoder input. This is deliberately separate from the smaller
+ * single-object crop size.
+ */
+export function nucleusAutomaticFieldSizePx(metadata: unknown): {
+  width: number
+  height: number
+} {
+  const pixelSizeX = physicalPixelSizeMicrons(metadata, 'X')
+  const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
+  return {
+    width: pixelSizeX
+      ? NUCLEUS_AUTOMATIC_FIELD_MICRONS / pixelSizeX
+      : NUCLEUS_AUTOMATIC_FALLBACK_PIXELS,
+    height: pixelSizeY
+      ? NUCLEUS_AUTOMATIC_FIELD_MICRONS / pixelSizeY
+      : NUCLEUS_AUTOMATIC_FALLBACK_PIXELS,
+  }
+}
+
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException('Smart segmentation crop extraction aborted', 'AbortError')

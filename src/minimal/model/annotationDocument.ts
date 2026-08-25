@@ -37,6 +37,12 @@ export type AnnotationDocumentStore = {
     tool: AnnotationTool,
     options?: CreateAnnotationOptions,
   ) => string
+  createAnnotations: (
+    items: Array<{
+      points: AnnotationPoint[]
+      options?: CreateAnnotationOptions
+    } & { tool?: AnnotationTool }>,
+  ) => string[]
   deleteAnnotation: (id: string) => void
   renameAnnotation: (id: string, name: string) => void
   setAnnotationColor: (
@@ -127,33 +133,48 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       annotation.id === id ? update(annotation) : annotation,
     )
 
-  return {
+  const store: AnnotationDocumentStore = {
     getSnapshot: () => state,
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
 
-    createAnnotation: (points, tool, options) => {
-      const index = state.nextAnnotationIndex
-      const annotation: ImageAnnotation = {
-        id: crypto.randomUUID(),
-        name: `${options?.namePrefix ?? 'Annotation'} ${index}`,
-        tool,
-        points,
-        color: ANNOTATION_COLOR,
-        createdAt: Date.now(),
-        quantification: { status: 'pending', visibleChannels: [] },
-        smartSegmentation: options?.smartSegmentation,
+    createAnnotation: (points, tool, options) =>
+      store.createAnnotations([{ points, options, tool }])[0],
+
+    // Batch creation shares one history entry so committing N smart-segmented
+    // nuclei undoes as a single step. Invalid geometries are skipped rather
+    // than failing the batch.
+    createAnnotations: (items) => {
+      if (items.length === 0) return []
+      const committed = beginCommittedChange()
+      const annotations = [...state.annotations]
+      const ids: string[] = []
+      let index = state.nextAnnotationIndex
+      for (const item of items) {
+        if (item.points.length < 3) continue
+        const annotation: ImageAnnotation = {
+          id: crypto.randomUUID(),
+          name: `${item.options?.namePrefix ?? 'Annotation'} ${index}`,
+          tool: item.tool ?? 'polygon',
+          points: item.points.map((point) => [point[0], point[1]]),
+          color: ANNOTATION_COLOR,
+          createdAt: Date.now(),
+          quantification: { status: 'pending', visibleChannels: [] },
+          smartSegmentation: item.options?.smartSegmentation,
+        }
+        index += 1
+        annotations.push(annotation)
+        ids.push(annotation.id)
       }
-      commitState(
-        [...state.annotations, annotation],
-        {
-          ...beginCommittedChange(),
-          nextAnnotationIndex: index + 1,
-        },
-      )
-      return annotation.id
+      if (ids.length > 0) {
+        commitState(annotations, {
+          ...committed,
+          nextAnnotationIndex: index,
+        })
+      }
+      return ids
     },
 
     deleteAnnotation: (id) => {
@@ -311,6 +332,8 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       emit()
     },
   }
+
+  return store
 }
 
 // Mirrored panes share one ImageSession, so the annotations belong to that

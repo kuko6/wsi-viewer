@@ -347,24 +347,29 @@ toggling off restores `preDowncastLimits`.
   downcast, contrast, morphology, threshold, grayscale, or inversion output.
   Live per-tile filters stay in JS; on-demand model work belongs in Python.
 
-### Click-based smart segmentation
+### Prompt-based smart segmentation
 
 Introduced in commit `2402f0a3eb236eedccd45bc8f533ff9e2f5fb867`.
 
-The Smart Segment annotation tool creates one editable polygon from one click;
-it does **not** segment the whole WSI. It supports explicit **Nucleus** and
-**Clump / Organoid** modes and a single source-channel selector.
+The Smart Segment annotation tool creates one editable polygon from a point
+prompt. A dragged Nucleus box enumerates nuclei inside that bounded field and
+may create several polygons; large fields are split into overlapping
+nucleus-scale inference tiles with disjoint centroid ownership. It does **not**
+segment the whole WSI. The tool supports explicit **Nucleus** and **Clump /
+Organoid** modes and a single source-channel selector.
 
 The request path crosses all three process boundaries:
 
-1. `LowDprViewer.tsx` reports the click in level-0 image coordinates.
+1. `LowDprViewer.tsx` reports the point or dragged box in level-0 image
+   coordinates.
 2. `Pane.tsx` uses `lib/smartSegmentationCrop.ts` to read a bounded crop from
    `image.loader[0]` (the original loader, never `processingInputLoader` or
    `activeLoader`). Metadata-aware fields are ~128 µm for nuclei and ~1 mm for
-   clumps, with 512/2048-pixel fallbacks. Edge-touching masks retry with a
-   larger crop up to twice. Source crops are capped at 4096 px, tile reads are
-   concurrency-limited, and model input is downsampled to at most 1024 px while
-   retaining the source-coordinate transform.
+   clumps, with 512/2048-pixel fallbacks. Large Nucleus boxes use ~256 µm
+   automatic-segmentation tiles with a 1024-pixel fallback. Edge-touching masks
+   retry with a larger crop up to twice. Source crops are capped at 4096 px,
+   tile reads are concurrency-limited, and model input is downsampled to at
+   most 1024 px while retaining the source-coordinate transform.
 3. `lib/smartSegmentation.ts` invokes Electron IPC with typed raw pixel bytes.
    A renderer-global lock prevents concurrent clicks across panes; per-pane
    generation/abort refs discard stale results after image replacement, close,
@@ -376,18 +381,23 @@ The request path crosses all three process boundaries:
    length-prefixed stdin/stdout protocol. Never send the WSI path to Python
    and do not replace this transport with a localhost server.
 5. `sidecar/smart_segmentation_sidecar.py` robustly normalizes the selected
-   channel, replicates it to RGB, runs the selected SAM checkpoint with one
-   positive point, and chooses the highest-score mask containing the click. The
-   default is microscopy-tuned micro-sam `vit_b_lm`; imported SAM/micro-sam
-   ViT-B, ViT-L, and ViT-H checkpoints are also supported. It keeps only the
-   clicked connected component, rejects empty/tiny/implausibly large or
-   truncated masks, extracts and simplifies the exterior contour, and maps it
-   back to source crop coordinates. MPS is preferred with CPU fallback.
+   channel and replicates it to RGB. Point and clump-box prompts choose the
+   highest-score mask containing the positive point. Nucleus boxes use
+   micro-sam 1.8.10 automatic instance segmentation: its decoder-backed AIS
+   label pipeline when a matching microscopy decoder is available, and AMG for
+   encoder-only checkpoints. AIS avoids materializing one full-size SAM mask
+   per candidate nucleus, so dense fields stay bounded and do not hit MPS's
+   32-bit tensor-size limit. The default remains microscopy-tuned micro-sam
+   `vit_t_lm` through MobileSAM;
+   SAM/micro-sam ViT-B, ViT-L, and ViT-H checkpoints remain supported. The
+   worker rejects empty/tiny/implausibly large or truncated masks, extracts and
+   simplifies exterior contours, and maps them back to source crop coordinates.
+   MPS is preferred with CPU fallback.
 
-The returned geometry is committed immediately as a normal `tool: "polygon"`
-annotation named `Nucleus N` or `Clump N`. Therefore selection, vertex editing, undo,
-quantification, cross-pane copy, and GeoJSON export use the existing annotation
-pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
+Returned geometry is committed immediately as one or more normal
+`tool: "polygon"` annotations named `Nucleus N` or `Clump N`. Therefore
+selection, vertex editing, undo, quantification, cross-pane copy, and GeoJSON
+export use the existing annotation pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
 must remain a polygon. Optional provenance (`mode`, source channel, model,
 score, generation time, crop attempts) is preserved in GeoJSON; polygon holes
 are intentionally omitted because the editor supports one exterior ring.
@@ -403,10 +413,11 @@ are intentionally omitted because the editor supports one exterior ring.
   a valid cached model, Electron displays a native consent dialog containing
   the exact BioImage.IO download URL. No network request starts before the user
   chooses **Download Model**.
-- The checkpoint is stored under `app.getPath("userData")/models`. Its official
-  micro-sam XXH128 is verified after download; a SHA-256 manifest is then
-  persisted and checked on later launches. Downloads use a temporary file,
-  expose progress to the renderer, and leave no partial model after failure.
+- Checkpoints and matching microscopy decoders are stored under
+  `app.getPath("userData")/models`. Their official micro-sam XXH128 hashes are
+  verified after download; SHA-256 manifests are then persisted and checked on
+  later launches. Downloads use temporary files, expose progress to the
+  renderer, and leave no partial model after failure.
   This lifecycle belongs in `electron/smartSegmentationModels.ts`; protocol
   framing and process restart behavior belong in
   `electron/smartSegmentationSidecar.ts`.
@@ -422,9 +433,9 @@ are intentionally omitted because the editor supports one exterior ring.
   `weights_only=True`; never enable pickle fallback for user files. Custom
   models can be selected per pane and removed; changing the selected model
   restarts the persistent sidecar because one process owns one loaded model.
-- Do not imply arbitrary model compatibility in the UI or docs. The current
-  sidecar uses Meta's `segment_anything` registry and accepts only SAM-shaped
-  ViT-B, ViT-L, and ViT-H checkpoints. MobileSAM/ViT-T, SAM 2, Cellpose, and
+- Do not imply arbitrary model compatibility in the UI or docs. The sidecar
+  uses MobileSAM for ViT-T and Meta's `segment_anything` registry for ViT-B,
+  ViT-L, and ViT-H. SAM 2, Cellpose, and checkpoints requiring
   architecture-specific custom Python code need separate runtime support.
 - Keep timing logs for model cold load, crop extraction, embedding, inference,
   model total, and total click latency; these are the manual performance

@@ -256,17 +256,23 @@ export function registerSmartSegmentationIpc() {
           device: ready.device,
           model: ready.model,
           modelLoadMs: ready.modelLoadMs,
+          automaticMethod: ready.automaticMethod,
         })
         sendStatus(event.sender, request.requestId, {
           stage: 'running-inference',
-          message: 'Segmenting clicked object...',
+          message:
+            request.mode === 'nucleus' && request.boxX0 !== undefined
+              ? 'Segmenting nuclei in the selected area...'
+              : 'Segmenting clicked object...',
         })
         const result = await sidecar.segment(request, pixels)
         return {
           polygon: result.polygon,
           score: result.score,
+          polygons: result.polygons,
           model: result.model,
           device: result.device,
+          automaticMethod: result.automaticMethod,
           needsLargerCrop: result.needsLargerCrop,
           timings: result.timings,
         }
