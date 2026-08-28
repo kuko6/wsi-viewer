@@ -7,6 +7,7 @@ import { requestSmartSegmentation } from './smartSegmentation'
 import {
   extractSmartSegmentationCrop,
   nucleusAutomaticFieldSizePx,
+  smartSegmentationImageSize,
 } from './smartSegmentationCrop'
 
 const MIN_POLYGON_VERTEX_COUNT = 3
@@ -20,6 +21,9 @@ const NUCLEUS_TILE_THRESHOLD = 1.25
 const NUCLEUS_TILE_OVERLAP = 0.25
 // Hard stop for pathological selections; each tile costs a full encoder pass.
 const MAX_NUCLEUS_TILES = 24
+// Whole-slide work is streamed, but reject malformed/pathological dimensions
+// before scheduling a practically unbounded number of model passes.
+const MAX_WHOLE_SLIDE_NUCLEUS_TILES = 100_000
 
 export type SmartSegmentationPrompt = {
   point: AnnotationPoint
@@ -68,6 +72,33 @@ export type ExecuteSmartSegmentationResult = {
   message: string
 }
 
+export type WholeSlideNucleusSegmentationPlan = {
+  width: number
+  height: number
+  fieldWidth: number
+  fieldHeight: number
+  totalFields: number
+}
+
+export type ExecuteWholeSlideNucleusSegmentationArgs = {
+  loader: readonly unknown[]
+  metadata: unknown
+  channelIndex: number
+  modelId: string
+  requestId: string
+  signal?: AbortSignal
+  onStatus?: (status: SmartSegmentationExecutionStatus) => void
+  onInstances: (instances: SmartSegmentationInstance[]) => void
+}
+
+export type ExecuteWholeSlideNucleusSegmentationResult = {
+  instanceCount: number
+  fieldCount: number
+  device: string
+  totalMs: number
+  message: string
+}
+
 type ChannelMetadata = {
   Pixels?: {
     Channels?: Array<{ Name?: unknown }>
@@ -81,6 +112,20 @@ type NucleusTile = {
   ownershipBox: PromptBox
   includeMaxX: boolean
   includeMaxY: boolean
+}
+
+type NucleusTileAxis = {
+  start: number
+  end: number
+  ownerStart: number
+  ownerEnd: number
+  includeEnd: boolean
+}
+
+type NucleusTileGrid = {
+  xs: NucleusTileAxis[]
+  ys: NucleusTileAxis[]
+  total: number
 }
 
 function throwIfAborted(signal?: AbortSignal) {
@@ -114,17 +159,17 @@ async function executeSingleCrop({
   namePrefix,
   onStatus,
   allowEmpty = false,
+  acceptImageBoundaryResult = false,
   ownership,
 }: Omit<ExecuteSmartSegmentationArgs, 'prompt' | 'namePrefix'> & {
   point: AnnotationPoint
   box?: PromptBox
   namePrefix: string
   allowEmpty?: boolean
+  acceptImageBoundaryResult?: boolean
   ownership?: Omit<NucleusTile, 'inferenceBox'>
 }): Promise<ExecuteSmartSegmentationResult> {
   const started = performance.now()
-  let previousCropSize = ''
-
   for (let attempt = 0; attempt < MAX_CROP_ATTEMPTS; attempt++) {
     throwIfAborted(signal)
     const cropStarted = performance.now()
@@ -141,9 +186,6 @@ async function executeSingleCrop({
     const cropExtractionMs = performance.now() - cropStarted
     throwIfAborted(signal)
 
-    const cropSize =
-      `${Math.round(crop.width * crop.sourceScaleX)}x` +
-      `${Math.round(crop.height * crop.sourceScaleY)}`
     onStatus?.({
       message:
         attempt === 0
@@ -205,18 +247,17 @@ async function executeSingleCrop({
     })
     throwIfAborted(signal)
 
-    if (response.needsLargerCrop) {
-      if (
-        attempt === MAX_CROP_ATTEMPTS - 1 ||
-        cropSize === previousCropSize
-      ) {
+    if (
+      response.needsLargerCrop &&
+      !(acceptImageBoundaryResult && crop.reachedImageBoundary)
+    ) {
+      if (attempt === MAX_CROP_ATTEMPTS - 1) {
         throw new Error(
           crop.reachedImageBoundary
             ? 'The object reaches the image boundary and cannot be segmented completely'
             : 'The object is larger than the maximum smart-segmentation crop',
         )
       }
-      previousCropSize = cropSize
       continue
     }
     const rawInstances = response.polygons
@@ -332,10 +373,11 @@ function polygonCentroid(points: AnnotationPoint[]): AnnotationPoint {
   ]
 }
 
-function buildNucleusTiles(
+function buildNucleusTileGrid(
   box: PromptBox,
   tileSize: { width: number; height: number },
-): NucleusTile[] {
+  maximumTiles: number,
+): NucleusTileGrid {
   const width = box.maxX - box.minX
   const height = box.maxY - box.minY
   const tileWidth = Math.min(width, tileSize.width)
@@ -351,14 +393,22 @@ function buildNucleusTiles(
   }
   const xCount = axisCount(width, tileWidth)
   const yCount = axisCount(height, tileHeight)
-  if (xCount * yCount > MAX_NUCLEUS_TILES) {
+  const total = xCount * yCount
+  if (total > maximumTiles) {
     throw new Error(
-      'The selection is too large for multi-nucleus segmentation; ' +
-        'please use a smaller drag',
+      maximumTiles === MAX_NUCLEUS_TILES
+        ? 'The selection is too large for multi-nucleus segmentation; ' +
+            'please use a smaller drag or Segment whole slide'
+        : `This image would require ${total.toLocaleString()} fields, ` +
+            `above the ${maximumTiles.toLocaleString()}-field safety limit`,
     )
   }
 
-  const axisTiles = (extent: number, size: number, count: number) => {
+  const axisTiles = (
+    extent: number,
+    size: number,
+    count: number,
+  ): NucleusTileAxis[] => {
     const step = Math.max(1, size * (1 - NUCLEUS_TILE_OVERLAP))
     const starts = Array.from(
       { length: count },
@@ -380,10 +430,16 @@ function buildNucleusTiles(
   }
   const xs = axisTiles(width, tileWidth, xCount)
   const ys = axisTiles(height, tileHeight, yCount)
-  const tiles: NucleusTile[] = []
-  for (const y of ys) {
-    for (const x of xs) {
-      tiles.push({
+  return { xs, ys, total }
+}
+
+function* nucleusTiles(
+  box: PromptBox,
+  grid: NucleusTileGrid,
+): Generator<NucleusTile> {
+  for (const y of grid.ys) {
+    for (const x of grid.xs) {
+      yield {
         inferenceBox: {
           minX: box.minX + x.start,
           minY: box.minY + y.start,
@@ -398,10 +454,17 @@ function buildNucleusTiles(
         },
         includeMaxX: x.includeEnd,
         includeMaxY: y.includeEnd,
-      })
+      }
     }
   }
-  return tiles
+}
+
+function buildNucleusTiles(
+  box: PromptBox,
+  tileSize: { width: number; height: number },
+): NucleusTile[] {
+  const grid = buildNucleusTileGrid(box, tileSize, MAX_NUCLEUS_TILES)
+  return Array.from(nucleusTiles(box, grid))
 }
 
 /**
@@ -497,6 +560,159 @@ async function executeTiledNucleus({
       `${instances.length === 1 ? 'object' : 'objects'} across ${tiles.length} fields` +
       (device ? ` on ${device}` : '') +
       ` in ${(totalMs / 1000).toFixed(1)} s`,
+  }
+}
+
+export function planWholeSlideNucleusSegmentation(
+  loader: readonly unknown[],
+  metadata: unknown,
+): WholeSlideNucleusSegmentationPlan {
+  const imageSize = smartSegmentationImageSize(loader)
+  const requestedField = nucleusAutomaticFieldSizePx(metadata)
+  const fieldWidth = Math.max(
+    2,
+    Math.min(imageSize.width, Math.ceil(requestedField.width)),
+  )
+  const fieldHeight = Math.max(
+    2,
+    Math.min(imageSize.height, Math.ceil(requestedField.height)),
+  )
+  const box: PromptBox = {
+    minX: 0,
+    minY: 0,
+    maxX: imageSize.width,
+    maxY: imageSize.height,
+  }
+  const grid = buildNucleusTileGrid(
+    box,
+    { width: fieldWidth, height: fieldHeight },
+    MAX_WHOLE_SLIDE_NUCLEUS_TILES,
+  )
+  return {
+    ...imageSize,
+    fieldWidth,
+    fieldHeight,
+    totalFields: grid.total,
+  }
+}
+
+function isEmptyImageField(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.includes('no intensity variation')
+  )
+}
+
+/**
+ * Streams automatic nucleus segmentation over level 0 one bounded field at a
+ * time. Results leave this function after each field instead of accumulating
+ * as editable annotation objects, so inference memory remains independent of
+ * slide dimensions and output memory stays in the caller's compact format.
+ */
+export async function executeWholeSlideNucleusSegmentation({
+  loader,
+  metadata,
+  channelIndex,
+  modelId,
+  requestId,
+  signal,
+  onStatus,
+  onInstances,
+}: ExecuteWholeSlideNucleusSegmentationArgs): Promise<ExecuteWholeSlideNucleusSegmentationResult> {
+  const plan = planWholeSlideNucleusSegmentation(loader, metadata)
+  const box: PromptBox = {
+    minX: 0,
+    minY: 0,
+    maxX: plan.width,
+    maxY: plan.height,
+  }
+  const grid = buildNucleusTileGrid(
+    box,
+    { width: plan.fieldWidth, height: plan.fieldHeight },
+    MAX_WHOLE_SLIDE_NUCLEUS_TILES,
+  )
+  const started = performance.now()
+  let instanceCount = 0
+  let completedFields = 0
+  let device = ''
+
+  let index = 0
+  for (const tile of nucleusTiles(box, grid)) {
+    throwIfAborted(signal)
+    const fieldNumber = index + 1
+    const fieldProgress = index / grid.total
+    onStatus?.({
+      message: `Segmenting whole slide (field ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()})...`,
+      progress: fieldProgress,
+    })
+    const inferenceBox = tile.inferenceBox
+    const center: AnnotationPoint = [
+      (inferenceBox.minX + inferenceBox.maxX) / 2,
+      (inferenceBox.minY + inferenceBox.maxY) / 2,
+    ]
+
+    try {
+      const result = await executeSingleCrop({
+        loader,
+        metadata,
+        point: center,
+        box: inferenceBox,
+        channelIndex,
+        mode: 'nucleus',
+        modelId,
+        requestId: `${requestId}-t${index}`,
+        signal,
+        namePrefix: 'Nucleus',
+        allowEmpty: true,
+        acceptImageBoundaryResult: true,
+        ownership: tile,
+        onStatus: (status) => {
+          onStatus?.({
+            message:
+              `Whole slide ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()}: ` +
+              status.message,
+            progress: fieldProgress,
+          })
+        },
+      })
+      throwIfAborted(signal)
+      if (result.commit.instances.length > 0) {
+        onInstances(result.commit.instances)
+        instanceCount += result.commit.instances.length
+      }
+      device = result.device || device
+    } catch (error) {
+      if (!isEmptyImageField(error)) throw error
+    }
+
+    completedFields = fieldNumber
+    onStatus?.({
+      message:
+        `Segmenting whole slide (${completedFields.toLocaleString()}/${grid.total.toLocaleString()} fields, ` +
+        `${instanceCount.toLocaleString()} nuclei)...`,
+      progress: completedFields / grid.total,
+    })
+    index += 1
+  }
+
+  const totalMs = performance.now() - started
+  console.info(
+    `[smart-segmentation] whole-slide timings ${JSON.stringify({
+      channelIndex,
+      fields: completedFields,
+      instances: instanceCount,
+      totalMs,
+      device: device || 'unknown',
+    })}`,
+  )
+  return {
+    instanceCount,
+    fieldCount: completedFields,
+    device: device || 'unknown',
+    totalMs,
+    message:
+      `${instanceCount.toLocaleString()} nuclei across ` +
+      `${completedFields.toLocaleString()} fields in ${(totalMs / 1000).toFixed(1)} s`,
   }
 }
 

@@ -15,6 +15,10 @@ import {
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
 import type { AnnotationGeometrySnapshot } from '../model/annotationDocument'
+import {
+  hitTestWholeSlideNucleus,
+  type WholeSlideSegmentationChunk,
+} from '../model/wholeSlideSegmentation'
 import type {
   MinimalViewportController,
   PanZoomViewState,
@@ -30,6 +34,7 @@ import { hexToRgb, rgbToHex } from '../../lib/color'
 import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
+import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
 
 const IMAGE_TILE_CACHE_SIZE = 64
 
@@ -135,6 +140,12 @@ export function MinimalVivViewer(props: {
   smartSegmentationPrompt: SmartSegmentationPrompt | null
   smartSegmentationError: string | null
   annotations: ImageAnnotation[]
+  wholeSlideSegmentationChunks: readonly WholeSlideSegmentationChunk[]
+  wholeSlideSegmentationVisible: boolean
+  onSelectWholeSlideNucleus: (
+    chunkId: string,
+    instanceIndex: number,
+  ) => void
   selectedAnnotationId: string | null
   onCreateAnnotation: (
     points: AnnotationPoint[],
@@ -210,7 +221,12 @@ export function MinimalVivViewer(props: {
     return () => observer.disconnect()
   }, [])
 
-  const { session } = props
+  const {
+    onSelectWholeSlideNucleus,
+    session,
+    smartSegmentationBusy,
+    wholeSlideSegmentationChunks,
+  } = props
 
   useLayoutEffect(() => {
     const sessionId = session?.id ?? null
@@ -243,6 +259,28 @@ export function MinimalVivViewer(props: {
     onViewStateChangeRef.current(nextViewState)
   }, [dimensions, props.initialViewState, session, viewState])
 
+  const pickWholeSlideNucleus = useCallback(
+    (point: AnnotationPoint): boolean => {
+      if (smartSegmentationBusy || !props.wholeSlideSegmentationVisible) {
+        return false
+      }
+      const hit = hitTestWholeSlideNucleus(
+        wholeSlideSegmentationChunks,
+        point[0],
+        point[1],
+      )
+      if (!hit) return false
+      onSelectWholeSlideNucleus(hit.chunkId, hit.instanceIndex)
+      return true
+    },
+    [
+      onSelectWholeSlideNucleus,
+      props.wholeSlideSegmentationVisible,
+      smartSegmentationBusy,
+      wholeSlideSegmentationChunks,
+    ],
+  )
+
   const interaction = useMinimalAnnotationInteraction({
     height: Math.max(1, dimensions.height),
     width: Math.max(1, dimensions.width),
@@ -255,11 +293,12 @@ export function MinimalVivViewer(props: {
     onCreateAnnotation: props.onCreateAnnotation,
     onSmartSegment: props.onSmartSegment,
     onSelectAnnotation: props.onSelectAnnotation,
+    onPickWholeSlideNucleus: pickWholeSlideNucleus,
     onPreviewAnnotationPoints: props.onPreviewAnnotationPoints,
     onRestoreAnnotationGeometry: props.onRestoreAnnotationGeometry,
     onCommitAnnotationGeometry: props.onCommitAnnotationGeometry,
   })
-  const overlayLayers = useMinimalAnnotationLayers({
+  const annotationLayers = useMinimalAnnotationLayers({
     annotations: props.annotations,
     selectedAnnotationId: props.selectedAnnotationId,
     draftTool: props.annotationTool,
@@ -284,6 +323,24 @@ export function MinimalVivViewer(props: {
     onPolygonDraftVertexClick:
       interaction.handlePolygonDraftVertexClick,
   })
+  const cameraZoom = (viewState as MinimalOrthographicViewState | null)?.zoom
+  const zoom =
+    typeof cameraZoom === 'number'
+      ? cameraZoom
+      : Array.isArray(cameraZoom)
+        ? cameraZoom[0]
+        : 0
+  const wholeSlideSegmentationLayers =
+    useMinimalWholeSlideSegmentationLayers({
+      chunks: props.wholeSlideSegmentationChunks,
+      zoom,
+      hasImage: session !== null,
+      visible: props.wholeSlideSegmentationVisible,
+    })
+  const overlayLayers = useMemo(
+    () => [...wholeSlideSegmentationLayers, ...annotationLayers],
+    [annotationLayers, wholeSlideSegmentationLayers],
+  )
   const quickActionPosition = useMemo(
     () =>
       interaction.selectedAnnotation

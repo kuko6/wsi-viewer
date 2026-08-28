@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
-import type { PaneDropZone } from '../../types'
+import {
+  WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+  type PaneDropZone,
+} from '../../types'
 import type { MinimalPaneState } from '../model/paneState'
 import type { MinimalViewportController, PanZoomViewState } from '../model/viewport'
 import type { OmeLikeMetadata } from '../../lib/imageLoaders/types'
@@ -9,6 +12,8 @@ import type { MinimalPaneActions } from '../../types'
 import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
+import { useMinimalWholeSlideSegmentation } from '../useMinimalWholeSlideSegmentation'
+import { annotationDisplayGroupKey } from '../lib/annotationGroups'
 import {
   useMinimalSmartSegmentation,
   type SmartSegmentationPrompt,
@@ -54,6 +59,7 @@ export function MinimalPane(props: {
   } = props
   const paneRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const wholeSlideRunningRef = useRef(false)
   const [contextMenuPoint, setContextMenuPoint] = useState<{
     x: number
     y: number
@@ -70,8 +76,13 @@ export function MinimalPane(props: {
     selectedAnnotationId,
     addAnnotation,
     addSmartAnnotation,
+    materializeWholeSlideNucleus,
+    discardWholeSlideNuclei,
     selectAnnotation,
     deleteAnnotation,
+    deleteAnnotations,
+    deleteAllAnnotations,
+    annotateWholeImage,
     setAnnotationColor,
     renameAnnotation,
     previewAnnotationPoints,
@@ -83,6 +94,44 @@ export function MinimalPane(props: {
     redo,
     exportAnnotations,
   } = useMinimalAnnotations(pane.session)
+  const wholeSlideSegmentation = useMinimalWholeSlideSegmentation(pane.session)
+  const [hiddenAnnotationGroupKeys, setHiddenAnnotationGroupKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
+  const materializedWholeSlideNuclei = useMemo(
+    () =>
+      annotations.filter(
+        (annotation) =>
+          annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+      ),
+    [annotations],
+  )
+  const wholeSlideNucleusCount =
+    wholeSlideSegmentation.instanceCount +
+    materializedWholeSlideNuclei.length
+  const viewerAnnotations = useMemo(
+    () =>
+      annotations.filter((annotation) => {
+        if (
+          annotation.collectionId ===
+          WHOLE_SLIDE_NUCLEI_COLLECTION_ID
+        ) {
+          return wholeSlideSegmentation.visible
+        }
+        return !hiddenAnnotationGroupKeys.has(
+          annotationDisplayGroupKey(annotation),
+        )
+      }),
+    [
+      annotations,
+      hiddenAnnotationGroupKeys,
+      wholeSlideSegmentation.visible,
+    ],
+  )
+  const resetWholeSlideNuclei = useCallback(() => {
+    wholeSlideSegmentation.reset()
+    discardWholeSlideNuclei()
+  }, [discardWholeSlideNuclei, wholeSlideSegmentation])
   const visibleChannelIndices = useMemo(
     () =>
       channels.channelsVisible.flatMap((visible, index) =>
@@ -95,12 +144,27 @@ export function MinimalPane(props: {
     visibleChannelIndices,
     channelCount: channels.channels.length,
     onCommit: addSmartAnnotation,
+    wholeSlideInstanceCount: wholeSlideNucleusCount,
+    onWholeSlideReset: resetWholeSlideNuclei,
+    onWholeSlideInstances: wholeSlideSegmentation.append,
+    onWholeSlideFinish: wholeSlideSegmentation.finish,
   })
   const {
     busy: smartSegmentationBusy,
     globallyBusy: smartSegmentationGloballyBusy,
     run: runSmartSegmentationRequest,
   } = smartSegmentation
+  useEffect(() => {
+    const wasRunning = wholeSlideRunningRef.current
+    wholeSlideRunningRef.current = smartSegmentation.wholeSlideRunning
+    if (!wasRunning || smartSegmentation.wholeSlideRunning) return
+    setAnnotationTool(null)
+    onAnnotationListOpenChange(true)
+  }, [
+    onAnnotationListOpenChange,
+    setAnnotationTool,
+    smartSegmentation.wholeSlideRunning,
+  ])
   const runSmartSegmentation = useCallback(
     (prompt: SmartSegmentationPrompt) => {
       if (smartSegmentationBusy || smartSegmentationGloballyBusy) return
@@ -140,6 +204,49 @@ export function MinimalPane(props: {
       toolDockHidden,
     ],
   )
+  const selectWholeSlideNucleus = useCallback(
+    (chunkId: string, instanceIndex: number) => {
+      if (smartSegmentationBusy || smartSegmentationGloballyBusy) return
+      const nucleus = wholeSlideSegmentation.materializeInstance(
+        chunkId,
+        instanceIndex,
+      )
+      if (!nucleus) return
+      const id = materializeWholeSlideNucleus(nucleus)
+      if (id) selectAnnotationFromViewer(id)
+    },
+    [
+      materializeWholeSlideNucleus,
+      selectAnnotationFromViewer,
+      smartSegmentationBusy,
+      smartSegmentationGloballyBusy,
+      wholeSlideSegmentation,
+    ],
+  )
+  const setWholeSlideNucleiVisible = useCallback(
+    (visible: boolean) => {
+      wholeSlideSegmentation.setVisible(visible)
+      if (
+        !visible &&
+        selectedAnnotationId &&
+        materializedWholeSlideNuclei.some(
+          (annotation) => annotation.id === selectedAnnotationId,
+        )
+      ) {
+        selectAnnotation(null)
+      }
+    },
+    [
+      materializedWholeSlideNuclei,
+      selectAnnotation,
+      selectedAnnotationId,
+      wholeSlideSegmentation,
+    ],
+  )
+  const deleteAllVisibleAnnotations = useCallback(() => {
+    if (wholeSlideNucleusCount > 0) resetWholeSlideNuclei()
+    deleteAllAnnotations()
+  }, [deleteAllAnnotations, resetWholeSlideNuclei, wholeSlideNucleusCount])
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
@@ -171,13 +278,68 @@ export function MinimalPane(props: {
   useEffect(() => {
     setAnnotationsExporting(false)
     setAnnotationExportError(null)
+    setHiddenAnnotationGroupKeys(new Set())
   }, [pane.session?.id])
+
+  useEffect(() => {
+    if (!selectedAnnotationId) return
+    const selected = annotations.find(
+      (annotation) => annotation.id === selectedAnnotationId,
+    )
+    if (!selected) return
+    const groupKey = annotationDisplayGroupKey(selected)
+    if (groupKey === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return
+    setHiddenAnnotationGroupKeys((current) => {
+      if (!current.has(groupKey)) return current
+      const next = new Set(current)
+      next.delete(groupKey)
+      return next
+    })
+  }, [annotations, selectedAnnotationId])
+
+  const setAnnotationGroupVisible = useCallback(
+    (groupKey: string, visible: boolean) => {
+      setHiddenAnnotationGroupKeys((current) => {
+        const currentlyVisible = !current.has(groupKey)
+        if (currentlyVisible === visible) return current
+        const next = new Set(current)
+        if (visible) next.delete(groupKey)
+        else next.add(groupKey)
+        return next
+      })
+      if (!visible && selectedAnnotationId) {
+        const selected = annotations.find(
+          (annotation) => annotation.id === selectedAnnotationId,
+        )
+        if (selected && annotationDisplayGroupKey(selected) === groupKey) {
+          selectAnnotation(null)
+        }
+      }
+    },
+    [annotations, selectAnnotation, selectedAnnotationId],
+  )
+
+  const deleteAnnotationGroup = useCallback(
+    (groupKey: string, ids: readonly string[]) => {
+      deleteAnnotations(ids)
+      setHiddenAnnotationGroupKeys((current) => {
+        if (!current.has(groupKey)) return current
+        const next = new Set(current)
+        next.delete(groupKey)
+        return next
+      })
+    },
+    [deleteAnnotations],
+  )
 
   const exportAnnotationDocument = useCallback(async () => {
     setAnnotationExportError(null)
     setAnnotationsExporting(true)
     try {
-      await exportAnnotations(pane.session?.fileName)
+      await exportAnnotations(
+        pane.session?.fileName,
+        wholeSlideSegmentation.annotationsForExport(),
+      )
     } catch (error) {
       console.error('Unable to export annotations', error)
       setAnnotationExportError(
@@ -188,7 +350,7 @@ export function MinimalPane(props: {
     } finally {
       setAnnotationsExporting(false)
     }
-  }, [exportAnnotations, pane.session?.fileName])
+  }, [exportAnnotations, pane.session?.fileName, wholeSlideSegmentation])
 
   const openFiles = (files: FileList | File[]) => {
     const selected = Array.from(files)
@@ -269,7 +431,10 @@ export function MinimalPane(props: {
           }
           smartSegmentationPrompt={smartSegmentation.prompt}
           smartSegmentationError={smartSegmentation.error}
-          annotations={annotations}
+          annotations={viewerAnnotations}
+          wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
+          wholeSlideSegmentationVisible={wholeSlideSegmentation.visible}
+          onSelectWholeSlideNucleus={selectWholeSlideNucleus}
           selectedAnnotationId={selectedAnnotationId}
           onCreateAnnotation={addAnnotation}
           onSmartSegment={runSmartSegmentation}
@@ -371,9 +536,17 @@ export function MinimalPane(props: {
             )
           }
           annotations={annotations}
+          hiddenAnnotationGroupKeys={hiddenAnnotationGroupKeys}
+          onAnnotationGroupVisibleChange={setAnnotationGroupVisible}
+          onDeleteAnnotationGroup={deleteAnnotationGroup}
+          wholeSlideNucleusCount={wholeSlideNucleusCount}
+          wholeSlideNucleiVisible={wholeSlideSegmentation.visible}
+          onWholeSlideNucleiVisibleChange={setWholeSlideNucleiVisible}
           selectedAnnotationId={selectedAnnotationId}
           onSelectAnnotation={selectAnnotation}
           onDeleteAnnotation={deleteAnnotation}
+          onDeleteAllAnnotations={deleteAllVisibleAnnotations}
+          onAnnotateWholeImage={annotateWholeImage}
           onSetAnnotationColor={setAnnotationColor}
           onRenameAnnotation={renameAnnotation}
           annotationCanUndo={canUndo}

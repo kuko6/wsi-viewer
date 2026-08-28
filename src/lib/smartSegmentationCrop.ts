@@ -126,6 +126,15 @@ function levelShape(level: PixelLevel) {
   }
 }
 
+export function smartSegmentationImageSize(
+  loader: readonly unknown[],
+): { width: number; height: number } {
+  const level = loader[0] as PixelLevel | undefined
+  if (!level) throw new Error('Image has no level-0 loader')
+  const shape = levelShape(level)
+  return { width: shape.imageWidth, height: shape.imageHeight }
+}
+
 function typedPixelsFromSample(
   sample: ArrayLike<number>,
   length: number,

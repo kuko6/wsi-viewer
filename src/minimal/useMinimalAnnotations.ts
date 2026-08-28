@@ -11,8 +11,13 @@ import type {
   ActiveAnnotationTool,
   AnnotationPoint,
   AnnotationTool,
+  ImageAnnotation,
 } from '../types'
-import { preparePolygonPoints } from './lib/annotationGeometry'
+import { WHOLE_SLIDE_NUCLEI_COLLECTION_ID } from '../types'
+import {
+  makeRectanglePoints,
+  preparePolygonPoints,
+} from './lib/annotationGeometry'
 import { prepareFreehandPoints } from './lib/freehandAnnotation'
 import {
   annotationDocumentFor,
@@ -20,6 +25,7 @@ import {
   type AnnotationDocumentStore,
 } from './model/annotationDocument'
 import type { ImageSession } from './model/imageSession'
+import type { WholeSlideMaterializedNucleus } from './model/wholeSlideSegmentation'
 
 type MinimalAnnotationTool = ActiveAnnotationTool | null
 
@@ -75,6 +81,33 @@ function annotationExists(store: AnnotationDocumentStore, id: string): boolean {
   return store
     .getSnapshot()
     .annotations.some((annotation) => annotation.id === id)
+}
+
+function positiveDimension(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function level0ImageSize(
+  session: ImageSession,
+): { width: number; height: number } | null {
+  const level = session.loader[0] as
+    | { labels?: string[]; shape?: number[] }
+    | undefined
+  const labels = level?.labels ?? []
+  const shape = level?.shape ?? []
+  const pixels = (
+    session.metadata as
+      | { Pixels?: { SizeX?: unknown; SizeY?: unknown } }
+      | null
+  )?.Pixels
+  const width =
+    positiveDimension(shape[labels.indexOf('x')]) ??
+    positiveDimension(pixels?.SizeX)
+  const height =
+    positiveDimension(shape[labels.indexOf('y')]) ??
+    positiveDimension(pixels?.SizeY)
+  return width !== null && height !== null ? { width, height } : null
 }
 
 export function useMinimalAnnotations(session: ImageSession | null) {
@@ -164,6 +197,34 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     [documentStore, session],
   )
 
+  const materializeWholeSlideNucleus = useCallback(
+    (nucleus: WholeSlideMaterializedNucleus): string | null => {
+      if (!session) return null
+      const prepared = preparePolygonPoints(nucleus.points)
+      if (!prepared) return null
+      const id = documentStore.materializeAnnotation(prepared, 'polygon', {
+        id: nucleus.id,
+        name: nucleus.name,
+        collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+      })
+      if (id) paneDispatch({ type: 'select', session, id })
+      return id
+    },
+    [documentStore, session],
+  )
+
+  const discardWholeSlideNuclei = useCallback(() => {
+    documentStore.discardAnnotationsByCollection(
+      WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+    )
+    if (
+      selectedAnnotationId &&
+      !annotationExists(documentStore, selectedAnnotationId)
+    ) {
+      paneDispatch({ type: 'select', session, id: null })
+    }
+  }, [documentStore, selectedAnnotationId, session])
+
   const selectAnnotation = useCallback(
     (id: string | null) => {
       const selectedId =
@@ -193,6 +254,50 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     },
     [documentStore, selectedAnnotationId, session],
   )
+
+  const deleteAnnotations = useCallback(
+    (ids: readonly string[]) => {
+      if (ids.length === 0) return
+      const deletedIds = new Set(ids)
+      const before = documentStore.getSnapshot().annotations
+      const firstDeletedIndex = before.findIndex((annotation) =>
+        deletedIds.has(annotation.id),
+      )
+      if (firstDeletedIndex < 0) return
+      documentStore.deleteAnnotations(ids)
+      if (selectedAnnotationId && deletedIds.has(selectedAnnotationId)) {
+        const after = documentStore.getSnapshot().annotations
+        const replacement =
+          after[Math.min(firstDeletedIndex, after.length - 1)]
+        paneDispatch({
+          type: 'select',
+          session,
+          id: replacement?.id ?? null,
+        })
+      }
+    },
+    [documentStore, selectedAnnotationId, session],
+  )
+
+  const deleteAllAnnotations = useCallback(() => {
+    if (documentStore.getSnapshot().annotations.length === 0) return
+    documentStore.deleteAllAnnotations()
+    paneDispatch({ type: 'select', session, id: null })
+  }, [documentStore, session])
+
+  const annotateWholeImage = useCallback(() => {
+    if (!session) return
+    const size = level0ImageSize(session)
+    if (!size) return
+    const points = preparePolygonPoints(
+      makeRectanglePoints([0, 0], [size.width, size.height]),
+    )
+    if (!points) return
+    const id = documentStore.createAnnotation(points, 'rectangle', {
+      namePrefix: 'Whole image',
+    })
+    paneDispatch({ type: 'select', session, id })
+  }, [documentStore, session])
 
   const setAnnotationColor = useCallback(
     (id: string, color: [number, number, number]) => {
@@ -261,11 +366,14 @@ export function useMinimalAnnotations(session: ImageSession | null) {
   }, [applyHistoryMove])
 
   const exportAnnotations = useCallback(
-    async (imageName?: string): Promise<boolean> => {
+    async (
+      imageName?: string,
+      additionalAnnotations: ImageAnnotation[] = [],
+    ): Promise<boolean> => {
       if (!session) return false
       const snapshot = documentStore.getSnapshot()
       return saveAnnotationsGeoJson(
-        snapshot.annotations,
+        [...snapshot.annotations, ...additionalAnnotations],
         imageName ?? session.fileName,
       )
     },
@@ -279,8 +387,13 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     selectedAnnotationId,
     addAnnotation,
     addSmartAnnotation,
+    materializeWholeSlideNucleus,
+    discardWholeSlideNuclei,
     selectAnnotation,
     deleteAnnotation,
+    deleteAnnotations,
+    deleteAllAnnotations,
+    annotateWholeImage,
     setAnnotationColor,
     renameAnnotation,
     previewAnnotationPoints,

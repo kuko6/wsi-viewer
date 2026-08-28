@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import {
   COORDINATE_SYSTEM,
   PathLayer,
@@ -33,6 +33,7 @@ const SMART_PROMPT_ERROR_COLOR: [number, number, number, number] = [
   248, 113, 113, 245,
 ]
 const SELECTED_LINE_ALPHA = 255
+const ANNOTATION_PATH_CHUNK_SIZE = 256
 const EDIT_HANDLE_OUTLINE: [number, number, number, number] = [
   20, 158, 255, 255,
 ]
@@ -41,6 +42,12 @@ type AnnotationPath = {
   id: string
   path: AnnotationPoint[]
   color: [number, number, number]
+}
+
+type AnnotationPathCacheEntry = {
+  points: AnnotationPoint[]
+  color: [number, number, number]
+  path: AnnotationPath
 }
 
 type PolygonDraftHandle = {
@@ -125,18 +132,64 @@ export function useMinimalAnnotationLayers(args: {
     smartSegmentationPrompt,
     vertexHandles,
   } = args
+  const annotationPathCacheRef = useRef(
+    new Map<string, AnnotationPathCacheEntry>(),
+  )
+  const annotationChunkCacheRef = useRef<AnnotationPath[][]>([])
   const annotationPaths = useMemo<AnnotationPath[]>(
-    () =>
-      annotations.map((annotation) => ({
-        id: annotation.id,
-        // PathLayer draws open paths, so repeat the first vertex once when the
-        // saved annotation changes. This allocation no longer occurs for each
-        // in-progress draft point.
-        path: [...annotation.points, annotation.points[0]],
-        color: annotation.color,
-      })),
+    () => {
+      const previous = annotationPathCacheRef.current
+      const next = new Map<string, AnnotationPathCacheEntry>()
+      const paths = annotations.map((annotation) => {
+        const cached = previous.get(annotation.id)
+        if (
+          cached &&
+          cached.points === annotation.points &&
+          cached.color === annotation.color
+        ) {
+          next.set(annotation.id, cached)
+          return cached.path
+        }
+        const entry: AnnotationPathCacheEntry = {
+          points: annotation.points,
+          color: annotation.color,
+          path: {
+            id: annotation.id,
+            // PathLayer draws open paths, so repeat the first vertex once when
+            // this annotation's geometry actually changes.
+            path: [...annotation.points, annotation.points[0]],
+            color: annotation.color,
+          },
+        }
+        next.set(annotation.id, entry)
+        return entry.path
+      })
+      annotationPathCacheRef.current = next
+      return paths
+    },
     [annotations],
   )
+  const annotationPathChunks = useMemo(() => {
+    const previous = annotationChunkCacheRef.current
+    const next: AnnotationPath[][] = []
+    for (
+      let start = 0, chunkIndex = 0;
+      start < annotationPaths.length;
+      start += ANNOTATION_PATH_CHUNK_SIZE, chunkIndex++
+    ) {
+      const end = Math.min(
+        annotationPaths.length,
+        start + ANNOTATION_PATH_CHUNK_SIZE,
+      )
+      const existing = previous[chunkIndex]
+      const reusable =
+        existing?.length === end - start &&
+        existing.every((path, index) => path === annotationPaths[start + index])
+      next.push(reusable ? existing : annotationPaths.slice(start, end))
+    }
+    annotationChunkCacheRef.current = next
+    return next
+  }, [annotationPaths])
 
   // Only the selected annotation gets an invisible filled picking surface.
   // This makes dragging anywhere inside the region move it without returning
@@ -168,25 +221,46 @@ export function useMinimalAnnotationLayers(args: {
     selectedAnnotation,
   ])
 
-  const committedLayer = useMemo<Layer | null>(() => {
-    if (!hasImage || annotationPaths.length === 0) return null
+  // Keep committed outlines in modest, identity-stable chunks. Appending one
+  // Smart Click result then only asks deck.gl to rebuild the final chunk rather
+  // than repacking every annotation accumulated so far.
+  const committedLayers = useMemo<Layer[]>(() => {
+    if (!hasImage) return []
+    return annotationPathChunks.map(
+      (paths, chunkIndex) =>
+        new PathLayer<AnnotationPath>({
+          id: `minimal-path-annotations-${chunkIndex}-#${DETAIL_VIEW_ID}#`,
+          data: paths,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          getPath: (datum) => datum.path,
+          getColor: (datum) => [...datum.color, ANNOTATION_LINE_ALPHA],
+          getWidth: 1.5,
+          widthUnits: 'pixels',
+          widthMinPixels: 1,
+          parameters: OVERLAY_DEPTH_PARAMS,
+        }),
+    )
+  }, [annotationPathChunks, hasImage])
+
+  // Selection is a one-object overlay, so changing the selected annotation no
+  // longer invalidates color and width attributes across every saved outline.
+  const selectedOutlineLayer = useMemo<Layer | null>(() => {
+    if (!hasImage || !selectedAnnotationId) return null
+    const selectedPath = annotationPaths.find(
+      (path) => path.id === selectedAnnotationId,
+    )
+    if (!selectedPath) return null
     return new PathLayer<AnnotationPath>({
-      id: `minimal-path-annotations-#${DETAIL_VIEW_ID}#`,
-      data: annotationPaths,
+      id: `minimal-path-selected-annotation-#${DETAIL_VIEW_ID}#`,
+      data: [selectedPath],
       coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
       pickable: false,
       getPath: (datum) => datum.path,
-      getColor: (datum) =>
-        datum.id === selectedAnnotationId
-          ? [...datum.color, SELECTED_LINE_ALPHA]
-          : [...datum.color, ANNOTATION_LINE_ALPHA],
-      getWidth: (datum) => (datum.id === selectedAnnotationId ? 2.5 : 1.5),
+      getColor: (datum) => [...datum.color, SELECTED_LINE_ALPHA],
+      getWidth: 2.5,
       widthUnits: 'pixels',
       widthMinPixels: 1,
-      updateTriggers: {
-        getColor: selectedAnnotationId,
-        getWidth: selectedAnnotationId,
-      },
       parameters: OVERLAY_DEPTH_PARAMS,
     })
   }, [annotationPaths, hasImage, selectedAnnotationId])
@@ -395,8 +469,9 @@ export function useMinimalAnnotationLayers(args: {
   return useMemo(
     () =>
       [
+        ...committedLayers,
+        selectedOutlineLayer,
         editBodyLayer,
-        committedLayer,
         editEdgeLayer,
         insertionLayer,
         vertexLayer,
@@ -405,12 +480,13 @@ export function useMinimalAnnotationLayers(args: {
         ...smartPromptLayers,
       ].filter((layer): layer is Layer => !!layer),
     [
-      committedLayer,
+      committedLayers,
       draftLayer,
       editBodyLayer,
       editEdgeLayer,
       insertionLayer,
       polygonDraftVertexLayer,
+      selectedOutlineLayer,
       smartPromptLayers,
       vertexLayer,
     ],

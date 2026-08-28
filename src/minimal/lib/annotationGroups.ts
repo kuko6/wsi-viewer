@@ -1,0 +1,74 @@
+import {
+  WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+  type ImageAnnotation,
+  type SmartSegmentationMode,
+} from '../../types'
+
+export const MANUAL_ANNOTATION_GROUP_KEY = 'manual'
+
+export type AnnotationDisplayGroup = {
+  key: string
+  label: string
+  kind: 'smart' | 'manual'
+  mode?: SmartSegmentationMode
+  channelIndex?: number
+  annotations: ImageAnnotation[]
+}
+
+export function annotationDisplayGroupKey(
+  annotation: ImageAnnotation,
+): string {
+  if (annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) {
+    return WHOLE_SLIDE_NUCLEI_COLLECTION_ID
+  }
+  const provenance = annotation.smartSegmentation
+  return provenance
+    ? `smart:${provenance.mode}:${provenance.channelIndex}`
+    : MANUAL_ANNOTATION_GROUP_KEY
+}
+
+export function groupDisplayAnnotations(
+  annotations: ImageAnnotation[],
+): AnnotationDisplayGroup[] {
+  const groups = new Map<string, AnnotationDisplayGroup>()
+  for (const annotation of annotations) {
+    const key = annotationDisplayGroupKey(annotation)
+    if (key === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) continue
+    const existing = groups.get(key)
+    if (existing) {
+      existing.annotations.push(annotation)
+      continue
+    }
+    const provenance = annotation.smartSegmentation
+    groups.set(
+      key,
+      provenance
+        ? {
+            key,
+            label:
+              `${provenance.mode === 'nucleus' ? 'Smart nuclei' : 'Smart clusters'}` +
+              ` · ${provenance.channelName}`,
+            kind: 'smart',
+            mode: provenance.mode,
+            channelIndex: provenance.channelIndex,
+            annotations: [annotation],
+          }
+        : {
+            key,
+            label: 'Manual annotations',
+            kind: 'manual',
+            annotations: [annotation],
+          },
+    )
+  }
+
+  const rank = (group: AnnotationDisplayGroup) => {
+    if (group.kind === 'manual') return 2
+    return group.mode === 'nucleus' ? 0 : 1
+  }
+  return [...groups.values()].sort(
+    (left, right) =>
+      rank(left) - rank(right) ||
+      (left.channelIndex ?? 0) - (right.channelIndex ?? 0),
+  )
+}

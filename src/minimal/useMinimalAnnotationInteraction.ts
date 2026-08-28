@@ -145,6 +145,7 @@ export function useMinimalAnnotationInteraction(args: {
   ) => void
   onSmartSegment: (prompt: SmartSegmentationPrompt) => void
   onSelectAnnotation: (id: string | null) => void
+  onPickWholeSlideNucleus?: (point: AnnotationPoint) => boolean
   onPreviewAnnotationPoints: (id: string, points: AnnotationPoint[]) => void
   onRestoreAnnotationGeometry: (
     id: string,
@@ -163,6 +164,7 @@ export function useMinimalAnnotationInteraction(args: {
     onCommitAnnotationGeometry,
     onCreateAnnotation,
     onPreviewAnnotationPoints,
+    onPickWholeSlideNucleus,
     onRestoreAnnotationGeometry,
     onSelectAnnotation,
     onSmartSegment,
@@ -654,6 +656,7 @@ export function useMinimalAnnotationInteraction(args: {
           return
         }
       }
+      if (onPickWholeSlideNucleus?.(point)) return
       onSelectAnnotation(null)
     },
     [
@@ -661,6 +664,7 @@ export function useMinimalAnnotationInteraction(args: {
       annotations,
       finishPolygonDraft,
       onSelectAnnotation,
+      onPickWholeSlideNucleus,
       onSmartSegment,
       smartSegmentationBusy,
     ],

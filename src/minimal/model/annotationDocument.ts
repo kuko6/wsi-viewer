@@ -16,7 +16,10 @@ export type AnnotationGeometrySnapshot = Pick<
 >
 
 export type CreateAnnotationOptions = {
+  id?: string
+  name?: string
   namePrefix?: string
+  collectionId?: string
   smartSegmentation?: SmartSegmentationProvenance
 }
 
@@ -43,7 +46,15 @@ export type AnnotationDocumentStore = {
       options?: CreateAnnotationOptions
     } & { tool?: AnnotationTool }>,
   ) => string[]
+  materializeAnnotation: (
+    points: AnnotationPoint[],
+    tool: AnnotationTool,
+    options: CreateAnnotationOptions & { id: string; name: string },
+  ) => string | null
   deleteAnnotation: (id: string) => void
+  deleteAnnotations: (ids: readonly string[]) => void
+  deleteAllAnnotations: () => void
+  discardAnnotationsByCollection: (collectionId: string) => void
   renameAnnotation: (id: string, name: string) => void
   setAnnotationColor: (
     id: string,
@@ -133,6 +144,23 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       annotation.id === id ? update(annotation) : annotation,
     )
 
+  const makeAnnotation = (
+    points: AnnotationPoint[],
+    tool: AnnotationTool,
+    options: CreateAnnotationOptions | undefined,
+    index: number,
+  ): ImageAnnotation => ({
+    id: options?.id ?? crypto.randomUUID(),
+    name: options?.name ?? `${options?.namePrefix ?? 'Annotation'} ${index}`,
+    collectionId: options?.collectionId,
+    tool,
+    points: points.map((point) => [point[0], point[1]]),
+    color: ANNOTATION_COLOR,
+    createdAt: Date.now(),
+    quantification: { status: 'pending', visibleChannels: [] },
+    smartSegmentation: options?.smartSegmentation,
+  })
+
   const store: AnnotationDocumentStore = {
     getSnapshot: () => state,
     subscribe: (listener) => {
@@ -154,16 +182,12 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       let index = state.nextAnnotationIndex
       for (const item of items) {
         if (item.points.length < 3) continue
-        const annotation: ImageAnnotation = {
-          id: crypto.randomUUID(),
-          name: `${item.options?.namePrefix ?? 'Annotation'} ${index}`,
-          tool: item.tool ?? 'polygon',
-          points: item.points.map((point) => [point[0], point[1]]),
-          color: ANNOTATION_COLOR,
-          createdAt: Date.now(),
-          quantification: { status: 'pending', visibleChannels: [] },
-          smartSegmentation: item.options?.smartSegmentation,
-        }
+        const annotation = makeAnnotation(
+          item.points,
+          item.tool ?? 'polygon',
+          item.options,
+          index,
+        )
         index += 1
         annotations.push(annotation)
         ids.push(annotation.id)
@@ -177,12 +201,86 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
       return ids
     },
 
-    deleteAnnotation: (id) => {
-      if (!state.annotations.some((annotation) => annotation.id === id)) return
+    // A dense whole-slide nucleus already exists logically before it is
+    // selected. Materializing it merely moves that one geometry into the
+    // ordinary editable document, so it must not create an undo step. Add it
+    // to every stored snapshot as well, preserving the same logical object
+    // across later undo/redo operations.
+    materializeAnnotation: (points, tool, options) => {
+      if (
+        points.length < 3 ||
+        state.annotations.some((annotation) => annotation.id === options.id)
+      ) {
+        return null
+      }
+      const annotation = makeAnnotation(
+        points,
+        tool,
+        options,
+        state.nextAnnotationIndex,
+      )
+      state = {
+        ...state,
+        annotations: [...state.annotations, annotation],
+        history: state.history.map((snapshot) => [...snapshot, annotation]),
+        future: state.future.map((snapshot) => [...snapshot, annotation]),
+        lastColorEdit: null,
+      }
+      emit()
+      return annotation.id
+    },
+
+    deleteAnnotation: (id) => store.deleteAnnotations([id]),
+
+    deleteAnnotations: (ids) => {
+      if (ids.length === 0) return
+      const deletedIds = new Set(ids)
+      const annotations = state.annotations.filter(
+        (annotation) => !deletedIds.has(annotation.id),
+      )
+      if (annotations.length === state.annotations.length) return
       commitState(
-        state.annotations.filter((annotation) => annotation.id !== id),
+        annotations,
         beginCommittedChange(),
       )
+    },
+
+    // Wiping the document is one committed change, so a single Undo restores
+    // the full set. Keep the monotonic name index: restoring and then drawing
+    // must not reuse names that already existed in this session.
+    deleteAllAnnotations: () => {
+      if (state.annotations.length === 0) return
+      commitState([], beginCommittedChange())
+    },
+
+    // Clearing a compact collection cannot be represented by the ordinary
+    // document history. Remove its materialized members from the live state
+    // and all history snapshots so Undo cannot restore only a partial result.
+    discardAnnotationsByCollection: (collectionId) => {
+      const withoutCollection = (annotations: ImageAnnotation[]) =>
+        annotations.filter(
+          (annotation) => annotation.collectionId !== collectionId,
+        )
+      const annotations = withoutCollection(state.annotations)
+      const collectionExists =
+        annotations.length !== state.annotations.length ||
+        state.history.some(
+          (snapshot) =>
+            withoutCollection(snapshot).length !== snapshot.length,
+        ) ||
+        state.future.some(
+          (snapshot) =>
+            withoutCollection(snapshot).length !== snapshot.length,
+        )
+      if (!collectionExists) return
+      state = {
+        ...state,
+        annotations,
+        history: state.history.map(withoutCollection),
+        future: state.future.map(withoutCollection),
+        lastColorEdit: null,
+      }
+      emit()
     },
 
     renameAnnotation: (id, name) => {

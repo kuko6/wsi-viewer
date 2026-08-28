@@ -29,6 +29,11 @@ export type MinimalPaneActions = {
 
 export type AnnotationPoint = [number, number]
 
+// Collections organize large related annotation sets without changing the
+// annotation object itself. Whole-slide nuclei stay ordinary editable
+// polygons; the collection only controls how they are grouped in the UI.
+export const WHOLE_SLIDE_NUCLEI_COLLECTION_ID = 'whole-slide-nuclei'
+
 export type AnnotationTool = 'freehand' | 'rectangle' | 'polygon' | 'ellipse'
 export type ActiveAnnotationTool = AnnotationTool | 'smart'
 export type SmartSegmentationMode = 'nucleus' | 'cluster'
@@ -103,6 +108,7 @@ export type AnnotationQuantification =
 export type ImageAnnotation = {
   id: string
   name: string
+  collectionId?: string
   tool?: AnnotationTool
   points: AnnotationPoint[]
   color: [number, number, number]

@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   IconClick,
+  IconFrame,
   IconList,
   IconOvalVertical,
   IconPointer2,
@@ -87,6 +88,7 @@ export function AnnotationToolbar(props: {
   onToolChange: (tool: AnnotationTool) => void;
   listOpen: boolean;
   onListOpenChange: (open: boolean) => void;
+  onAnnotateWholeImage: () => void;
   channels: MinimalChannel[];
   smartSegmentation: MinimalSmartSegmentationController;
 }) {
@@ -256,6 +258,20 @@ export function AnnotationToolbar(props: {
             >
               <ToolIcon icon={IconOvalVertical} />
               <span>Ellipse</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                props.onAnnotateWholeImage();
+                onToolChange("select");
+                setShapeMenuOpen(false);
+                shapeTriggerRef.current?.focus();
+              }}
+            >
+              <ToolIcon icon={IconFrame} />
+              <span>Whole image</span>
             </button>
           </div>
         )}

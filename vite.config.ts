@@ -5,6 +5,17 @@ import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // The custom GeoTIFF worker imports GeoTIFF's dynamically loaded codecs and
+  // our JPEG-2000 decoder. If Vite discovers the latter only after startup it
+  // re-optimizes the dependency graph, invalidating the hashed `raw-*` module
+  // URL already captured by the running worker. Pre-bundle both in the first
+  // pass so development workers never retain a stale decoder URL.
+  optimizeDeps: {
+    include: [
+      'geotiff',
+      '@cornerstonejs/codec-openjpeg/decodewasmjs',
+    ],
+  },
   worker: {
     format: 'es',
   },

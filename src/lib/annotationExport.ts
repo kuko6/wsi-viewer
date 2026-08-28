@@ -66,6 +66,10 @@ export function annotationsFromGeoJson(
           typeof sourceName === 'string' && sourceName.trim()
             ? sourceName
             : `Annotation ${index + 1}`,
+        collectionId:
+          typeof feature.properties?.annotationCollection === 'string'
+            ? feature.properties.annotationCollection
+            : undefined,
         tool: 'polygon',
         points,
         color: IMPORT_COLORS[index % IMPORT_COLORS.length],
@@ -103,6 +107,9 @@ function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
   const properties: Record<string, unknown> = {
     objectType: 'annotation',
     name: annotation.name,
+  }
+  if (annotation.collectionId) {
+    properties.annotationCollection = annotation.collectionId
   }
   if (annotation.smartSegmentation) {
     properties.smartSegmentation = annotation.smartSegmentation

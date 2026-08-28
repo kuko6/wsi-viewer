@@ -60,9 +60,23 @@ export function MinimalViewerChrome(props: {
   annotationTool: MinimalAnnotationTool;
   onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
   annotations: ImageAnnotation[];
+  hiddenAnnotationGroupKeys: ReadonlySet<string>;
+  onAnnotationGroupVisibleChange: (
+    groupKey: string,
+    visible: boolean,
+  ) => void;
+  onDeleteAnnotationGroup: (
+    groupKey: string,
+    ids: readonly string[],
+  ) => void;
+  wholeSlideNucleusCount: number;
+  wholeSlideNucleiVisible: boolean;
+  onWholeSlideNucleiVisibleChange: (visible: boolean) => void;
   selectedAnnotationId: string | null;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
+  onDeleteAllAnnotations: () => void;
+  onAnnotateWholeImage: () => void;
   onSetAnnotationColor: (
     id: string,
     color: [number, number, number],
@@ -153,7 +167,11 @@ export function MinimalViewerChrome(props: {
     trigger: HTMLButtonElement,
   ) => {
     lastTriggerRef.current = trigger;
-    props.onOpenToolChange(openTool === tool ? null : tool);
+    const nextTool = openTool === tool ? null : tool;
+    if (nextTool === "annotations") {
+      props.onAnnotationListOpenChange(true);
+    }
+    props.onOpenToolChange(nextTool);
   };
   const hasImage = props.sessionId !== null;
 
@@ -241,11 +259,34 @@ export function MinimalViewerChrome(props: {
               <AnnotationListPanel
                 fileName={props.fileName}
                 annotations={props.annotations}
+                hiddenAnnotationGroupKeys={props.hiddenAnnotationGroupKeys}
+                onAnnotationGroupVisibleChange={
+                  props.onAnnotationGroupVisibleChange
+                }
+                onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
+                channels={props.channels.channels}
+                smartSegmentation={props.smartSegmentation}
+                wholeSlideNucleusCount={props.wholeSlideNucleusCount}
+                wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
+                wholeSlideNucleiRunning={
+                  props.smartSegmentation.wholeSlideRunning
+                }
+                wholeSlideNucleiClearDisabled={
+                  props.smartSegmentation.busy ||
+                  props.smartSegmentation.globallyBusy
+                }
                 selectedAnnotationId={props.selectedAnnotationId}
                 exporting={props.annotationsExporting}
                 exportError={props.annotationExportError}
                 onSelectAnnotation={props.onSelectAnnotation}
                 onDeleteAnnotation={props.onDeleteAnnotation}
+                onDeleteAllAnnotations={props.onDeleteAllAnnotations}
+                onClearWholeSlideNuclei={
+                  props.smartSegmentation.clearWholeSlide
+                }
+                onWholeSlideNucleiVisibleChange={
+                  props.onWholeSlideNucleiVisibleChange
+                }
                 onSetAnnotationColor={props.onSetAnnotationColor}
                 onRenameAnnotation={props.onRenameAnnotation}
                 onExport={props.onExportAnnotations}
@@ -372,6 +413,7 @@ export function MinimalViewerChrome(props: {
             onToolChange={props.onAnnotationToolChange}
             listOpen={props.annotationListOpen}
             onListOpenChange={props.onAnnotationListOpenChange}
+            onAnnotateWholeImage={props.onAnnotateWholeImage}
             channels={props.channels.channels}
             smartSegmentation={props.smartSegmentation}
           />

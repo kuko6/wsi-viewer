@@ -78,7 +78,7 @@ export function SmartClickPopover(props: {
       <p className="minimal-smart-click-hint">
         Click an object, or drag a box around it. Hold Space to pan.
       </p>
-      {controller.busy && (
+      {controller.busy && !controller.wholeSlideRunning && (
         <div className="minimal-smart-click-status" aria-live="polite">
           <span>{controller.message ?? 'Finding outline…'}</span>
           <progress
@@ -86,6 +86,11 @@ export function SmartClickPopover(props: {
             max={controller.progress === null ? undefined : 1}
           />
         </div>
+      )}
+      {controller.wholeSlideRunning && (
+        <p className="minimal-smart-click-status" aria-live="polite">
+          Whole-image segmentation is running in the Annotations list.
+        </p>
       )}
       {anotherPaneBusy && (
         <p className="minimal-smart-click-status" aria-live="polite">
@@ -95,13 +100,15 @@ export function SmartClickPopover(props: {
       {!controller.busy && !anotherPaneBusy && controller.error && (
         <div className="minimal-smart-click-error" role="alert">
           <span>{controller.error}</span>
-          <button
-            type="button"
-            onClick={controller.retry}
-            disabled={controller.globallyBusy}
-          >
-            Retry
-          </button>
+          {controller.prompt && (
+            <button
+              type="button"
+              onClick={controller.retry}
+              disabled={controller.globallyBusy}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
       {!controller.busy &&
