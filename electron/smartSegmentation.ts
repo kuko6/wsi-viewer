@@ -173,6 +173,12 @@ function validateRequest(
   ) {
     throw new Error('Smart segmentation crop scale is invalid')
   }
+  if (
+    request.retainWorkingMemory !== undefined &&
+    typeof request.retainWorkingMemory !== 'boolean'
+  ) {
+    throw new Error('Smart segmentation memory policy is invalid')
+  }
 }
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -191,6 +197,7 @@ export function registerSmartSegmentationIpc() {
   ipcMain.removeHandler('smart-segmentation:import-model')
   ipcMain.removeHandler('smart-segmentation:remove-model')
   ipcMain.removeHandler('smart-segmentation:segment')
+  ipcMain.removeHandler('smart-segmentation:release-working-memory')
   ipcMain.handle('smart-segmentation:list-models', () =>
     listSmartSegmentationModels(),
   )
@@ -216,6 +223,10 @@ export function registerSmartSegmentationIpc() {
   )
   ipcMain.handle('smart-segmentation:import-model', (event) =>
     enqueue(() => importSmartSegmentationModel(event.sender)),
+  )
+  ipcMain.handle(
+    'smart-segmentation:release-working-memory',
+    () => enqueue(() => sidecar.releaseWorkingMemory()),
   )
   ipcMain.handle(
     'smart-segmentation:remove-model',

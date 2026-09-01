@@ -3,7 +3,10 @@ import type {
   SmartSegmentationMode,
   SmartSegmentationProvenance,
 } from '../types'
-import { requestSmartSegmentation } from './smartSegmentation'
+import {
+  releaseSmartSegmentationWorkingMemory,
+  requestSmartSegmentation,
+} from './smartSegmentation'
 import {
   extractSmartSegmentationCrop,
   nucleusAutomaticFieldSizePx,
@@ -62,6 +65,7 @@ export type ExecuteSmartSegmentationArgs = {
   requestId: string
   signal?: AbortSignal
   namePrefix?: string
+  retainWorkingMemory?: boolean
   onStatus?: (status: SmartSegmentationExecutionStatus) => void
 }
 
@@ -88,7 +92,10 @@ export type ExecuteWholeSlideNucleusSegmentationArgs = {
   requestId: string
   signal?: AbortSignal
   onStatus?: (status: SmartSegmentationExecutionStatus) => void
-  onInstances: (instances: SmartSegmentationInstance[]) => void
+  onInstances: (
+    instances: SmartSegmentationInstance[],
+    provenance: SmartSegmentationProvenance,
+  ) => void
 }
 
 export type ExecuteWholeSlideNucleusSegmentationResult = {
@@ -97,6 +104,7 @@ export type ExecuteWholeSlideNucleusSegmentationResult = {
   device: string
   totalMs: number
   message: string
+  provenance: SmartSegmentationProvenance
 }
 
 type ChannelMetadata = {
@@ -158,6 +166,7 @@ async function executeSingleCrop({
   signal,
   namePrefix,
   onStatus,
+  retainWorkingMemory = false,
   allowEmpty = false,
   acceptImageBoundaryResult = false,
   ownership,
@@ -243,6 +252,7 @@ async function executeSingleCrop({
       sourceScaleX: crop.sourceScaleX,
       sourceScaleY: crop.sourceScaleY,
       attempt,
+      retainWorkingMemory,
       pixels: crop.pixels,
     })
     throwIfAborted(signal)
@@ -599,7 +609,8 @@ export function planWholeSlideNucleusSegmentation(
 function isEmptyImageField(error: unknown): boolean {
   return (
     error instanceof Error &&
-    error.message.includes('no intensity variation')
+    (error.message.includes('no intensity variation') ||
+      error.message.includes('no finite pixels'))
   )
 }
 
@@ -635,84 +646,108 @@ export async function executeWholeSlideNucleusSegmentation({
   let instanceCount = 0
   let completedFields = 0
   let device = ''
+  let lastProvenance: SmartSegmentationProvenance | null = null
 
-  let index = 0
-  for (const tile of nucleusTiles(box, grid)) {
-    throwIfAborted(signal)
-    const fieldNumber = index + 1
-    const fieldProgress = index / grid.total
-    onStatus?.({
-      message: `Segmenting whole slide (field ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()})...`,
-      progress: fieldProgress,
-    })
-    const inferenceBox = tile.inferenceBox
-    const center: AnnotationPoint = [
-      (inferenceBox.minX + inferenceBox.maxX) / 2,
-      (inferenceBox.minY + inferenceBox.maxY) / 2,
-    ]
-
-    try {
-      const result = await executeSingleCrop({
-        loader,
-        metadata,
-        point: center,
-        box: inferenceBox,
-        channelIndex,
-        mode: 'nucleus',
-        modelId,
-        requestId: `${requestId}-t${index}`,
-        signal,
-        namePrefix: 'Nucleus',
-        allowEmpty: true,
-        acceptImageBoundaryResult: true,
-        ownership: tile,
-        onStatus: (status) => {
-          onStatus?.({
-            message:
-              `Whole slide ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()}: ` +
-              status.message,
-            progress: fieldProgress,
-          })
-        },
-      })
+  try {
+    let index = 0
+    for (const tile of nucleusTiles(box, grid)) {
       throwIfAborted(signal)
-      if (result.commit.instances.length > 0) {
-        onInstances(result.commit.instances)
+      const fieldNumber = index + 1
+      const fieldProgress = index / grid.total
+      onStatus?.({
+        message: `Segmenting whole slide (field ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()})...`,
+        progress: fieldProgress,
+      })
+      const inferenceBox = tile.inferenceBox
+      const center: AnnotationPoint = [
+        (inferenceBox.minX + inferenceBox.maxX) / 2,
+        (inferenceBox.minY + inferenceBox.maxY) / 2,
+      ]
+
+      try {
+        const result = await executeSingleCrop({
+          loader,
+          metadata,
+          point: center,
+          box: inferenceBox,
+          channelIndex,
+          mode: 'nucleus',
+          modelId,
+          requestId: `${requestId}-t${index}`,
+          signal,
+          namePrefix: 'Nucleus',
+          retainWorkingMemory: true,
+          allowEmpty: true,
+          acceptImageBoundaryResult: true,
+          ownership: tile,
+          onStatus: (status) => {
+            onStatus?.({
+              message:
+                `Whole slide ${fieldNumber.toLocaleString()}/${grid.total.toLocaleString()}: ` +
+                status.message,
+              progress: fieldProgress,
+            })
+          },
+        })
+        throwIfAborted(signal)
+        lastProvenance = result.commit.provenance
+        onInstances(result.commit.instances, result.commit.provenance)
         instanceCount += result.commit.instances.length
+        device = result.device || device
+      } catch (error) {
+        if (!isEmptyImageField(error)) throw error
       }
-      device = result.device || device
-    } catch (error) {
-      if (!isEmptyImageField(error)) throw error
+
+      completedFields = fieldNumber
+      onStatus?.({
+        message:
+          `Segmenting whole slide (${completedFields.toLocaleString()}/${grid.total.toLocaleString()} fields, ` +
+          `${instanceCount.toLocaleString()} nuclei)...`,
+        progress: completedFields / grid.total,
+      })
+      index += 1
     }
 
-    completedFields = fieldNumber
-    onStatus?.({
-      message:
-        `Segmenting whole slide (${completedFields.toLocaleString()}/${grid.total.toLocaleString()} fields, ` +
-        `${instanceCount.toLocaleString()} nuclei)...`,
-      progress: completedFields / grid.total,
-    })
-    index += 1
-  }
-
-  const totalMs = performance.now() - started
-  console.info(
-    `[smart-segmentation] whole-slide timings ${JSON.stringify({
+    const totalMs = performance.now() - started
+    const provenance: SmartSegmentationProvenance = {
+      mode: 'nucleus',
       channelIndex,
-      fields: completedFields,
-      instances: instanceCount,
-      totalMs,
+      channelName: channelName(metadata, channelIndex),
+      prompt: 'box',
+      box: { ...box },
+      model: lastProvenance?.model ?? modelId,
+      score: lastProvenance?.score ?? 0,
+      generationTimeMs: totalMs,
+      cropAttempts: completedFields,
+    }
+    console.info(
+      `[smart-segmentation] whole-slide timings ${JSON.stringify({
+        channelIndex,
+        fields: completedFields,
+        instances: instanceCount,
+        totalMs,
+        device: device || 'unknown',
+      })}`,
+    )
+    return {
+      instanceCount,
+      fieldCount: completedFields,
       device: device || 'unknown',
-    })}`,
-  )
-  return {
-    instanceCount,
-    fieldCount: completedFields,
-    device: device || 'unknown',
-    totalMs,
-    message:
-      `${instanceCount.toLocaleString()} nuclei across ` +
-      `${completedFields.toLocaleString()} fields in ${(totalMs / 1000).toFixed(1)} s`,
+      totalMs,
+      message:
+        `${instanceCount.toLocaleString()} nuclei across ` +
+        `${completedFields.toLocaleString()} fields in ${(totalMs / 1000).toFixed(1)} s`,
+      provenance,
+    }
+  } finally {
+    // Whole-slide fields intentionally keep the allocator warm. Release once
+    // after completion, failure, or cancellation so interactive idle memory
+    // returns to the normal model-only baseline.
+    try {
+      await releaseSmartSegmentationWorkingMemory()
+    } catch (error) {
+      console.warn('Could not release smart-segmentation working memory', error)
+    }
   }
 }
 

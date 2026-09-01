@@ -1,23 +1,91 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import type { SmartSegmentationInstance } from '../lib/smartSegmentationExecution'
+import {
+  planWholeSlideNucleusSegmentation,
+  type WholeSlideNucleusSegmentationPlan,
+} from '../lib/smartSegmentationExecution'
+import type { ImageAnnotation } from '../types'
 import type { ImageSession } from './model/imageSession'
-import { wholeSlideSegmentationFor } from './model/wholeSlideSegmentation'
+import {
+  cancelWholeSlideSegmentation,
+  clearWholeSlideSegmentation,
+  runWholeSlideSegmentation,
+} from './model/wholeSlideSegmentationController'
+import {
+  wholeSlideSegmentationFor,
+  type WholeSlideMaterializedNucleus,
+  type WholeSlideSegmentationChunk,
+} from './model/wholeSlideSegmentation'
+
+export type MinimalWholeSlideSegmentationController = {
+  chunks: readonly WholeSlideSegmentationChunk[]
+  instanceCount: number
+  visible: boolean
+  status: 'idle' | 'running' | 'stopping'
+  running: boolean
+  progress: number | null
+  message: string | null
+  error: string | null
+  plan: WholeSlideNucleusSegmentationPlan | null
+  planError: string | null
+  run: (channelIndex: number, modelId: string) => Promise<boolean>
+  cancel: () => void
+  clear: () => boolean
+  setVisible: (visible: boolean) => void
+  materializeInstance: (
+    chunkId: string,
+    instanceIndex: number,
+  ) => WholeSlideMaterializedNucleus | null
+  exportAnnotations: () => Iterable<ImageAnnotation>
+}
 
 export function useMinimalWholeSlideSegmentation(
   session: ImageSession | null,
-) {
+): MinimalWholeSlideSegmentationController {
   const store = useMemo(() => wholeSlideSegmentationFor(session), [session])
   const state = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
   )
-  const reset = useCallback(() => store.reset(), [store])
-  const append = useCallback(
-    (instances: SmartSegmentationInstance[]) => store.append(instances),
-    [store],
+  const planning = useMemo(() => {
+    if (!session) return { plan: null, error: null }
+    try {
+      return {
+        plan: planWholeSlideNucleusSegmentation(
+          session.loader,
+          session.metadata,
+        ),
+        error: null,
+      }
+    } catch (error) {
+      return {
+        plan: null,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Could not plan whole-slide segmentation',
+      }
+    }
+  }, [session])
+  const run = useCallback(
+    (channelIndex: number, modelId: string) => {
+      if (!session || !planning.plan) return Promise.resolve(false)
+      return runWholeSlideSegmentation(session, {
+        plan: planning.plan,
+        channelIndex,
+        modelId,
+      })
+    },
+    [planning.plan, session],
   )
-  const finish = useCallback(() => store.finish(), [store])
+  const cancel = useCallback(
+    () => cancelWholeSlideSegmentation(session),
+    [session],
+  )
+  const clear = useCallback(
+    () => clearWholeSlideSegmentation(session),
+    [session],
+  )
   const setVisible = useCallback(
     (visible: boolean) => store.setVisible(visible),
     [store],
@@ -27,18 +95,27 @@ export function useMinimalWholeSlideSegmentation(
       store.materializeInstance(chunkId, instanceIndex),
     [store],
   )
-  const annotationsForExport = useCallback(
-    () => store.annotationsForExport(),
+  const exportAnnotations = useCallback(
+    () => store.exportAnnotations(),
     [store],
   )
 
   return {
-    ...state,
-    reset,
-    append,
-    finish,
+    chunks: state.chunks,
+    instanceCount: state.instanceCount,
+    visible: state.visible,
+    status: state.run.status,
+    running: state.run.status !== 'idle',
+    progress: state.run.progress,
+    message: state.run.message,
+    error: state.run.error,
+    plan: planning.plan,
+    planError: planning.error,
+    run,
+    cancel,
+    clear,
     setVisible,
     materializeInstance,
-    annotationsForExport,
+    exportAnnotations,
   }
 }

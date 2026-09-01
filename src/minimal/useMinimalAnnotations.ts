@@ -83,6 +83,18 @@ function annotationExists(store: AnnotationDocumentStore, id: string): boolean {
     .annotations.some((annotation) => annotation.id === id)
 }
 
+function annotationExportItems(
+  documentAnnotations: readonly ImageAnnotation[],
+  additionalAnnotations: Iterable<ImageAnnotation>,
+): Iterable<ImageAnnotation> {
+  return {
+    *[Symbol.iterator]() {
+      yield* documentAnnotations
+      yield* additionalAnnotations
+    },
+  }
+}
+
 function positiveDimension(value: unknown): number | null {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
@@ -206,6 +218,7 @@ export function useMinimalAnnotations(session: ImageSession | null) {
         id: nucleus.id,
         name: nucleus.name,
         collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+        smartSegmentation: nucleus.provenance,
       })
       if (id) paneDispatch({ type: 'select', session, id })
       return id
@@ -368,12 +381,15 @@ export function useMinimalAnnotations(session: ImageSession | null) {
   const exportAnnotations = useCallback(
     async (
       imageName?: string,
-      additionalAnnotations: ImageAnnotation[] = [],
+      additionalAnnotations: Iterable<ImageAnnotation> = [],
     ): Promise<boolean> => {
       if (!session) return false
       const snapshot = documentStore.getSnapshot()
       return saveAnnotationsGeoJson(
-        [...snapshot.annotations, ...additionalAnnotations],
+        annotationExportItems(
+          snapshot.annotations,
+          additionalAnnotations,
+        ),
         imageName ?? session.fileName,
       )
     },

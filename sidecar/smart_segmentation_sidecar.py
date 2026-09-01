@@ -20,7 +20,7 @@ from typing import Any, BinaryIO
 
 MAX_HEADER_BYTES = 1024 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
-SIDECAR_PROTOCOL_VERSION = 2
+SIDECAR_PROTOCOL_VERSION = 3
 # vit_t (MobileSAM TinyViT) needs the external mobile_sam package; the ViT
 # B/L/H registries come from Meta's segment_anything.
 SUPPORTED_MODEL_TYPES = {"vit_b", "vit_l", "vit_h", "vit_t"}
@@ -356,40 +356,36 @@ class PredictorRuntime:
 
     def segment(self, header: dict[str, Any], payload: bytes) -> dict[str, Any]:
         try:
-            try:
-                return self._segment_once(header, payload)
-            except RuntimeError as error:
-                if self.device != "mps":
-                    raise
-                # Torch OOMs surface as bare RuntimeError and cannot be
-                # reliably distinguished from non-GPU bugs, so any RuntimeError
-                # retries on CPU — but the fallback is permanent for the
-                # session, so log it loudly enough to diagnose a healthy-MPS
-                # false downgrade.
-                print(
-                    f"MPS inference failed; retrying on CPU: {error}",
-                    file=sys.stderr,
-                )
-                self._fallback_to_cpu()
-                print(
-                    "Smart-segmentation sidecar downgraded to CPU for the "
-                    "rest of this session",
-                    file=sys.stderr,
-                )
-                return self._segment_once(header, payload)
-        finally:
-            self._release_working_memory()
+            return self._segment_once(header, payload)
+        except RuntimeError as error:
+            if self.device != "mps":
+                raise
+            # Torch OOMs surface as bare RuntimeError and cannot be
+            # reliably distinguished from non-GPU bugs, so any RuntimeError
+            # retries on CPU — but the fallback is permanent for the
+            # session, so log it loudly enough to diagnose a healthy-MPS
+            # false downgrade.
+            print(
+                f"MPS inference failed; retrying on CPU: {error}",
+                file=sys.stderr,
+            )
+            self._fallback_to_cpu()
+            print(
+                "Smart-segmentation sidecar downgraded to CPU for the "
+                "rest of this session",
+                file=sys.stderr,
+            )
+            return self._segment_once(header, payload)
 
-    def _release_working_memory(self) -> None:
+    def release_working_memory(self) -> None:
         # The SAM ViT-{B/L/T} image encoder's peak gets parked in the torch caching
         # allocator after set_image and never returned to the OS, pinning the
         # sidecar's RSS at the first-inference peak for the life of the process.
-        # Clicks are seconds apart and each one recomputes the embedding from a
-        # fresh crop anyway, so we drop the predictor's retained embedding and
-        # hand the pool back after every request. The next click re-allocates
-        # from the OS (tens of ms) instead of the warm pool — negligible next to
-        # embedding + inference time, and it keeps the idle footprint near the
-        # model-only baseline instead of the ~4.6GB peak.
+        # Interactive clicks are seconds apart and each recomputes the embedding
+        # from a fresh crop, so their default policy releases after every
+        # request. Batch callers retain the pool between fields and send one
+        # explicit release at the end. That keeps batch throughput warm without
+        # leaving the sidecar at its first-inference peak while idle.
         if self.predictor is not None:
             with contextlib.suppress(Exception):
                 self.predictor.reset_image()
@@ -804,7 +800,26 @@ def run_worker(
                 {"type": "error", "message": f"Malformed request: {error}"}
             )
             return 1
+        request_type = header.get("type")
         payload_length = int(header.get("payloadLength", 0))
+        if request_type == "release-working-memory":
+            if payload_length != 0:
+                message = "Memory-release request must not contain a payload"
+                print(message, file=sys.stderr)
+                write_message({"type": "error", "message": message})
+                return 1
+            try:
+                runtime.release_working_memory()
+                write_message({"type": "working-memory-released"})
+            except Exception as error:
+                print(f"Memory release failed: {error}", file=sys.stderr)
+                write_message({"type": "error", "message": str(error)})
+            continue
+        if request_type != "segment":
+            message = "Unknown smart-segmentation request type"
+            print(message, file=sys.stderr)
+            write_message({"type": "error", "message": message})
+            return 1
         if payload_length <= 0 or payload_length > MAX_PAYLOAD_BYTES:
             # Unlike a bad header, the announced pixel payload has NOT been
             # consumed, so frame alignment is unrecoverable. Fail cleanly and
@@ -814,11 +829,22 @@ def run_worker(
             write_message({"type": "error", "message": message})
             return 1
         payload = read_exact(sys.stdin.buffer, payload_length)
+        retain_working_memory = bool(header.get("retainWorkingMemory", False))
         try:
-            write_message(runtime.segment(header, payload))
+            result = runtime.segment(header, payload)
         except Exception as error:
             print(f"Segmentation request failed: {error}", file=sys.stderr)
             write_message({"type": "error", "message": str(error)})
+        else:
+            write_message(result)
+        finally:
+            # Flush the current result before reclaiming MPS memory. The worker
+            # remains sequential, so a following request may enter stdin while
+            # cleanup runs but cannot begin inference until cleanup completes.
+            # Batch requests retain the allocator and release it explicitly
+            # once after their final field.
+            if not retain_working_memory:
+                runtime.release_working_memory()
 
 
 def parse_args() -> argparse.Namespace:

@@ -1,232 +1,117 @@
-import type { SmartSegmentationInstance } from '../../lib/smartSegmentationExecution'
+import type {
+  SmartSegmentationInstance,
+  WholeSlideNucleusSegmentationPlan,
+} from '../../lib/smartSegmentationExecution'
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
-  type AnnotationPoint,
   type ImageAnnotation,
+  type SmartSegmentationProvenance,
 } from '../../types'
 import type { ImageSession } from './imageSession'
+import {
+  appendWholeSlideInstance,
+  createWholeSlideChunkBuilder,
+  finishWholeSlideChunk,
+  isWholeSlideInstanceUsable,
+  rebuildWholeSlideChunkWithout,
+  wholeSlideInstancePoints,
+  WHOLE_SLIDE_CHUNK_CAPACITY,
+  type WholeSlideChunkBuilder,
+  type WholeSlideSegmentationChunk,
+} from './wholeSlideSegmentationChunk'
 
-const MAX_INSTANCES_PER_CHUNK = 8192
+export {
+  hitTestWholeSlideNucleus,
+  type WholeSlideNucleusHit,
+} from './wholeSlideSegmentationChunk'
+export type {
+  WholeSlideSegmentationChunk,
+  WholeSlideSpatialIndex,
+} from './wholeSlideSegmentationChunk'
 
-export type WholeSlideSegmentationChunk = {
-  id: string
-  instanceCount: number
-  positions: Float32Array
-  pathIndices: Uint32Array
-  centroids: Float32Array
-  bboxes: Float32Array
-  ordinals: Uint32Array
-  averageSize: number
+export type WholeSlideSegmentationRunState = {
+  status: 'idle' | 'running' | 'stopping'
+  progress: number | null
+  message: string | null
+  error: string | null
 }
 
 export type WholeSlideSegmentationState = {
   chunks: readonly WholeSlideSegmentationChunk[]
   instanceCount: number
   visible: boolean
+  provenance: SmartSegmentationProvenance | null
+  run: WholeSlideSegmentationRunState
+}
+
+export type WholeSlideSegmentationRunHandle = {
+  id: string
+  signal: AbortSignal
+}
+
+type WholeSlideRunOutcome = {
+  message: string | null
+  error: string | null
+  provenance?: SmartSegmentationProvenance
 }
 
 export type WholeSlideSegmentationStore = {
   getSnapshot: () => WholeSlideSegmentationState
   subscribe: (listener: () => void) => () => void
-  reset: () => void
-  append: (instances: SmartSegmentationInstance[]) => void
-  finish: () => void
+  beginRun: (
+    plan: WholeSlideNucleusSegmentationPlan,
+  ) => WholeSlideSegmentationRunHandle | null
+  appendRun: (
+    runId: string,
+    instances: SmartSegmentationInstance[],
+    provenance: SmartSegmentationProvenance,
+  ) => void
+  updateRun: (
+    runId: string,
+    progress: number | null,
+    message: string,
+  ) => void
+  endRun: (runId: string, outcome: WholeSlideRunOutcome) => void
+  cancelRun: () => void
+  clear: () => boolean
   setVisible: (visible: boolean) => void
   materializeInstance: (
     chunkId: string,
     instanceIndex: number,
   ) => WholeSlideMaterializedNucleus | null
-  annotationsForExport: () => ImageAnnotation[]
+  exportAnnotations: () => Iterable<ImageAnnotation>
 }
 
-type ChunkBuilder = {
-  positions: number[]
-  pathIndices: number[]
-  centroids: number[]
-  bboxes: number[]
-  ordinals: number[]
-  instanceCount: number
-  totalSize: number
+type ActiveRun = {
+  id: string
+  controller: AbortController
+  plan: WholeSlideNucleusSegmentationPlan
 }
 
-function newBuilder(): ChunkBuilder {
-  return {
-    positions: [],
-    pathIndices: [0],
-    centroids: [],
-    bboxes: [],
-    ordinals: [],
-    instanceCount: 0,
-    totalSize: 0,
-  }
-}
-
-function finitePolygon(points: AnnotationPoint[]): AnnotationPoint[] | null {
-  if (
-    points.length < 3 ||
-    points.some(
-      ([x, y]) => !Number.isFinite(x) || !Number.isFinite(y),
-    )
-  ) {
-    return null
-  }
-  return points
-}
-
-function closePolygon(points: AnnotationPoint[]): AnnotationPoint[] {
-  const first = points[0]
-  const last = points[points.length - 1]
-  return first[0] === last[0] && first[1] === last[1]
-    ? points
-    : [...points, first]
-}
-
-function appendPolygon(
-  builder: ChunkBuilder,
-  points: AnnotationPoint[],
-  ordinal: number,
-) {
-  const closed = closePolygon(points)
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  let sumX = 0
-  let sumY = 0
-  for (const [x, y] of points) {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-    sumX += x
-    sumY += y
-  }
-  for (const [x, y] of closed) {
-    builder.positions.push(x, y)
-  }
-  builder.pathIndices.push(builder.positions.length / 2)
-  builder.centroids.push(sumX / points.length, sumY / points.length)
-  builder.bboxes.push(minX, minY, maxX, maxY)
-  builder.ordinals.push(ordinal)
-  builder.totalSize += Math.max(maxX - minX, maxY - minY)
-  builder.instanceCount += 1
-}
-
-function finishChunk(builder: ChunkBuilder): WholeSlideSegmentationChunk | null {
-  if (builder.instanceCount === 0) return null
-  return {
-    id: crypto.randomUUID(),
-    instanceCount: builder.instanceCount,
-    positions: new Float32Array(builder.positions),
-    pathIndices: new Uint32Array(builder.pathIndices),
-    centroids: new Float32Array(builder.centroids),
-    bboxes: new Float32Array(builder.bboxes),
-    ordinals: new Uint32Array(builder.ordinals),
-    averageSize: builder.totalSize / builder.instanceCount,
-  }
-}
-
-function instancePoints(
-  chunk: WholeSlideSegmentationChunk,
-  instanceIndex: number,
-): AnnotationPoint[] | null {
-  if (instanceIndex < 0 || instanceIndex >= chunk.instanceCount) return null
-  const start = chunk.pathIndices[instanceIndex]
-  const end = chunk.pathIndices[instanceIndex + 1]
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 3) {
-    return null
-  }
-  const points: AnnotationPoint[] = []
-  for (let vertex = start; vertex < end; vertex++) {
-    points.push([
-      chunk.positions[vertex * 2],
-      chunk.positions[vertex * 2 + 1],
-    ])
-  }
-  const first = points[0]
-  const last = points[points.length - 1]
-  if (first[0] === last[0] && first[1] === last[1]) points.pop()
-  return points.length >= 3 ? points : null
-}
-
-function rebuildChunkWithout(
-  chunk: WholeSlideSegmentationChunk,
-  removedIndex: number,
-): WholeSlideSegmentationChunk | null {
-  const replacement = newBuilder()
-  for (let index = 0; index < chunk.instanceCount; index++) {
-    if (index === removedIndex) continue
-    const points = instancePoints(chunk, index)
-    if (points) appendPolygon(replacement, points, chunk.ordinals[index])
-  }
-  const rebuilt = finishChunk(replacement)
-  return rebuilt ? { ...rebuilt, id: chunk.id } : null
-}
-
-function pointInInstance(
-  x: number,
-  y: number,
-  chunk: WholeSlideSegmentationChunk,
-  instanceIndex: number,
-): boolean {
-  const start = chunk.pathIndices[instanceIndex]
-  const end = chunk.pathIndices[instanceIndex + 1]
-  let inside = false
-  let previous = end - 1
-  for (let vertex = start; vertex < end; vertex++) {
-    const xi = chunk.positions[vertex * 2]
-    const yi = chunk.positions[vertex * 2 + 1]
-    const xj = chunk.positions[previous * 2]
-    const yj = chunk.positions[previous * 2 + 1]
-    if (
-      (yi > y) !== (yj > y) &&
-      x < ((xj - xi) * (y - yi)) / (yj - yi) + xi
-    ) {
-      inside = !inside
-    }
-    previous = vertex
-  }
-  return inside
-}
-
-export type WholeSlideNucleusHit = {
-  chunkId: string
-  instanceIndex: number
+const IDLE_RUN: WholeSlideSegmentationRunState = {
+  status: 'idle',
+  progress: null,
+  message: null,
+  error: null,
 }
 
 export type WholeSlideMaterializedNucleus = SmartSegmentationInstance & {
   id: string
   name: string
   ordinal: number
+  provenance?: SmartSegmentationProvenance
 }
 
-export function hitTestWholeSlideNucleus(
-  chunks: readonly WholeSlideSegmentationChunk[],
-  x: number,
-  y: number,
-): WholeSlideNucleusHit | null {
-  for (let chunkIndex = chunks.length - 1; chunkIndex >= 0; chunkIndex--) {
-    const chunk = chunks[chunkIndex]
-    for (
-      let instanceIndex = chunk.instanceCount - 1;
-      instanceIndex >= 0;
-      instanceIndex--
-    ) {
-      const bbox = instanceIndex * 4
-      if (
-        x < chunk.bboxes[bbox] ||
-        y < chunk.bboxes[bbox + 1] ||
-        x > chunk.bboxes[bbox + 2] ||
-        y > chunk.bboxes[bbox + 3]
-      ) {
-        continue
-      }
-      if (pointInInstance(x, y, chunk, instanceIndex)) {
-        return { chunkId: chunk.id, instanceIndex }
-      }
-    }
+function wholeSlideProvenance(
+  provenance: SmartSegmentationProvenance,
+  plan: WholeSlideNucleusSegmentationPlan,
+): SmartSegmentationProvenance {
+  return {
+    ...provenance,
+    mode: 'nucleus',
+    prompt: 'box',
+    box: { minX: 0, minY: 0, maxX: plan.width, maxY: plan.height },
   }
-  return null
 }
 
 function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
@@ -234,20 +119,31 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
     chunks: [],
     instanceCount: 0,
     visible: true,
+    provenance: null,
+    run: IDLE_RUN,
   }
-  let builder = newBuilder()
-  let runId = crypto.randomUUID()
+  let builder: WholeSlideChunkBuilder = createWholeSlideChunkBuilder()
+  let collectionRunId = crypto.randomUUID()
   let nextOrdinal = 0
+  let activeRun: ActiveRun | null = null
   const listeners = new Set<() => void>()
   const emit = () => listeners.forEach((listener) => listener())
 
   const flushBuilder = (
     chunks: readonly WholeSlideSegmentationChunk[],
   ): readonly WholeSlideSegmentationChunk[] => {
-    const chunk = finishChunk(builder)
-    builder = newBuilder()
+    const chunk = finishWholeSlideChunk(builder)
+    builder = createWholeSlideChunkBuilder()
     return chunk ? [...chunks, chunk] : chunks
   }
+
+  const resetCollection = () => {
+    builder = createWholeSlideChunkBuilder()
+    collectionRunId = crypto.randomUUID()
+    nextOrdinal = 0
+  }
+
+  const isCurrentRun = (runId: string) => activeRun?.id === runId
 
   return {
     getSnapshot: () => state,
@@ -255,39 +151,119 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    reset: () => {
-      builder = newBuilder()
-      runId = crypto.randomUUID()
-      nextOrdinal = 0
-      state = { chunks: [], instanceCount: 0, visible: true }
+    beginRun: (plan) => {
+      if (activeRun) return null
+      const id = crypto.randomUUID()
+      const controller = new AbortController()
+      activeRun = { id, controller, plan }
+      resetCollection()
+      collectionRunId = id
+      state = {
+        chunks: [],
+        instanceCount: 0,
+        visible: true,
+        provenance: null,
+        run: {
+          status: 'running',
+          progress: 0,
+          message:
+            `Preparing ${plan.totalFields.toLocaleString()} whole-slide fields...`,
+          error: null,
+        },
+      }
       emit()
+      return { id, signal: controller.signal }
     },
-    append: (instances) => {
+    appendRun: (runId, instances, provenance) => {
+      const run = activeRun
+      if (!run || run.id !== runId || run.controller.signal.aborted) return
       let chunks = state.chunks
       let added = 0
       for (const instance of instances) {
-        const points = finitePolygon(instance.points)
-        if (!points) continue
-        if (builder.instanceCount >= MAX_INSTANCES_PER_CHUNK) {
+        if (!isWholeSlideInstanceUsable(instance)) continue
+        if (builder.instanceCount >= WHOLE_SLIDE_CHUNK_CAPACITY) {
           chunks = flushBuilder(chunks)
         }
-        appendPolygon(builder, points, nextOrdinal)
+        if (!appendWholeSlideInstance(builder, instance, nextOrdinal)) continue
         nextOrdinal += 1
         added += 1
       }
-      if (added === 0) return
+      const collectionProvenance = wholeSlideProvenance(
+        provenance,
+        run.plan,
+      )
+      if (added === 0 && state.provenance) return
       state = {
+        ...state,
         chunks,
         instanceCount: state.instanceCount + added,
-        visible: state.visible,
+        provenance: state.provenance ?? collectionProvenance,
       }
       emit()
     },
-    finish: () => {
-      const chunks = flushBuilder(state.chunks)
-      if (chunks === state.chunks) return
-      state = { ...state, chunks }
+    updateRun: (runId, progress, message) => {
+      if (!isCurrentRun(runId)) return
+      const boundedProgress =
+        progress === null ? null : Math.max(0, Math.min(1, progress))
+      // Crop/model status can fire repeatedly within one field. Progress is
+      // the stable field boundary used by the UI, so ignore message-only
+      // changes instead of redrawing every mirror several times per tile.
+      if (state.run.progress === boundedProgress) return
+      state = {
+        ...state,
+        run: { ...state.run, progress: boundedProgress, message },
+      }
       emit()
+    },
+    endRun: (runId, outcome) => {
+      if (!isCurrentRun(runId)) return
+      const run = activeRun
+      activeRun = null
+      const chunks = flushBuilder(state.chunks)
+      state = {
+        ...state,
+        chunks,
+        provenance:
+          outcome.provenance && run
+            ? wholeSlideProvenance(outcome.provenance, run.plan)
+            : state.provenance,
+        run: {
+          status: 'idle',
+          progress: null,
+          message: outcome.message,
+          error: outcome.error,
+        },
+      }
+      emit()
+    },
+    cancelRun: () => {
+      if (!activeRun || activeRun.controller.signal.aborted) return
+      activeRun.controller.abort()
+      state = {
+        ...state,
+        run: {
+          ...state.run,
+          status: 'stopping',
+          message: 'Stopping after the current field...',
+        },
+      }
+      emit()
+    },
+    clear: () => {
+      if (activeRun) return false
+      resetCollection()
+      state = {
+        chunks: [],
+        instanceCount: 0,
+        visible: true,
+        provenance: null,
+        run: {
+          ...IDLE_RUN,
+          message: 'Whole-slide segmentation cleared',
+        },
+      }
+      emit()
+      return true
     },
     setVisible: (visible) => {
       if (state.visible === visible) return
@@ -295,52 +271,69 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
       emit()
     },
     materializeInstance: (chunkId, instanceIndex) => {
-      const chunkIndex = state.chunks.findIndex(
-        (chunk) => chunk.id === chunkId,
-      )
+      if (activeRun) return null
+      const chunkIndex = state.chunks.findIndex((chunk) => chunk.id === chunkId)
       const chunk = state.chunks[chunkIndex]
       if (!chunk) return null
-      const points = instancePoints(chunk, instanceIndex)
+      const points = wholeSlideInstancePoints(chunk, instanceIndex)
       if (!points) return null
       const ordinal = chunk.ordinals[instanceIndex]
-      const replacement = rebuildChunkWithout(chunk, instanceIndex)
+      const score = chunk.scores[instanceIndex]
+      const replacement = rebuildWholeSlideChunkWithout(chunk, instanceIndex)
       const chunks = [...state.chunks]
       if (replacement) chunks[chunkIndex] = replacement
       else chunks.splice(chunkIndex, 1)
       state = {
+        ...state,
         chunks,
         instanceCount: Math.max(0, state.instanceCount - 1),
-        visible: state.visible,
       }
       emit()
       return {
-        id: `${WHOLE_SLIDE_NUCLEI_COLLECTION_ID}:${runId}:${ordinal}`,
+        id: `${WHOLE_SLIDE_NUCLEI_COLLECTION_ID}:${collectionRunId}:${ordinal}`,
         name: `Nucleus ${ordinal + 1}`,
         ordinal,
         points,
-        score: 1,
+        score,
+        provenance: state.provenance
+          ? { ...state.provenance, score }
+          : undefined,
       }
     },
-    annotationsForExport: () => {
-      const annotations: ImageAnnotation[] = []
-      for (const chunk of state.chunks) {
-        for (let index = 0; index < chunk.instanceCount; index++) {
-          const points = instancePoints(chunk, index)
-          if (!points) continue
-          const ordinal = chunk.ordinals[index]
-          annotations.push({
-            id: `${WHOLE_SLIDE_NUCLEI_COLLECTION_ID}:${runId}:${ordinal}`,
-            name: `Nucleus ${ordinal + 1}`,
-            collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
-            tool: 'polygon',
-            points,
-            color: [142, 226, 250],
-            createdAt: 0,
-            quantification: { status: 'pending', visibleChannels: [] },
-          })
-        }
+    exportAnnotations: () => {
+      if (activeRun) {
+        throw new Error(
+          'Wait for whole-slide segmentation to finish before exporting',
+        )
       }
-      return annotations
+      const chunks = state.chunks
+      const runId = collectionRunId
+      const provenance = state.provenance
+      return {
+        *[Symbol.iterator](): Iterator<ImageAnnotation> {
+          for (const chunk of chunks) {
+            for (let index = 0; index < chunk.instanceCount; index++) {
+              const points = wholeSlideInstancePoints(chunk, index)
+              if (!points) continue
+              const ordinal = chunk.ordinals[index]
+              const score = chunk.scores[index]
+              yield {
+                id: `${WHOLE_SLIDE_NUCLEI_COLLECTION_ID}:${runId}:${ordinal}`,
+                name: `Nucleus ${ordinal + 1}`,
+                collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+                tool: 'polygon',
+                points,
+                color: [142, 226, 250],
+                createdAt: 0,
+                quantification: { status: 'pending', visibleChannels: [] },
+                smartSegmentation: provenance
+                  ? { ...provenance, score }
+                  : undefined,
+              }
+            }
+          }
+        },
+      }
     },
   }
 }
@@ -350,16 +343,21 @@ const EMPTY_STATE: WholeSlideSegmentationState = {
   chunks: [],
   instanceCount: 0,
   visible: true,
+  provenance: null,
+  run: IDLE_RUN,
 }
 const EMPTY_STORE: WholeSlideSegmentationStore = {
   getSnapshot: () => EMPTY_STATE,
   subscribe: () => () => undefined,
-  reset: () => undefined,
-  append: () => undefined,
-  finish: () => undefined,
+  beginRun: () => null,
+  appendRun: () => undefined,
+  updateRun: () => undefined,
+  endRun: () => undefined,
+  cancelRun: () => undefined,
+  clear: () => false,
   setVisible: () => undefined,
   materializeInstance: () => null,
-  annotationsForExport: () => [],
+  exportAnnotations: () => [],
 }
 
 export function wholeSlideSegmentationFor(

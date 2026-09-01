@@ -18,6 +18,7 @@ import {
 } from "../../types";
 import type { MinimalChannel } from "../useMinimalChannels";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
+import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
 import {
   annotationDisplayGroupKey,
   groupDisplayAnnotations,
@@ -230,17 +231,15 @@ export function AnnotationListPanel(props: {
   ) => void;
   channels: MinimalChannel[];
   smartSegmentation: MinimalSmartSegmentationController;
+  wholeSlideSegmentation: MinimalWholeSlideSegmentationController;
   wholeSlideNucleusCount: number;
   wholeSlideNucleiVisible: boolean;
-  wholeSlideNucleiRunning: boolean;
-  wholeSlideNucleiClearDisabled: boolean;
   selectedAnnotationId: string | null;
   exporting: boolean;
   exportError: string | null;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
   onDeleteAllAnnotations: () => void;
-  onClearWholeSlideNuclei: () => void;
   onWholeSlideNucleiVisibleChange: (visible: boolean) => void;
   onSetAnnotationColor: (
     id: string,
@@ -282,7 +281,7 @@ export function AnnotationListPanel(props: {
 
   const confirmDeleteAll = () => {
     const count = totalAnnotationCount;
-    if (count === 0) return;
+    if (count === 0 || props.wholeSlideSegmentation.running) return;
     const confirmed = window.confirm(
       props.wholeSlideNucleusCount > 0
         ? `Delete all ${count.toLocaleString()} annotations? The whole-slide nuclei cannot be restored with Undo.`
@@ -293,11 +292,11 @@ export function AnnotationListPanel(props: {
 
   const confirmClearWholeSlideNuclei = () => {
     const count = props.wholeSlideNucleusCount;
-    if (count === 0 || props.wholeSlideNucleiClearDisabled) return;
+    if (count === 0 || props.wholeSlideSegmentation.running) return;
     const confirmed = window.confirm(
       `Clear the whole-slide segmentation containing ${count.toLocaleString()} nuclei? This cannot be undone.`,
     );
-    if (confirmed) props.onClearWholeSlideNuclei();
+    if (confirmed) props.wholeSlideSegmentation.clear();
   };
 
   const confirmDeleteGroup = (group: AnnotationDisplayGroup) => {
@@ -315,24 +314,21 @@ export function AnnotationListPanel(props: {
   };
 
   const hasWholeSlideNuclei =
-    props.wholeSlideNucleusCount > 0 || props.wholeSlideNucleiRunning;
-  const wholeSlidePlan = props.smartSegmentation.wholeSlidePlan;
+    props.wholeSlideNucleusCount > 0 || props.wholeSlideSegmentation.running;
+  const wholeSlidePlan = props.wholeSlideSegmentation.plan;
   const wholeSlideTotalFields = wholeSlidePlan?.totalFields ?? 0;
   const wholeSlideCompletedFields = Math.min(
     wholeSlideTotalFields,
     Math.max(
       0,
       Math.round(
-        (props.smartSegmentation.progress ?? 0) * wholeSlideTotalFields,
+        (props.wholeSlideSegmentation.progress ?? 0) * wholeSlideTotalFields,
       ),
     ),
   );
   const wholeSlideControlsDisabled =
     props.smartSegmentation.busy || props.smartSegmentation.globallyBusy;
-  const wholeSlideRunError =
-    props.smartSegmentation.prompt === null
-      ? props.smartSegmentation.error
-      : null;
+  const wholeSlideRunError = props.wholeSlideSegmentation.error;
   const wholeSlideAnnotations = useMemo(
     () =>
       props.annotations.filter(
@@ -379,16 +375,16 @@ export function AnnotationListPanel(props: {
   }, [selectedDisplayGroupKey]);
 
   useEffect(() => {
-    if (!props.wholeSlideNucleiRunning) return;
+    if (!props.wholeSlideSegmentation.running) return;
     setWholeSlideCollectionOpen(true);
     setWholeSlideSetupOpen(false);
-  }, [props.wholeSlideNucleiRunning]);
+  }, [props.wholeSlideSegmentation.running]);
 
   const annotationSummary = [
     totalAnnotationCount > 0
       ? annotationCountLabel(totalAnnotationCount)
       : null,
-    props.wholeSlideNucleiRunning ? "processing" : null,
+    props.wholeSlideSegmentation.running ? "processing" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -403,7 +399,10 @@ export function AnnotationListPanel(props: {
     ) {
       return;
     }
-    void props.smartSegmentation.runWholeSlide();
+    void props.wholeSlideSegmentation.run(
+      props.smartSegmentation.channel,
+      props.smartSegmentation.modelId,
+    );
   };
 
   const displayGroupOpen = (group: AnnotationDisplayGroup) =>
@@ -484,7 +483,7 @@ export function AnnotationListPanel(props: {
         <span>
           {wholeSlidePlan
             ? `${wholeSlidePlan.totalFields.toLocaleString()} sequential fields`
-            : props.smartSegmentation.wholeSlidePlanError ??
+            : props.wholeSlideSegmentation.planError ??
               "Could not prepare whole-image segmentation"}
         </span>
         <span>You can stop after the current field and keep partial results.</span>
@@ -524,7 +523,7 @@ export function AnnotationListPanel(props: {
           title={
             props.exporting
               ? "Saving annotations"
-              : props.wholeSlideNucleiRunning
+              : props.wholeSlideSegmentation.running
               ? "Wait for whole-slide segmentation to finish before exporting"
               : totalAnnotationCount > 0
               ? "Export annotations"
@@ -532,7 +531,7 @@ export function AnnotationListPanel(props: {
           }
           disabled={
             props.exporting ||
-            props.wholeSlideNucleiRunning ||
+            props.wholeSlideSegmentation.running ||
             totalAnnotationCount === 0
           }
           onClick={props.onExport}
@@ -601,7 +600,7 @@ export function AnnotationListPanel(props: {
             >
               <strong>Whole-image nuclei</strong>
               <span>
-                {props.wholeSlideNucleiRunning
+                {props.wholeSlideSegmentation.running
                   ? `${annotationCountLabel(props.wholeSlideNucleusCount)} · processing…`
                   : annotationCountLabel(props.wholeSlideNucleusCount)}
               </span>
@@ -629,7 +628,7 @@ export function AnnotationListPanel(props: {
               className="minimal-annotation-delete"
               aria-label="Delete whole-image nuclei collection"
               title="Delete whole-image nuclei collection"
-              disabled={props.wholeSlideNucleiClearDisabled}
+              disabled={props.wholeSlideSegmentation.running}
               onClick={confirmClearWholeSlideNuclei}
             >
               <IconTrash aria-hidden="true" size={15} stroke={1.6} />
@@ -637,7 +636,7 @@ export function AnnotationListPanel(props: {
           </div>
           {wholeSlideCollectionOpen && (
             <div className="minimal-annotation-collection-body">
-              {props.wholeSlideNucleiRunning ? (
+              {props.wholeSlideSegmentation.running ? (
                 <div
                   className="minimal-whole-slide-progress"
                   aria-live="polite"
@@ -655,14 +654,16 @@ export function AnnotationListPanel(props: {
                     )}
                   </div>
                   <progress
-                    value={props.smartSegmentation.progress ?? undefined}
+                    value={props.wholeSlideSegmentation.progress ?? undefined}
                     max={
-                      props.smartSegmentation.progress === null ? undefined : 1
+                      props.wholeSlideSegmentation.progress === null
+                        ? undefined
+                        : 1
                     }
                   />
                   <button
                     type="button"
-                    onClick={props.smartSegmentation.cancel}
+                    onClick={props.wholeSlideSegmentation.cancel}
                   >
                     <IconPlayerStop
                       aria-hidden="true"
@@ -687,7 +688,7 @@ export function AnnotationListPanel(props: {
                   ))}
                 </ul>
               )}
-              {!props.wholeSlideNucleiRunning && (
+              {!props.wholeSlideSegmentation.running && (
                 <div className="minimal-annotation-collection-actions">
                   <button
                     type="button"
@@ -816,10 +817,13 @@ export function AnnotationListPanel(props: {
             type="button"
             className="minimal-annotation-delete-all"
             title={
-              props.wholeSlideNucleusCount > 0
+              props.wholeSlideSegmentation.running
+                ? "Wait for whole-slide segmentation to stop before deleting annotations"
+                : props.wholeSlideNucleusCount > 0
                 ? "Delete all annotations — whole-slide nuclei cannot be restored with Undo"
                 : "Delete all annotations — Undo can restore them"
             }
+            disabled={props.wholeSlideSegmentation.running}
             onClick={confirmDeleteAll}
           >
             <IconTrash aria-hidden="true" size={15} stroke={1.6} />

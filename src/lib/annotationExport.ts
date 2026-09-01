@@ -18,6 +18,7 @@ const IMPORT_COLORS: [number, number, number][] = [
   [248, 113, 113],
   [192, 132, 252],
 ]
+const EXPORT_CHUNK_CHARACTER_LIMIT = 256 * 1024
 
 function openRing(coordinates: number[][]): AnnotationPoint[] | null {
   const points: AnnotationPoint[] = []
@@ -187,20 +188,61 @@ export function downloadAnnotationsGeoJson(
 // Electron uses a native Save As dialog so export feels like an optional,
 // explicit action. The regular browser build keeps a download fallback.
 export async function saveAnnotationsGeoJson(
-  annotations: ImageAnnotation[],
+  annotations: Iterable<ImageAnnotation>,
   imageName?: string,
 ): Promise<boolean> {
-  const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
   if (typeof window !== 'undefined' && window.ipcRenderer?.invoke) {
-    const filePath = await window.ipcRenderer.invoke<string | null>(
-      'annotations:save',
-      {
-        json,
-        defaultPath: annotationExportFileName(imageName),
-      },
+    const exportId = await window.ipcRenderer.invoke<string | null>(
+      'annotations:stream-start',
+      { defaultPath: annotationExportFileName(imageName) },
     )
-    return filePath !== null
+    if (!exportId) return false
+
+    let pending = ''
+    let firstFeature = true
+    const flush = async (force = false) => {
+      while (
+        pending.length >= EXPORT_CHUNK_CHARACTER_LIMIT ||
+        (force && pending.length > 0)
+      ) {
+        const length = force
+          ? Math.min(pending.length, EXPORT_CHUNK_CHARACTER_LIMIT)
+          : EXPORT_CHUNK_CHARACTER_LIMIT
+        const chunk = pending.slice(0, length)
+        pending = pending.slice(length)
+        await window.ipcRenderer.invoke(
+          'annotations:stream-append',
+          exportId,
+          chunk,
+        )
+      }
+    }
+
+    try {
+      for (const annotation of annotations) {
+        const feature = JSON.stringify(annotationToFeature(annotation))
+        pending += `${firstFeature ? '' : ','}${feature}`
+        firstFeature = false
+        await flush()
+      }
+      await flush(true)
+      await window.ipcRenderer.invoke(
+        'annotations:stream-finish',
+        exportId,
+      )
+      return true
+    } catch (error) {
+      try {
+        await window.ipcRenderer.invoke(
+          'annotations:stream-abort',
+          exportId,
+        )
+      } catch {
+        // Preserve the original serialization/write failure.
+      }
+      throw error
+    }
   }
-  downloadAnnotationsGeoJson(annotations, imageName)
+  downloadAnnotationsGeoJson(Array.from(annotations), imageName)
   return true
 }

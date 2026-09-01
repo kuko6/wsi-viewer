@@ -39,6 +39,8 @@ export type SmartSegmentationRequest = {
   sourceScaleX: number
   sourceScaleY: number
   attempt: number
+  /** Keep the model allocator warm until an explicit batch release. */
+  retainWorkingMemory?: boolean
   pixels: ArrayBuffer
 }
 
@@ -161,6 +163,11 @@ export async function requestSmartSegmentation(
     'smart-segmentation:segment',
     request,
   )
+}
+
+export async function releaseSmartSegmentationWorkingMemory(): Promise<void> {
+  if (!ipc) return
+  await ipc.invoke('smart-segmentation:release-working-memory')
 }
 
 export async function listSmartSegmentationModels(): Promise<

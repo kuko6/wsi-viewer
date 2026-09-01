@@ -24,6 +24,10 @@ import {
   OPENSLIDE_EXTENSIONS,
   registerOpenSlideIpc,
 } from "./openSlide";
+import {
+  disposeAnnotationExports,
+  registerAnnotationExportIpc,
+} from "./annotationExport";
 
 // Must be called before app.whenReady, hence top-level. The privileges let
 // the renderer hit viv-file:// URLs through fetch() and GeoTIFF.js's Range
@@ -1253,6 +1257,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  disposeAnnotationExports();
   disposeSmartSegmentation();
   disposeOpenSlide();
   localResources.clear();
@@ -1266,6 +1271,7 @@ app.on("activate", () => {
 });
 
 app.whenReady().then(() => {
+  registerAnnotationExportIpc();
   registerSmartSegmentationIpc();
   registerOpenSlideIpc((id, ownerId) => {
     const resource = localResourceForOwner(id, ownerId);

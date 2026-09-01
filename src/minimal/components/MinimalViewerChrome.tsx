@@ -13,6 +13,7 @@ import { IconAnnotationBlob } from "../../icons/custom";
 
 import type { MinimalChannelControls } from "../useMinimalChannels";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
+import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
 import type {
   ImageAnnotation,
   MinimalPaneActions,
@@ -52,6 +53,7 @@ export function MinimalViewerChrome(props: {
   loading: boolean;
   channels: MinimalChannelControls;
   smartSegmentation: MinimalSmartSegmentationController;
+  wholeSlideSegmentation: MinimalWholeSlideSegmentationController;
   metadata: OmeLikeMetadata | null;
   openTool: MinimalViewerTool;
   annotationListOpen: boolean;
@@ -266,24 +268,15 @@ export function MinimalViewerChrome(props: {
                 onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
                 channels={props.channels.channels}
                 smartSegmentation={props.smartSegmentation}
+                wholeSlideSegmentation={props.wholeSlideSegmentation}
                 wholeSlideNucleusCount={props.wholeSlideNucleusCount}
                 wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
-                wholeSlideNucleiRunning={
-                  props.smartSegmentation.wholeSlideRunning
-                }
-                wholeSlideNucleiClearDisabled={
-                  props.smartSegmentation.busy ||
-                  props.smartSegmentation.globallyBusy
-                }
                 selectedAnnotationId={props.selectedAnnotationId}
                 exporting={props.annotationsExporting}
                 exportError={props.annotationExportError}
                 onSelectAnnotation={props.onSelectAnnotation}
                 onDeleteAnnotation={props.onDeleteAnnotation}
                 onDeleteAllAnnotations={props.onDeleteAllAnnotations}
-                onClearWholeSlideNuclei={
-                  props.smartSegmentation.clearWholeSlide
-                }
                 onWholeSlideNucleiVisibleChange={
                   props.onWholeSlideNucleiVisibleChange
                 }

@@ -77,7 +77,6 @@ export function MinimalPane(props: {
     addAnnotation,
     addSmartAnnotation,
     materializeWholeSlideNucleus,
-    discardWholeSlideNuclei,
     selectAnnotation,
     deleteAnnotation,
     deleteAnnotations,
@@ -128,10 +127,6 @@ export function MinimalPane(props: {
       wholeSlideSegmentation.visible,
     ],
   )
-  const resetWholeSlideNuclei = useCallback(() => {
-    wholeSlideSegmentation.reset()
-    discardWholeSlideNuclei()
-  }, [discardWholeSlideNuclei, wholeSlideSegmentation])
   const visibleChannelIndices = useMemo(
     () =>
       channels.channelsVisible.flatMap((visible, index) =>
@@ -144,10 +139,6 @@ export function MinimalPane(props: {
     visibleChannelIndices,
     channelCount: channels.channels.length,
     onCommit: addSmartAnnotation,
-    wholeSlideInstanceCount: wholeSlideNucleusCount,
-    onWholeSlideReset: resetWholeSlideNuclei,
-    onWholeSlideInstances: wholeSlideSegmentation.append,
-    onWholeSlideFinish: wholeSlideSegmentation.finish,
   })
   const {
     busy: smartSegmentationBusy,
@@ -156,14 +147,14 @@ export function MinimalPane(props: {
   } = smartSegmentation
   useEffect(() => {
     const wasRunning = wholeSlideRunningRef.current
-    wholeSlideRunningRef.current = smartSegmentation.wholeSlideRunning
-    if (!wasRunning || smartSegmentation.wholeSlideRunning) return
+    wholeSlideRunningRef.current = wholeSlideSegmentation.running
+    if (!wasRunning || wholeSlideSegmentation.running) return
     setAnnotationTool(null)
     onAnnotationListOpenChange(true)
   }, [
     onAnnotationListOpenChange,
     setAnnotationTool,
-    smartSegmentation.wholeSlideRunning,
+    wholeSlideSegmentation.running,
   ])
   const runSmartSegmentation = useCallback(
     (prompt: SmartSegmentationPrompt) => {
@@ -244,9 +235,11 @@ export function MinimalPane(props: {
     ],
   )
   const deleteAllVisibleAnnotations = useCallback(() => {
-    if (wholeSlideNucleusCount > 0) resetWholeSlideNuclei()
+    // The store re-checks its live session-owned run token. This remains safe
+    // even if a mirror starts work between the confirmation and this callback.
+    if (!wholeSlideSegmentation.clear()) return
     deleteAllAnnotations()
-  }, [deleteAllAnnotations, resetWholeSlideNuclei, wholeSlideNucleusCount])
+  }, [deleteAllAnnotations, wholeSlideSegmentation])
   const paneDrag = useMinimalPaneDragAndDrop({
     paneId: pane.id,
     onPaneDrop: props.onPaneDrop,
@@ -338,7 +331,7 @@ export function MinimalPane(props: {
     try {
       await exportAnnotations(
         pane.session?.fileName,
-        wholeSlideSegmentation.annotationsForExport(),
+        wholeSlideSegmentation.exportAnnotations(),
       )
     } catch (error) {
       console.error('Unable to export annotations', error)
@@ -516,6 +509,7 @@ export function MinimalPane(props: {
           loading={pane.loading}
           channels={channels}
           smartSegmentation={smartSegmentation}
+          wholeSlideSegmentation={wholeSlideSegmentation}
           metadata={
             pane.session
               ? pane.session.metadata as OmeLikeMetadata

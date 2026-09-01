@@ -42,6 +42,10 @@ const SEND_CHANNELS = new Set([
 
 const INVOKE_CHANNELS = new Set([
   'annotations:save',
+  'annotations:stream-abort',
+  'annotations:stream-append',
+  'annotations:stream-finish',
+  'annotations:stream-start',
   'image:close-slide',
   'image-directory:close',
   'image-directory:open-entry',
@@ -52,6 +56,7 @@ const INVOKE_CHANNELS = new Set([
   'smart-segmentation:import-model',
   'smart-segmentation:list-models',
   'smart-segmentation:remove-model',
+  'smart-segmentation:release-working-memory',
   'smart-segmentation:segment',
   'snapshot:save',
 ])
