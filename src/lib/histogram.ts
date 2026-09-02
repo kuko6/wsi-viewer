@@ -54,15 +54,17 @@ function isAbortError(error: unknown) {
 }
 
 // Walks each channel of the lowest pyramid level once and produces a
-// histogram. Mirrors estimateContrastLimits so the two can be called in
-// parallel without fighting over the same raster fetches (the loader caches
-// the latest level internally).
+// histogram. The domain arguments accept either one shared value or one value
+// per channel so display-ready RGB channels can retain their canonical byte
+// domain inside a wider container. Mirrors estimateContrastLimits so the two
+// can be called in parallel without fighting over the same raster fetches (the
+// loader caches the latest level internally).
 export async function computeHistogramsForChannels(
   lowest: any,
   sizeC: number,
-  domainMax: number,
+  domainMax: number | readonly number[],
   binCount: number = DEFAULT_BIN_COUNT,
-  integerDomain: boolean = true,
+  integerDomain: boolean | readonly boolean[] = true,
   signal?: AbortSignal,
 ): Promise<(ChannelHistogram | null)[]> {
   const out: (ChannelHistogram | null)[] = []
@@ -75,7 +77,20 @@ export async function computeHistogramsForChannels(
       if (signal?.aborted) {
         throw new DOMException('Histogram computation aborted', 'AbortError')
       }
-      out.push(computeHistogram(raster.data, domainMax, binCount, integerDomain))
+      const channelDomainMax =
+        typeof domainMax === 'number' ? domainMax : (domainMax[c] ?? 1)
+      const channelIntegerDomain =
+        typeof integerDomain === 'boolean'
+          ? integerDomain
+          : (integerDomain[c] ?? true)
+      out.push(
+        computeHistogram(
+          raster.data,
+          channelDomainMax,
+          binCount,
+          channelIntegerDomain,
+        ),
+      )
     } catch (e) {
       if (signal?.aborted || isAbortError(e)) throw e
       console.warn(`histogram failed for channel ${c}:`, e)

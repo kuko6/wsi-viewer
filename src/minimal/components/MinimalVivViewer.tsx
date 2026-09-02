@@ -129,6 +129,7 @@ function annotationActionsPosition(
 export function MinimalVivViewer(props: {
   paneId: string
   session: ImageSession | null
+  displayLoader: ImageSession['loader'] | null
   initialViewState: PanZoomViewState | null
   selections: { t: number; c: number; z: number }[]
   colors: [number, number, number][]
@@ -355,7 +356,7 @@ export function MinimalVivViewer(props: {
 
   const hasImage = session !== null
   const layerConfig = {
-    loader: session?.loader ?? BLANK_LOADER,
+    loader: props.displayLoader ?? BLANK_LOADER,
     selections: hasImage ? props.selections : [],
     colors: hasImage ? props.colors : [],
     contrastLimits: hasImage ? props.contrastLimits : [],

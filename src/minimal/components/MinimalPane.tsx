@@ -407,6 +407,7 @@ export function MinimalPane(props: {
         <MinimalVivViewer
           paneId={pane.id}
           session={pane.session}
+          displayLoader={channels.displayLoader}
           initialViewState={pane.initialViewState}
           selections={channels.activeSelections}
           colors={channels.activeColors}

@@ -27,8 +27,9 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 
 - Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
   visible panes (cap worth reconsidering eventually)
-- Channel selection incl. automatic intensity selection (no histogram yet);
-  **max 10** active channels at once (Viv shader limit)
+- Channel selection incl. automatic intensity selection, an interactive sampled
+  histogram editor, and reversible view-only type conversion; **max 10** active
+  channels at once (Viv shader limit)
 - Annotations: all types + editing
 - Smart segmentation (one-click / drag-box, SAM-family sidecar)
 
@@ -38,8 +39,8 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 2. Rework the Python sidecar — too big, not cross-platform (Mac/Linux/Windows).
 3. ~~Update dependencies~~ **done Aug 2026**: Electron 30→43, React 18→19,
    viv 0.22.1 / deck.gl 9.3 / luma.gl 9.3, Vite 8, electron-builder 26.
-4. Histogram features (per-channel histograms exist only in legacy processing;
-   automatic intensity selection has no histogram UI in minimal).
+4. Expanded histogram features (the minimal channel drawer now has one shared
+   sampled contrast editor; full views and exports remain legacy-only).
 5. User settings — notably user-specified channel colors matched via regex on
    channel names, plus personalization of annotation colors/theme.
 6. Extensions idea: non-essential features (e.g. one-click segmentation) could
@@ -200,9 +201,27 @@ MinimalApp
 - `useMinimalChannels.ts` owns state per pane, even when mirrored panes share
   an image session. Automatic contrast work is cached per `ImageSession`, while
   each pane keeps independently editable visibility, colors, and limits.
+- The channel drawer uses one expandable histogram editor for the selected
+  channel rather than repeating plots in every row. Its low/high markers are
+  draggable, with numeric inputs retained for precise changes, and bar heights
+  use logarithmic scaling so a large background peak does not hide the tissue
+  distribution. Raw histograms use the lowest-resolution raster and are cached
+  per `ImageSession`, so mirrors share the sampling work. In a converted display
+  mode the pane instead computes its histogram from the pane-local type wrapper
+  so the plot matches the displayed values. Histogram work does not affect Viv
+  channel slots or tile selection.
+- **Display type** offers 8-bit, 16-bit, and 32-bit float representations. The
+  source representation is labeled in place (for example, `16-bit (source)`),
+  not duplicated as a separate Original option; selecting it unwraps any
+  preview and restores the exact source windows. Selecting another type
+  snapshots the pane's current source-domain contrast windows and maps them
+  into that type's canonical display domain via `buildDisplayTypeLoader`. The
+  `ImageSession` loader remains raw, so mirrors keep independent display modes
+  and Smart/whole-slide segmentation never receives converted pixels.
 - RGB-named channels (`Red`, `Green`, `Blue`) always use the canonical integer
-  range **0–255**. Contrast inputs accept only non-negative safe integers and
-  do not impose an arbitrary upper bound; changing one edge keeps `high > low`.
+  range **0–255**. Contrast inputs accept non-negative finite values (decimals
+  for floating-point displays) and do not impose an arbitrary upper bound;
+  changing one edge keeps `high > low`.
 - Preserve the loaded-slot/visibility split and `MAX_VIV_CHANNELS = 10`.
   Hiding or recoloring a loaded channel must stay a uniform-only update; it
   must not remove its selection and trigger a tile reload. A new channel can
@@ -327,6 +346,12 @@ Morphology ops **stack** (saved ops chain in order, then the
 unsaved Morphology/Threshold previews on top). Downcast bakes the snapshotted
 contrast windows into uint8 and clamps the contrast UI to `[0,255]`;
 toggling off restores `preDowncastLimits`.
+
+The minimal viewer uses `buildDisplayTypeLoader`: its per-pane Channels drawer
+can snapshot the current raw contrast windows and pass a uint8, uint16, or
+float32 wrapper to Viv while the session-owned raw loader remains the source
+for segmentation. Minimal does not inherit the legacy morphology/threshold
+chain.
 
 - **Grayscale** and **Invert background** are independent display-only
   controls. Grayscale restricts channel selection to exactly one channel and
