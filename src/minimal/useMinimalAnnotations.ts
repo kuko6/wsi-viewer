@@ -354,9 +354,9 @@ export function useMinimalAnnotations(session: ImageSession | null) {
       const before = documentStore.getSnapshot().annotations
       move(documentStore)
       const after = documentStore.getSnapshot().annotations
+      const beforeIds = new Set(before.map((annotation) => annotation.id))
       const restored = after.find(
-        (annotation) =>
-          !before.some((previous) => previous.id === annotation.id),
+        (annotation) => !beforeIds.has(annotation.id),
       )
       if (restored) {
         paneDispatch({ type: 'select', session, id: restored.id })

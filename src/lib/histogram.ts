@@ -1,3 +1,5 @@
+import { percentileRange } from './contrast'
+
 // Per-channel intensity histograms. Built from the lowest pyramid level so we
 // pay one tile of work regardless of slide size — same sampling strategy as
 // the auto-contrast estimator. Bins are equal-width over [0, domainMax]; for
@@ -46,6 +48,75 @@ export function computeHistogram(
   return { bins, binCount, domainMax, binWidth, total }
 }
 
+export type ChannelAnalysis = {
+  contrastLimits: [number, number]
+  histogram: ChannelHistogram
+}
+
+type RasterSource = {
+  getRaster: (args: {
+    selection: { t: number; c: number; z: number }
+    signal?: AbortSignal
+  }) => Promise<{ data: ArrayLike<number> }>
+}
+
+export async function analyzeChannel(
+  lowest: unknown,
+  channelIndex: number,
+  domainMax: number,
+  integerDomain: boolean,
+  estimateContrast: boolean,
+  signal?: AbortSignal,
+): Promise<ChannelAnalysis> {
+  if (signal?.aborted) {
+    throw new DOMException('Channel analysis aborted', 'AbortError')
+  }
+  const raster = await (lowest as RasterSource).getRaster({
+    selection: { t: 0, c: channelIndex, z: 0 },
+    signal,
+  })
+  if (signal?.aborted) {
+    throw new DOMException('Channel analysis aborted', 'AbortError')
+  }
+  return {
+    contrastLimits: estimateContrast
+      ? percentileRange(raster.data, 0.01, 0.999)
+      : [0, domainMax],
+    histogram: computeHistogram(
+      raster.data,
+      domainMax,
+      DEFAULT_BIN_COUNT,
+      integerDomain,
+    ),
+  }
+}
+
+export async function computeHistogramForChannel(
+  lowest: unknown,
+  channelIndex: number,
+  domainMax: number,
+  binCount: number = DEFAULT_BIN_COUNT,
+  integerDomain: boolean = true,
+  signal?: AbortSignal,
+): Promise<ChannelHistogram> {
+  if (signal?.aborted) {
+    throw new DOMException('Histogram computation aborted', 'AbortError')
+  }
+  const raster = await (lowest as RasterSource).getRaster({
+    selection: { t: 0, c: channelIndex, z: 0 },
+    signal,
+  })
+  if (signal?.aborted) {
+    throw new DOMException('Histogram computation aborted', 'AbortError')
+  }
+  return computeHistogram(
+    raster.data,
+    domainMax,
+    binCount,
+    integerDomain,
+  )
+}
+
 function isAbortError(error: unknown) {
   return (
     error === '__vivSignalAborted' ||
@@ -60,7 +131,7 @@ function isAbortError(error: unknown) {
 // can be called in parallel without fighting over the same raster fetches (the
 // loader caches the latest level internally).
 export async function computeHistogramsForChannels(
-  lowest: any,
+  lowest: unknown,
   sizeC: number,
   domainMax: number | readonly number[],
   binCount: number = DEFAULT_BIN_COUNT,
@@ -73,10 +144,6 @@ export async function computeHistogramsForChannels(
       throw new DOMException('Histogram computation aborted', 'AbortError')
     }
     try {
-      const raster = await lowest.getRaster({ selection: { t: 0, c, z: 0 }, signal })
-      if (signal?.aborted) {
-        throw new DOMException('Histogram computation aborted', 'AbortError')
-      }
       const channelDomainMax =
         typeof domainMax === 'number' ? domainMax : (domainMax[c] ?? 1)
       const channelIntegerDomain =
@@ -84,11 +151,13 @@ export async function computeHistogramsForChannels(
           ? integerDomain
           : (integerDomain[c] ?? true)
       out.push(
-        computeHistogram(
-          raster.data,
+        await computeHistogramForChannel(
+          lowest,
+          c,
           channelDomainMax,
           binCount,
           channelIntegerDomain,
+          signal,
         ),
       )
     } catch (e) {

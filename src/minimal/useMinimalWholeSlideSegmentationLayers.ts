@@ -31,6 +31,43 @@ type BinaryPointData = {
   }
 }
 
+type ChunkLayerData = {
+  path: BinaryPathData
+  point: BinaryPointData
+}
+
+// Zoom changes only which LOD is visible. Stable data wrappers let deck.gl
+// retain path tessellation and GPU attributes instead of rebuilding every
+// nucleus whenever the camera crosses another pointer frame.
+const layerDataByChunk = new WeakMap<
+  WholeSlideSegmentationChunk,
+  ChunkLayerData
+>()
+
+function layerDataFor(
+  chunk: WholeSlideSegmentationChunk,
+): ChunkLayerData {
+  const existing = layerDataByChunk.get(chunk)
+  if (existing) return existing
+  const data: ChunkLayerData = {
+    path: {
+      length: chunk.instanceCount,
+      startIndices: chunk.pathIndices,
+      attributes: {
+        getPath: { value: chunk.positions, size: 2 },
+      },
+    },
+    point: {
+      length: chunk.instanceCount,
+      attributes: {
+        getPosition: { value: chunk.centroids, size: 2 },
+      },
+    },
+  }
+  layerDataByChunk.set(chunk, data)
+  return data
+}
+
 export function useMinimalWholeSlideSegmentationLayers(args: {
   chunks: readonly WholeSlideSegmentationChunk[]
   zoom: number
@@ -45,23 +82,11 @@ export function useMinimalWholeSlideSegmentationLayers(args: {
       const showOutlines =
         chunk.averageSize * imagePixelsPerScreenPixel >=
         OUTLINE_LOD_THRESHOLD_PX
-      const pathData: BinaryPathData = {
-        length: chunk.instanceCount,
-        startIndices: chunk.pathIndices,
-        attributes: {
-          getPath: { value: chunk.positions, size: 2 },
-        },
-      }
-      const pointData: BinaryPointData = {
-        length: chunk.instanceCount,
-        attributes: {
-          getPosition: { value: chunk.centroids, size: 2 },
-        },
-      }
+      const data = layerDataFor(chunk)
       return [
         new PathLayer({
           id: `minimal-whole-slide-nuclei-path-${chunk.id}-#${DETAIL_VIEW_ID}#`,
-          data: pathData,
+          data: data.path,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           visible: showOutlines,
@@ -74,7 +99,7 @@ export function useMinimalWholeSlideSegmentationLayers(args: {
         }),
         new ScatterplotLayer({
           id: `minimal-whole-slide-nuclei-points-${chunk.id}-#${DETAIL_VIEW_ID}#`,
-          data: pointData,
+          data: data.point,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           visible: !showOutlines,

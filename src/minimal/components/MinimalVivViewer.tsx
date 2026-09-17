@@ -36,7 +36,20 @@ import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteract
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
 import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
 
-const IMAGE_TILE_CACHE_SIZE = 64
+// Retain more nearby tiles and zoom levels for revisits. Each cached tile holds
+// all loaded channels, so increasing this also increases per-pane memory use.
+const IMAGE_TILE_CACHE_SIZE = 128
+// Viv schedules composite image tiles, then fans each request out across every
+// loaded channel. Its default of ten requests can therefore queue forty TIFF
+// reads for a four-channel view against the app's pool of up to eight workers.
+// Keep this stable because deck.gl creates the request scheduler once for the
+// lifetime of the tile layer; a value changed after a channel toggle would not
+// reconfigure the existing scheduler.
+const IMAGE_TILE_REQUEST_LIMIT = 2
+// A brief pause lets deck discard tile requests for intermediate positions
+// during a continuous pan or zoom before they occupy decoder workers. Keep it
+// short enough that refinement still begins promptly when movement stops.
+const IMAGE_TILE_REQUEST_DEBOUNCE_MS = 50
 
 // Normal image close keeps the Viv/deck canvas alive and swaps this tiny
 // source in. Repeatedly destroying the canvas exercises a known luma.gl 9.2
@@ -364,6 +377,8 @@ export function MinimalVivViewer(props: {
     extensions,
     pickable: false,
     maxCacheSize: IMAGE_TILE_CACHE_SIZE,
+    maxRequests: IMAGE_TILE_REQUEST_LIMIT,
+    debounceTime: IMAGE_TILE_REQUEST_DEBOUNCE_MS,
   }
 
   return (

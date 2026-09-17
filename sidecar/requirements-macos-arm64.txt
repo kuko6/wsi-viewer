@@ -1,6 +1,7 @@
 # Build with CPython 3.11.9 on macOS Apple Silicon.
 numpy==2.2.6
-scipy==1.15.3
+# 1.15.3's arm64 PROPACK binary is rejected by macOS 27's Mach-O validation.
+scipy==1.17.1
 scikit-image==0.25.2
 scikit-learn==1.9.0
 torch==2.12.0

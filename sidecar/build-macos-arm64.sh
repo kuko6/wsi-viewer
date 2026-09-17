@@ -56,6 +56,11 @@ else
     -r "${SCRIPT_DIR}/requirements-microsam-runtime-macos-arm64.txt"
 fi
 
+# PyInstaller can bundle native extensions that the host cannot load. Catch
+# SciPy/skimage binary incompatibilities before producing a broken sidecar.
+"${VENV_DIR}/bin/python" -c \
+  'import scipy.sparse.linalg; import skimage.measure; print("Native segmentation imports OK")'
+
 cd "${PROJECT_DIR}"
 "${VENV_DIR}/bin/pyinstaller" \
   --noconfirm \

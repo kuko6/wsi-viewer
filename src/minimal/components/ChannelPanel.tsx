@@ -259,7 +259,10 @@ export function ChannelPanel({
                 className="minimal-channel-contrast-button"
                 aria-pressed={selectedChannelIndex === channel.index}
                 title={`Adjust contrast (${contrast[0].toLocaleString()}–${contrast[1].toLocaleString()})`}
-                onClick={() => setSelectedChannelIndex(channel.index)}
+                onClick={() => {
+                  controls.requestChannelAnalysis(channel.index)
+                  setSelectedChannelIndex(channel.index)
+                }}
               >
                 <span>Contrast</span>
                 <span>

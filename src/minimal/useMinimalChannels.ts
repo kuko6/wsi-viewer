@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_VIV_CHANNELS } from '../constants'
 import { COLOR_PALETTE, NAMED_CHANNEL_COLORS, hexToRgb } from '../lib/color'
-import { estimateContrastLimits, getDomainMax } from '../lib/contrast'
+import { getDomainMax } from '../lib/contrast'
 import {
   buildDisplayTypeLoader,
   displayPixelTypeDomainMax,
@@ -9,7 +9,9 @@ import {
   type DowncastWindow,
 } from '../lib/downcast'
 import {
-  computeHistogramsForChannels,
+  analyzeChannel,
+  computeHistogramForChannel,
+  type ChannelAnalysis,
   type ChannelHistogram,
 } from '../lib/histogram'
 import type { OmeLikeMetadata } from '../lib/imageLoaders/types'
@@ -26,13 +28,9 @@ type DisplayConversionState = {
   sourceContrastLimits: ContrastWindow[]
 }
 
-const automaticLimitsBySession = new WeakMap<
+const analysesBySession = new WeakMap<
   ImageSession,
-  Promise<ContrastWindow[]>
->()
-const histogramsBySession = new WeakMap<
-  ImageSession,
-  Promise<(ChannelHistogram | null)[]>
+  Map<number, Promise<ChannelAnalysis>>
 >()
 
 export type MinimalChannel = {
@@ -63,6 +61,7 @@ export type MinimalChannelControls = {
     value: number,
   ) => void
   resetChannelContrast: (index: number) => void
+  requestChannelAnalysis: (index: number) => void
   setDisplayType: (type: MinimalDisplayType) => void
 }
 
@@ -118,53 +117,36 @@ function integerWindow(window: ContrastWindow): ContrastWindow {
   return [low, high]
 }
 
-function automaticLimitsForSession(
-  session: ImageSession,
-  sizeC: number,
-  domainMax: number,
-): Promise<ContrastWindow[]> {
-  const existing = automaticLimitsBySession.get(session)
-  if (existing) return existing
-  const pending = estimateContrastLimits(
-    session.loader[session.loader.length - 1],
-    sizeC,
-    domainMax,
-    session.analysis.signal,
-  )
-  automaticLimitsBySession.set(session, pending)
-  return pending
-}
-
-function histogramsForSession(
+function analysisForSession(
   session: ImageSession,
   metadata: OmeLikeMetadata,
-  sizeC: number,
+  channelIndex: number,
   domainMax: number,
-): Promise<(ChannelHistogram | null)[]> {
-  const existing = histogramsBySession.get(session)
+): Promise<ChannelAnalysis> {
+  let analyses = analysesBySession.get(session)
+  if (!analyses) {
+    analyses = new Map()
+    analysesBySession.set(session, analyses)
+  }
+  const existing = analyses.get(channelIndex)
   if (existing) return existing
   const pixelType = (metadata.Pixels?.Type ?? 'uint16').toLowerCase()
-  const sourceIsInteger = ![
-    'float',
-    'double',
-    'float32',
-    'float64',
-  ].includes(pixelType)
-  const domainMaxima = Array.from({ length: sizeC }, (_, index) =>
-    isRgbChannel(metadata, index) ? 255 : domainMax,
-  )
-  const integerDomains = Array.from({ length: sizeC }, (_, index) =>
-    isRgbChannel(metadata, index) ? true : sourceIsInteger,
-  )
-  const pending = computeHistogramsForChannels(
+  const rgb = isRgbChannel(metadata, channelIndex)
+  const integerDomain =
+    rgb || !['float', 'double', 'float32', 'float64'].includes(pixelType)
+  const pending = analyzeChannel(
     session.loader[session.loader.length - 1],
-    sizeC,
-    domainMaxima,
-    256,
-    integerDomains,
+    channelIndex,
+    rgb ? 255 : domainMax,
+    integerDomain,
+    !rgb,
     session.analysis.signal,
-  )
-  histogramsBySession.set(session, pending)
+  ).catch((error) => {
+    // Failed work remains retryable; successful work is shared by mirrors.
+    analyses?.delete(channelIndex)
+    throw error
+  })
+  analyses.set(channelIndex, pending)
   return pending
 }
 
@@ -175,11 +157,13 @@ export function useMinimalChannels(
   const [colors, setColors] = useState<Rgb[]>([])
   const [contrastLimits, setContrastLimits] = useState<ContrastWindow[]>([])
   const [automaticLimits, setAutomaticLimits] = useState<
-    ContrastWindow[] | null
+    (ContrastWindow | null)[] | null
   >(null)
   const [histograms, setHistograms] = useState<
     (ChannelHistogram | null)[] | null
   >(null)
+  const [requestedAnalysisChannels, setRequestedAnalysisChannels] =
+    useState<ReadonlySet<number>>(() => new Set())
   const [displayConversionState, setDisplayConversionState] =
     useState<DisplayConversionState | null>(null)
   const [channelsVisible, setChannelsVisible] = useState<boolean[]>([])
@@ -208,6 +192,22 @@ export function useMinimalChannels(
   const displayMinimumStep = displayIsInteger ? 1 : 0.000001
   displayConversionRef.current = displayConversionEnabled
 
+  const requestChannelAnalysis = useCallback((index: number) => {
+    setRequestedAnalysisChannels((current) => {
+      if (current.has(index)) return current
+      const next = new Set(current)
+      next.add(index)
+      return next
+    })
+  }, [])
+
+  const analysisChannels = useMemo(
+    () => Array.from(
+      new Set([...loadedChannels, ...requestedAnalysisChannels]),
+    ),
+    [loadedChannels, requestedAnalysisChannels],
+  )
+
   const displayLoader = useMemo(() => {
     if (!session) return null
     if (!displayConversionEnabled || !displayConversionState) {
@@ -232,6 +232,7 @@ export function useMinimalChannels(
       displayConversionRef.current = false
       setChannelsVisible([])
       setLoadedChannels([])
+      setRequestedAnalysisChannels(new Set())
       return
     }
 
@@ -266,102 +267,141 @@ export function useMinimalChannels(
     setSelections(nextSelections)
     setColors(nextColors)
     setContrastLimits(fallbackLimits)
-    setAutomaticLimits(null)
-    setHistograms(null)
+    setAutomaticLimits(
+      isRgb ? fallbackLimits : Array.from({ length: sizeC }, () => null),
+    )
+    setHistograms(Array.from({ length: sizeC }, () => null))
     setDisplayConversionState(null)
     displayConversionRef.current = false
     setChannelsVisible(
       Array.from({ length: sizeC }, (_, index) => isRgb || index === 0),
     )
     setLoadedChannels(initiallyLoaded)
-
-    let cancelled = false
-    if (isRgb) {
-      // There is nothing useful to estimate for a display-ready RGB image:
-      // every component uses the full byte range by definition.
-      setAutomaticLimits(fallbackLimits)
-    } else {
-      automaticLimitsForSession(session, sizeC, domainMax)
-        .then((automatic) => {
-          if (cancelled) return
-          // RGB display channels are byte-valued even when their container
-          // metadata reports a wider source type. Auto-contrast must not turn
-          // their canonical 0-255 window into an arbitrary percentile range.
-          const applied = automatic.map((limit, index) =>
-            isRgbChannel(nextMetadata, index)
-              ? fallbackLimits[index]
-              : integerWindow(limit),
-          )
-          setAutomaticLimits(applied)
-          if (displayConversionRef.current) return
-          setContrastLimits((current) =>
-            applied.map((limit, index) =>
-              // Contrast estimation can finish after the user has already
-              // adjusted a channel. Initialize only untouched channels while
-              // retaining every estimate above so Reset can still restore it.
-              manuallyEditedContrastRef.current.has(index)
-                ? current[index] ?? fallbackLimits[index]
-                : limit,
-            ),
-          )
-        })
-        .catch((error) => {
-          if (!cancelled && !session.analysis.signal.aborted) {
-            console.warn('Unable to estimate channel contrast:', error)
-          }
-        })
-    }
-
-    return () => {
-      cancelled = true
-    }
+    setRequestedAnalysisChannels(new Set(initiallyLoaded))
   }, [domainMax, session])
 
+  // Analyze only loaded or explicitly inspected channels. Contrast and
+  // histogram share one low-resolution raster read; mirrors share successful
+  // source analysis through the ImageSession cache. Converted display work is
+  // pane-local and aborts immediately when its mode or requested set changes.
   useEffect(() => {
-    if (!session || !displayLoader) {
-      setHistograms(null)
-      return
-    }
+    if (!session || !displayLoader) return
     const nextMetadata = metadataFor(session)
     const sizeC = channelCount(nextMetadata)
-    setHistograms(null)
+    const sourcePixelType = (
+      nextMetadata.Pixels?.Type ?? 'uint16'
+    ).toLowerCase()
+    const sourceIsInteger = ![
+      'float',
+      'double',
+      'float32',
+      'float64',
+    ].includes(sourcePixelType)
+    const channelsToAnalyze = analysisChannels.filter(
+      (index) => index >= 0 && index < sizeC,
+    )
+    const controller = displayConversionEnabled
+      ? new AbortController()
+      : null
     let cancelled = false
-    const pending = displayConversionEnabled
-      ? computeHistogramsForChannels(
-          displayLoader[displayLoader.length - 1],
-          sizeC,
-          displayDomainMax,
-          256,
-          displayIsInteger,
-          session.analysis.signal,
-        )
-      : histogramsForSession(
-          session,
-          nextMetadata,
-          sizeC,
-          domainMax,
-        )
-    pending
-      .then((nextHistograms) => {
-        if (!cancelled) setHistograms(nextHistograms)
-      })
-      .catch((error) => {
-        if (!cancelled && !session.analysis.signal.aborted) {
-          console.warn('Unable to compute channel histograms:', error)
-          setHistograms(Array.from({ length: sizeC }, () => null))
+
+    const run = async () => {
+      for (const index of channelsToAnalyze) {
+        if (cancelled) return
+        try {
+          if (displayConversionEnabled) {
+            const histogram = await computeHistogramForChannel(
+              displayLoader[displayLoader.length - 1],
+              index,
+              displayDomainMax,
+              256,
+              displayIsInteger,
+              controller?.signal,
+            )
+            if (cancelled) return
+            setHistograms((current) => {
+              const next = current
+                ? [...current]
+                : Array.from({ length: sizeC }, () => null)
+              next[index] = histogram
+              return next
+            })
+            continue
+          }
+
+          const analysis = await analysisForSession(
+            session,
+            nextMetadata,
+            index,
+            domainMax,
+          )
+          if (cancelled) return
+          const rgb = isRgbChannel(nextMetadata, index)
+          const limit = rgb
+            ? [0, 255] as ContrastWindow
+            : sourceIsInteger
+              ? integerWindow(analysis.contrastLimits)
+              : analysis.contrastLimits
+          setAutomaticLimits((current) => {
+            const next = current
+              ? [...current]
+              : Array.from({ length: sizeC }, () => null)
+            next[index] = limit
+            return next
+          })
+          setHistograms((current) => {
+            const next = current
+              ? [...current]
+              : Array.from({ length: sizeC }, () => null)
+            next[index] = analysis.histogram
+            return next
+          })
+          if (
+            !displayConversionRef.current &&
+            !manuallyEditedContrastRef.current.has(index)
+          ) {
+            setContrastLimits((current) => {
+              const next = [...current]
+              next[index] = limit
+              return next
+            })
+          }
+        } catch (error) {
+          if (
+            !cancelled &&
+            !controller?.signal.aborted &&
+            !session.analysis.signal.aborted
+          ) {
+            console.warn(`Unable to analyze channel ${index}:`, error)
+          }
         }
-      })
+      }
+    }
+    void run()
     return () => {
       cancelled = true
+      controller?.abort()
     }
   }, [
+    analysisChannels,
+    displayConversionEnabled,
     displayDomainMax,
     displayIsInteger,
     displayLoader,
     domainMax,
-    displayConversionEnabled,
     session,
   ])
+
+  useEffect(() => {
+    setHistograms(
+      session
+        ? Array.from(
+            { length: channelCount(metadataFor(session)) },
+            () => null,
+          )
+        : null,
+    )
+  }, [displayLoader, session])
 
   const channels = useMemo<MinimalChannel[]>(() => {
     if (!metadata) return []
@@ -385,6 +425,7 @@ export function useMinimalChannels(
   const toggleChannel = useCallback((index: number) => {
     const visible = visibleRef.current
     const loaded = loadedRef.current
+    if (!visible[index]) requestChannelAnalysis(index)
     if (visible[index]) {
       setChannelsVisible((current) => {
         const next = [...current]
@@ -421,7 +462,7 @@ export function useMinimalChannels(
       next[index] = true
       return next
     })
-  }, [])
+  }, [requestChannelAnalysis])
 
   const setChannelColor = useCallback((index: number, hex: string) => {
     setColors((current) => {
@@ -455,6 +496,7 @@ export function useMinimalChannels(
     (index: number) => {
       // A reset opts the channel back into automatic initialization if its
       // estimate is still pending.
+      requestChannelAnalysis(index)
       manuallyEditedContrastRef.current.delete(index)
       setContrastLimits((current) => {
         const next = [...current]
@@ -478,6 +520,7 @@ export function useMinimalChannels(
       displayConversionEnabled,
       displayDomainMax,
       domainMax,
+      requestChannelAnalysis,
       session,
     ],
   )
@@ -557,6 +600,7 @@ export function useMinimalChannels(
     setChannelColor,
     setChannelContrast,
     resetChannelContrast,
+    requestChannelAnalysis,
     setDisplayType,
   }
 }
