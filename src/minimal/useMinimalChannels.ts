@@ -577,6 +577,8 @@ export function useMinimalChannels(
     [contrastLimits, loadedSlots],
   )
   const activeVisible = useMemo(
+    // Show real pixels with the current window while auto-contrast finishes.
+    // ReadyColorPaletteExtension suppresses missing per-tile channel data.
     () => loadedSlots.map((index) => channelsVisible[index] ?? false),
     [channelsVisible, loadedSlots],
   )

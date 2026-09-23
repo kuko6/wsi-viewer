@@ -8,7 +8,6 @@ import {
 import { IconTrash } from '@tabler/icons-react'
 import { OrthographicViewport } from 'deck.gl'
 import {
-  ColorPaletteExtension,
   DETAIL_VIEW_ID,
   VivViewer,
   getDefaultInitialViewState,
@@ -35,6 +34,7 @@ import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
 import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
+import { ReadyColorPaletteExtension } from '../ReadyColorPaletteExtension'
 
 // Retain more nearby tiles and zoom levels for revisits. Each cached tile holds
 // all loaded channels, so increasing this also increases per-pane memory use.
@@ -195,7 +195,7 @@ export function MinimalVivViewer(props: {
   const onViewStateChangeRef = useRef(props.onViewStateChange)
   onViewStateChangeRef.current = props.onViewStateChange
   const { registerViewportController } = props
-  const extensions = useMemo(() => [new ColorPaletteExtension()], [])
+  const extensions = useMemo(() => [new ReadyColorPaletteExtension()], [])
   // The Viv/deck boundary stays untyped; the pool's internal contract is the
   // narrow PanZoomViewState, so cast once where deck hands us its view state.
   const applyViewState = useCallback((nextViewState: PanZoomViewState) => {
