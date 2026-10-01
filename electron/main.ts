@@ -16,6 +16,7 @@ import { Readable } from "node:stream";
 import { fromFile } from "geotiff";
 import {
   disposeSmartSegmentation,
+  prepareSmartSegmentation,
   registerSmartSegmentationIpc,
 } from "./smartSegmentation";
 import {
@@ -1151,6 +1152,12 @@ function createWindow() {
   });
   win.on("closed", () => {
     releaseLocalResourcesForOwner(rendererId);
+  });
+
+  win.webContents.once("did-finish-load", () => {
+    // Let the renderer open immediately; model imports/loading run in the
+    // persistent sidecar without awaiting them on the window startup path.
+    void prepareSmartSegmentation();
   });
 
   if (VITE_DEV_SERVER_URL) {

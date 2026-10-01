@@ -5,6 +5,7 @@ import {
   importSmartSegmentationModel,
   listSmartSegmentationModels,
   removeSmartSegmentationModel,
+  resolveCachedDefaultSmartSegmentationModel,
   resolveSmartSegmentationModel,
   type SmartSegmentationModelStatus,
 } from './smartSegmentationModels'
@@ -48,6 +49,9 @@ const DTYPE_BYTES: Record<SmartSegmentationDtype, number> = {
 
 const sidecar = new SmartSegmentationSidecar()
 let queue: Promise<void> = Promise.resolve()
+let preparationPromise: Promise<void> | null = null
+let modelRequested = false
+let shuttingDown = false
 
 function sendStatus(
   sender: WebContents,
@@ -190,6 +194,35 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
+export function prepareSmartSegmentation(): Promise<void> {
+  if (preparationPromise) return preparationPromise
+  if (shuttingDown || modelRequested) return Promise.resolve()
+  // Share the request queue and persistent worker: an early click waits for
+  // this startup instead of spawning a second process or overlapping model use.
+  preparationPromise = enqueue(async () => {
+    if (shuttingDown || modelRequested) return
+    const started = performance.now()
+    const model = await resolveCachedDefaultSmartSegmentationModel()
+    // Verification is asynchronous; a click or quit may have arrived meanwhile.
+    if (!model || shuttingDown || modelRequested) return
+    const ready = await sidecar.start(model)
+    console.info('[smart-segmentation] background preparation ready', {
+      device: ready.device,
+      model: ready.model,
+      startupMs: performance.now() - started,
+      modelLoadMs: ready.modelLoadMs,
+      automaticMethod: ready.automaticMethod,
+    })
+  }).catch((error: unknown) => {
+    // Preparation is best-effort. Normal use retains its consent/download path
+    // and can retry a worker that failed during startup.
+    if (!shuttingDown) {
+      console.warn('[smart-segmentation] background preparation failed', error)
+    }
+  })
+  return preparationPromise
+}
+
 export function registerSmartSegmentationIpc() {
   ipcMain.removeHandler('smart-segmentation:list-models')
   ipcMain.removeHandler('smart-segmentation:hardware')
@@ -245,6 +278,7 @@ export function registerSmartSegmentationIpc() {
   ipcMain.handle(
     'smart-segmentation:segment',
     (event, request: SmartSegmentationRequest) => {
+      modelRequested = true
       sendStatus(event.sender, request.requestId, {
         stage: 'queued',
         message: 'Queued for smart segmentation...',
@@ -293,5 +327,6 @@ export function registerSmartSegmentationIpc() {
 }
 
 export function disposeSmartSegmentation() {
+  shuttingDown = true
   sidecar.dispose()
 }

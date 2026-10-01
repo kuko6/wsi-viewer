@@ -192,6 +192,7 @@ const MODEL_TOOL_TIMEOUT_MS = 2 * 60 * 1000
 const BYTES_PER_GIB = 1024 ** 3
 
 const verifiedCustomModels = new Set<string>()
+const verifiedBuiltInArtifacts = new Map<string, string>()
 const defaultModel = BUILT_IN_MODELS[0]
 
 function getGpuFeatureStatus(): Record<string, string> {
@@ -841,22 +842,45 @@ async function writeModelManifest(
   )
 }
 
+async function modelFileFingerprint(filePath: string): Promise<string | null> {
+  try {
+    const info = await stat(filePath, { bigint: true })
+    if (!info.isFile()) return null
+    // Include identity and change time so replacing a file or restoring its
+    // modification time still invalidates the session's successful checksum.
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+  } catch {
+    return null
+  }
+}
+
 async function validateCachedArtifact(
-  sender: WebContents,
-  requestId: string,
   artifact: BuiltInModelArtifact,
-  reportStatus: ReportModelStatus,
+  reportStatus?: (status: SmartSegmentationModelStatus) => void,
+  { repairManifest = true }: { repairManifest?: boolean } = {},
 ): Promise<boolean> {
   const paths = builtInArtifactPaths(artifact)
-  if (!(await fileExists(paths.file))) return false
-  reportStatus(sender, requestId, {
+  const fingerprint = await modelFileFingerprint(paths.file)
+  if (fingerprint === null) {
+    verifiedBuiltInArtifacts.delete(paths.file)
+    return false
+  }
+  if (verifiedBuiltInArtifacts.get(paths.file) === fingerprint) return true
+  verifiedBuiltInArtifacts.delete(paths.file)
+  reportStatus?.({
     stage: 'verifying-model',
     message: `Verifying cached ${artifact.name}...`,
   })
   const manifest = await readModelManifest(artifact, paths.manifest)
   if (manifest && (await sha256File(paths.file)) === manifest.sha256) {
+    // Keep the pre-verification fingerprint: a change during hashing must not
+    // be remembered as verified under the changed file's metadata.
+    verifiedBuiltInArtifacts.set(paths.file, fingerprint)
     return true
   }
+  // Background preparation only reads an already-verified installation.
+  // Leave repairs, removal of invalid files, and download consent to use-time.
+  if (!repairManifest) return false
   try {
     await verifyOfficialModelHash(paths.file, artifact.officialXxh128)
     await writeModelManifest(
@@ -864,6 +888,7 @@ async function validateCachedArtifact(
       paths.manifest,
       await sha256File(paths.file),
     )
+    verifiedBuiltInArtifacts.set(paths.file, fingerprint)
     return true
   } catch {
     await unlinkIfPresent(paths.file)
@@ -926,10 +951,8 @@ async function ensureBuiltInModel(
   for (const artifact of artifacts) {
     if (
       !(await validateCachedArtifact(
-        sender,
-        requestId,
         artifact,
-        reportStatus,
+        (status) => reportStatus(sender, requestId, status),
       ))
     ) {
       missing.push(artifact)
@@ -959,6 +982,13 @@ async function ensureBuiltInModel(
     )
   }
 
+  return resolveBuiltInModelPaths(model, artifacts)
+}
+
+function resolveBuiltInModelPaths(
+  model: BuiltInSmartSegmentationModel,
+  artifacts: BuiltInModelArtifact[],
+): ResolvedSmartSegmentationModel {
   const encoder = artifacts.find((artifact) => artifact.role === 'encoder')
   const decoder = artifacts.find((artifact) => artifact.role === 'decoder')
   if (!encoder) {
@@ -974,6 +1004,21 @@ async function ensureBuiltInModel(
       : undefined,
     allowUnsafeCheckpoint: true,
   }
+}
+
+export async function resolveCachedDefaultSmartSegmentationModel(): Promise<
+  ResolvedSmartSegmentationModel | null
+> {
+  if (!(await fileExists(smartSegmentationSidecarPath()))) return null
+  const artifacts = builtInModelArtifacts(defaultModel)
+  for (const artifact of artifacts) {
+    if (
+      !(await validateCachedArtifact(artifact, undefined, { repairManifest: false }))
+    ) {
+      return null
+    }
+  }
+  return resolveBuiltInModelPaths(defaultModel, artifacts)
 }
 
 export async function resolveSmartSegmentationModel(

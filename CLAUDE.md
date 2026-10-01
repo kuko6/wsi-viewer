@@ -448,6 +448,13 @@ are intentionally omitted because the editor supports one exterior ring.
   `electron/smartSegmentationSidecar.ts`.
 - A valid cached model skips both consent and download. Cancel/failure remains
   retryable from the Smart Segment controls.
+- After the first renderer load, Electron prepares the cached default model
+  and automatic decoder in the background using the existing sidecar and
+  request queue. Startup never downloads weights or opens consent dialogs;
+  missing or invalid caches stay on the normal first-use path. An early click
+  shares preparation, and quitting prevents pending preparation from spawning
+  a worker. Successful built-in checksums are cached for the app session and
+  invalidated when the model file's identity, size, or timestamps change.
 - The Smart Segment controls expose a model library. **Add checkpoint...**
   opens a native file picker for `.pt`/`.pth` files. Electron asks the sidecar
   to inspect the checkpoint architecture before accepting it, copies accepted
