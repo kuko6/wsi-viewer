@@ -1314,11 +1314,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-annotation-list-heading {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 14px 14px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.085);
 }
@@ -1328,7 +1327,13 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-annotation-list-heading-copy {
-  flex: 1;
+  width: 100%;
+}
+
+.minimal-annotation-list-heading-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .minimal-annotation-list-heading h2 {
@@ -1574,6 +1579,61 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: 4px;
 }
 
+.minimal-annotation-selection-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 5px;
+  margin: 6px 8px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255, 235, 0, 0.25);
+  border-radius: 6px;
+  background: rgba(255, 235, 0, 0.06);
+  font-size: 0.68rem;
+}
+
+.minimal-annotation-selection-details strong {
+  color: #fff1a6;
+  overflow-wrap: anywhere;
+}
+
+.minimal-annotation-selection-details span,
+.minimal-annotation-selection-details dt {
+  color: var(--minimal-muted);
+}
+
+.minimal-annotation-selection-details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 4px;
+  margin: 4px 0 0;
+}
+
+.minimal-annotation-selection-details dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 35%);
+  min-width: 0;
+  gap: 12px;
+}
+
+.minimal-annotation-selection-details dt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-annotation-selection-details dd {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .minimal-annotation-collection-toggle,
 .minimal-annotation-collection-summary,
 .minimal-annotation-collection-visibility {
@@ -1672,6 +1732,38 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--minimal-muted);
   font-size: 0.63rem;
   line-height: 1.35;
+}
+
+.minimal-imported-mode {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0 8px 6px;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.minimal-imported-mode button {
+  min-width: 0;
+  min-height: 27px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--minimal-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.minimal-imported-mode button:hover {
+  color: #fff;
+}
+
+.minimal-imported-mode button[aria-pressed="true"] {
+  color: #dff6ff;
+  background: rgb(var(--minimal-accent-rgb) / 0.18);
 }
 
 .minimal-whole-slide-progress {
@@ -1777,6 +1869,27 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   margin: 0;
   padding: 4px 8px 8px;
   list-style: none;
+}
+
+.minimal-annotation-virtual-scroller {
+  height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.minimal-annotation-virtual-scroller .minimal-annotation-list-rows {
+  padding: 0 8px;
+}
+
+.minimal-annotation-virtual-scroller .minimal-annotation-list-rows li:not(.virtual-spacer) {
+  height: 34px;
+}
+
+.minimal-annotation-virtual-scroller .minimal-annotation-list-rows li.virtual-spacer {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 .minimal-annotation-list-rows li {

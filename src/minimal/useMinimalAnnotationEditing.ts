@@ -116,6 +116,7 @@ function snapshotAnnotationGeometry(
       (point) => [point[0], point[1]] as AnnotationPoint,
     ),
     quantification: annotation.quantification,
+    sourceProperties: annotation.sourceProperties,
   }
 }
 

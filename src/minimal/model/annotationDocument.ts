@@ -3,8 +3,10 @@ import type {
   AnnotationTool,
   ImageAnnotation,
   SmartSegmentationProvenance,
+  SegmentationProperties,
 } from '../../types'
 import type { ImageSession } from './imageSession'
+import { importedSegmentationPairKey } from '../lib/importedSegmentationAnnotations'
 
 const MAX_UNDO_HISTORY = 100
 const COLOR_EDIT_COALESCE_MS = 1000
@@ -12,7 +14,7 @@ const ANNOTATION_COLOR: [number, number, number] = [142, 226, 250]
 
 export type AnnotationGeometrySnapshot = Pick<
   ImageAnnotation,
-  'points' | 'quantification'
+  'points' | 'quantification' | 'sourceProperties'
 >
 
 export type CreateAnnotationOptions = {
@@ -21,6 +23,8 @@ export type CreateAnnotationOptions = {
   namePrefix?: string
   collectionId?: string
   smartSegmentation?: SmartSegmentationProvenance
+  color?: [number, number, number]
+  sourceProperties?: SegmentationProperties
 }
 
 type AnnotationDocumentState = {
@@ -155,10 +159,11 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
     collectionId: options?.collectionId,
     tool,
     points: points.map((point) => [point[0], point[1]]),
-    color: ANNOTATION_COLOR,
+    color: options?.color ?? ANNOTATION_COLOR,
     createdAt: Date.now(),
     quantification: { status: 'pending', visibleChannels: [] },
     smartSegmentation: options?.smartSegmentation,
+    sourceProperties: options?.sourceProperties,
   })
 
   const store: AnnotationDocumentStore = {
@@ -235,9 +240,19 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
     deleteAnnotations: (ids) => {
       if (ids.length === 0) return
       const deletedIds = new Set(ids)
-      const annotations = state.annotations.filter(
-        (annotation) => !deletedIds.has(annotation.id),
-      )
+      const pairedKeys = new Set<string>()
+      for (const annotation of state.annotations) {
+        if (!deletedIds.has(annotation.id)) continue
+        const pairKey = importedSegmentationPairKey(annotation)
+        if (pairKey) pairedKeys.add(pairKey)
+      }
+      const annotations = pairedKeys.size === 0
+        ? state.annotations.filter((annotation) => !deletedIds.has(annotation.id))
+        : state.annotations.filter(
+            (annotation) =>
+              !deletedIds.has(annotation.id) &&
+              !pairedKeys.has(importedSegmentationPairKey(annotation) ?? ''),
+          )
       if (annotations.length === state.annotations.length) return
       commitState(
         annotations,
@@ -344,6 +359,13 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
         annotations: mapAnnotation(id, (candidate) => ({
           ...candidate,
           points: points.map((point) => [point[0], point[1]]),
+          sourceProperties: candidate.sourceProperties
+            ? {
+                ...candidate.sourceProperties,
+                measurements: undefined,
+                measurementSource: undefined,
+              }
+            : undefined,
           // Geometry-dependent measurements are invalid while reshaping.
           quantification: {
             status: 'pending' as const,
@@ -365,6 +387,7 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
           ...candidate,
           points: geometry.points,
           quantification: geometry.quantification,
+          sourceProperties: geometry.sourceProperties,
         })),
         lastColorEdit: null,
       }
@@ -386,6 +409,7 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
             ...candidate,
             points: previous.points,
             quantification: previous.quantification,
+            sourceProperties: previous.sourceProperties,
           })),
           lastColorEdit: null,
         }
@@ -396,6 +420,7 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
         ...candidate,
         points: previous.points,
         quantification: previous.quantification,
+        sourceProperties: previous.sourceProperties,
       }))
       commitState(state.annotations, {
         history: boundedHistory([...state.history, previousAnnotations]),

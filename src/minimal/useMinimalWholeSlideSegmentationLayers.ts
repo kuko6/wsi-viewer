@@ -36,9 +36,9 @@ type ChunkLayerData = {
   point: BinaryPointData
 }
 
-// Zoom changes only which LOD is visible. Stable data wrappers let deck.gl
-// retain path tessellation and GPU attributes instead of rebuilding every
-// nucleus whenever the camera crosses another pointer frame.
+// Zoom and navigation change only which LOD is visible. Stable data wrappers
+// let deck.gl retain path tessellation and GPU attributes instead of
+// rebuilding every nucleus whenever the camera moves.
 const layerDataByChunk = new WeakMap<
   WholeSlideSegmentationChunk,
   ChunkLayerData
@@ -71,15 +71,17 @@ function layerDataFor(
 export function useMinimalWholeSlideSegmentationLayers(args: {
   chunks: readonly WholeSlideSegmentationChunk[]
   zoom: number
+  isNavigating: boolean
   hasImage: boolean
   visible: boolean
 }): Layer[] {
-  const { chunks, hasImage, visible, zoom } = args
+  const { chunks, hasImage, isNavigating, visible, zoom } = args
   return useMemo(() => {
     if (!hasImage || !visible || chunks.length === 0) return []
     const imagePixelsPerScreenPixel = Math.pow(2, zoom)
     return chunks.flatMap((chunk) => {
       const showOutlines =
+        !isNavigating &&
         chunk.averageSize * imagePixelsPerScreenPixel >=
         OUTLINE_LOD_THRESHOLD_PX
       const data = layerDataFor(chunk)
@@ -113,5 +115,5 @@ export function useMinimalWholeSlideSegmentationLayers(args: {
         }),
       ]
     })
-  }, [chunks, hasImage, visible, zoom])
+  }, [chunks, hasImage, isNavigating, visible, zoom])
 }

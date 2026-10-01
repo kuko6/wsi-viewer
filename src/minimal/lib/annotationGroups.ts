@@ -3,13 +3,14 @@ import {
   type ImageAnnotation,
   type SmartSegmentationMode,
 } from '../../types'
+import { importedCollectionLabel, importedSegmentationGroupKey } from './importedSegmentationAnnotations'
 
 export const MANUAL_ANNOTATION_GROUP_KEY = 'manual'
 
 export type AnnotationDisplayGroup = {
   key: string
   label: string
-  kind: 'smart' | 'manual'
+  kind: 'smart' | 'manual' | 'imported'
   mode?: SmartSegmentationMode
   channelIndex?: number
   annotations: ImageAnnotation[]
@@ -21,6 +22,8 @@ export function annotationDisplayGroupKey(
   if (annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) {
     return WHOLE_SLIDE_NUCLEI_COLLECTION_ID
   }
+  const importedKey = importedSegmentationGroupKey(annotation.collectionId)
+  if (importedKey) return importedKey
   const provenance = annotation.smartSegmentation
   return provenance
     ? `smart:${provenance.mode}:${provenance.channelIndex}`
@@ -40,9 +43,17 @@ export function groupDisplayAnnotations(
       continue
     }
     const provenance = annotation.smartSegmentation
+    const importedLabel = importedCollectionLabel(key)
     groups.set(
       key,
-      provenance
+      importedLabel
+        ? {
+            key,
+            label: importedLabel,
+            kind: 'imported',
+            annotations: [annotation],
+          }
+        : provenance
         ? {
             key,
             label:
@@ -63,6 +74,7 @@ export function groupDisplayAnnotations(
   }
 
   const rank = (group: AnnotationDisplayGroup) => {
+    if (group.kind === 'imported') return 1
     if (group.kind === 'manual') return 2
     return group.mode === 'nucleus' ? 0 : 1
   }

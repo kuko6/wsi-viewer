@@ -4,6 +4,8 @@ import {
   type WholeSlideNucleusSegmentationPlan,
 } from '../lib/smartSegmentationExecution'
 import type { ImageAnnotation } from '../types'
+import type { Feature, Geometry } from 'geojson'
+import type { SegmentationProperties } from '../types'
 import type { ImageSession } from './model/imageSession'
 import {
   cancelWholeSlideSegmentation,
@@ -34,8 +36,10 @@ export type MinimalWholeSlideSegmentationController = {
   materializeInstance: (
     chunkId: string,
     instanceIndex: number,
+    expectedOrdinal?: number,
   ) => WholeSlideMaterializedNucleus | null
   exportAnnotations: () => Iterable<ImageAnnotation>
+  importAnnotations: (features: Feature<Geometry, SegmentationProperties>[]) => number
 }
 
 export function useMinimalWholeSlideSegmentation(
@@ -91,12 +95,17 @@ export function useMinimalWholeSlideSegmentation(
     [store],
   )
   const materializeInstance = useCallback(
-    (chunkId: string, instanceIndex: number) =>
-      store.materializeInstance(chunkId, instanceIndex),
+    (chunkId: string, instanceIndex: number, expectedOrdinal?: number) =>
+      store.materializeInstance(chunkId, instanceIndex, expectedOrdinal),
     [store],
   )
   const exportAnnotations = useCallback(
     () => store.exportAnnotations(),
+    [store],
+  )
+  const importAnnotations = useCallback(
+    (features: Feature<Geometry, SegmentationProperties>[]) =>
+      store.importAnnotations(features),
     [store],
   )
 
@@ -117,5 +126,6 @@ export function useMinimalWholeSlideSegmentation(
     setVisible,
     materializeInstance,
     exportAnnotations,
+    importAnnotations,
   }
 }

@@ -19,7 +19,9 @@ import type {
   MinimalPaneActions,
 } from "../../types";
 import type { OmeLikeMetadata } from "../../lib/imageLoaders/types";
+import type { ImportedSegmentationDisplayMode } from "../lib/importedSegmentationAnnotations";
 import { AnnotationListPanel } from "./AnnotationListPanel";
+import type { ImageSession } from "../model/imageSession";
 import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
 import { MinimalPaneOptions } from "./MinimalPaneOptions";
@@ -49,6 +51,7 @@ function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
 export function MinimalViewerChrome(props: {
   active: boolean;
   sessionId: string | null;
+  measurementSession: ImageSession | null;
   fileName: string | null;
   loading: boolean;
   channels: MinimalChannelControls;
@@ -63,6 +66,11 @@ export function MinimalViewerChrome(props: {
   onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
   annotations: ImageAnnotation[];
   hiddenAnnotationGroupKeys: ReadonlySet<string>;
+  importedDisplayModes: ReadonlyMap<string, ImportedSegmentationDisplayMode>;
+  onImportedDisplayModeChange: (
+    groupKey: string,
+    mode: ImportedSegmentationDisplayMode,
+  ) => void;
   onAnnotationGroupVisibleChange: (
     groupKey: string,
     visible: boolean,
@@ -72,6 +80,11 @@ export function MinimalViewerChrome(props: {
     ids: readonly string[],
   ) => void;
   wholeSlideNucleusCount: number;
+  onMaterializeWholeSlideNucleus: (
+    chunkId: string,
+    instanceIndex: number,
+    expectedOrdinal?: number,
+  ) => string | null;
   wholeSlideNucleiVisible: boolean;
   onWholeSlideNucleiVisibleChange: (visible: boolean) => void;
   selectedAnnotationId: string | null;
@@ -91,6 +104,9 @@ export function MinimalViewerChrome(props: {
   annotationsExporting: boolean;
   annotationExportError: string | null;
   onExportAnnotations: () => void;
+  annotationsImporting: boolean;
+  annotationImportError: string | null;
+  onImportAnnotations: (file: File) => void;
   isAnchor: boolean;
   canLink: boolean;
   synchronized: boolean;
@@ -260,20 +276,28 @@ export function MinimalViewerChrome(props: {
             >
               <AnnotationListPanel
                 fileName={props.fileName}
+                measurementSession={props.measurementSession}
+                measurementPixelType={props.channels.sourcePixelType}
                 annotations={props.annotations}
                 hiddenAnnotationGroupKeys={props.hiddenAnnotationGroupKeys}
+                importedDisplayModes={props.importedDisplayModes}
+                onImportedDisplayModeChange={props.onImportedDisplayModeChange}
                 onAnnotationGroupVisibleChange={
                   props.onAnnotationGroupVisibleChange
                 }
                 onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
                 channels={props.channels.channels}
+                channelsVisible={props.channels.channelsVisible}
                 smartSegmentation={props.smartSegmentation}
                 wholeSlideSegmentation={props.wholeSlideSegmentation}
                 wholeSlideNucleusCount={props.wholeSlideNucleusCount}
+                onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
                 wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
                 selectedAnnotationId={props.selectedAnnotationId}
                 exporting={props.annotationsExporting}
                 exportError={props.annotationExportError}
+                importing={props.annotationsImporting}
+                importError={props.annotationImportError}
                 onSelectAnnotation={props.onSelectAnnotation}
                 onDeleteAnnotation={props.onDeleteAnnotation}
                 onDeleteAllAnnotations={props.onDeleteAllAnnotations}
@@ -283,6 +307,7 @@ export function MinimalViewerChrome(props: {
                 onSetAnnotationColor={props.onSetAnnotationColor}
                 onRenameAnnotation={props.onRenameAnnotation}
                 onExport={props.onExportAnnotations}
+                onImport={props.onImportAnnotations}
               />
             </section>
           )}

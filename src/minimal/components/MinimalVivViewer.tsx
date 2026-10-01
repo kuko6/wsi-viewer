@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,6 +14,7 @@ import {
   getDefaultInitialViewState,
 } from '@hms-dbmi/viv'
 import type { ImageSession } from '../model/imageSession'
+import { importedSegmentationKind } from '../lib/importedSegmentationAnnotations'
 import type { AnnotationGeometrySnapshot } from '../model/annotationDocument'
 import {
   hitTestWholeSlideNucleus,
@@ -50,6 +52,7 @@ const IMAGE_TILE_REQUEST_LIMIT = 2
 // during a continuous pan or zoom before they occupy decoder workers. Keep it
 // short enough that refinement still begins promptly when movement stops.
 const IMAGE_TILE_REQUEST_DEBOUNCE_MS = 50
+const ANNOTATION_NAVIGATION_SETTLE_MS = 150
 
 // Normal image close keeps the Viv/deck canvas alive and swaps this tiny
 // source in. Repeatedly destroying the canvas exercises a known luma.gl 9.2
@@ -191,17 +194,35 @@ export function MinimalVivViewer(props: {
   const [viewState, setViewState] = useState<object | null>(
     () => props.initialViewState,
   )
+  const [isNavigating, setIsNavigating] = useState(false)
+  const navigationTimerRef = useRef<number | null>(null)
   const sessionIdRef = useRef<string | null>(props.session?.id ?? null)
   const onViewStateChangeRef = useRef(props.onViewStateChange)
   onViewStateChangeRef.current = props.onViewStateChange
   const { registerViewportController } = props
   const extensions = useMemo(() => [new ReadyColorPaletteExtension()], [])
+  const settleNavigation = useCallback(() => {
+    setIsNavigating(true)
+    if (navigationTimerRef.current !== null) {
+      window.clearTimeout(navigationTimerRef.current)
+    }
+    navigationTimerRef.current = window.setTimeout(() => {
+      navigationTimerRef.current = null
+      setIsNavigating(false)
+    }, ANNOTATION_NAVIGATION_SETTLE_MS)
+  }, [])
+  useEffect(() => () => {
+    if (navigationTimerRef.current !== null) {
+      window.clearTimeout(navigationTimerRef.current)
+    }
+  }, [])
   // The Viv/deck boundary stays untyped; the pool's internal contract is the
   // narrow PanZoomViewState, so cast once where deck hands us its view state.
   const applyViewState = useCallback((nextViewState: PanZoomViewState) => {
     if (sessionIdRef.current === null) return
+    settleNavigation()
     setViewState(nextViewState)
-  }, [])
+  }, [settleNavigation])
 
   useLayoutEffect(
     () => registerViewportController({ applyViewState }),
@@ -247,6 +268,11 @@ export function MinimalVivViewer(props: {
     if (!session) {
       if (sessionIdRef.current !== null || viewState !== null) {
         sessionIdRef.current = null
+        if (navigationTimerRef.current !== null) {
+          window.clearTimeout(navigationTimerRef.current)
+          navigationTimerRef.current = null
+        }
+        setIsNavigating(false)
         setViewState(null)
       }
       return
@@ -312,8 +338,17 @@ export function MinimalVivViewer(props: {
     onRestoreAnnotationGeometry: props.onRestoreAnnotationGeometry,
     onCommitAnnotationGeometry: props.onCommitAnnotationGeometry,
   })
+  const cameraZoom = (viewState as MinimalOrthographicViewState | null)?.zoom
+  const zoom =
+    typeof cameraZoom === 'number'
+      ? cameraZoom
+      : Array.isArray(cameraZoom)
+        ? cameraZoom[0]
+        : 0
   const annotationLayers = useMinimalAnnotationLayers({
     annotations: props.annotations,
+    zoom,
+    isNavigating,
     selectedAnnotationId: props.selectedAnnotationId,
     draftTool: props.annotationTool,
     draftPoints: interaction.draftPoints,
@@ -337,17 +372,11 @@ export function MinimalVivViewer(props: {
     onPolygonDraftVertexClick:
       interaction.handlePolygonDraftVertexClick,
   })
-  const cameraZoom = (viewState as MinimalOrthographicViewState | null)?.zoom
-  const zoom =
-    typeof cameraZoom === 'number'
-      ? cameraZoom
-      : Array.isArray(cameraZoom)
-        ? cameraZoom[0]
-        : 0
   const wholeSlideSegmentationLayers =
     useMinimalWholeSlideSegmentationLayers({
       chunks: props.wholeSlideSegmentationChunks,
       zoom,
+      isNavigating,
       hasImage: session !== null,
       visible: props.wholeSlideSegmentationVisible,
     })
@@ -366,6 +395,11 @@ export function MinimalVivViewer(props: {
         : null,
     [dimensions, interaction.selectedAnnotation, viewState],
   )
+  const quickDeleteLabel = interaction.selectedAnnotation
+    ? importedSegmentationKind(interaction.selectedAnnotation.collectionId)
+      ? `Delete ${interaction.selectedAnnotation.name} and its paired region; Undo restores both`
+      : `Delete ${interaction.selectedAnnotation.name}; Undo can restore it`
+    : ''
 
   const hasImage = session !== null
   const layerConfig = {
@@ -412,6 +446,7 @@ export function MinimalVivViewer(props: {
           // deck.gl 9.3 emits per-axis zoomX/zoomY; normalize to our scalar
           // zoom contract before storing or syncing (see orthoViewState.ts).
           const normalized = normalizeOrthoViewState(viewState)
+          settleNavigation()
           setViewState(normalized)
           onViewStateChangeRef.current(normalized as PanZoomViewState)
         }}
@@ -480,8 +515,8 @@ export function MinimalVivViewer(props: {
           </label>
           <button
             type="button"
-            aria-label={`Delete ${interaction.selectedAnnotation.name}; Undo can restore it`}
-            title={`Delete ${interaction.selectedAnnotation.name} — Undo can restore it`}
+            aria-label={quickDeleteLabel}
+            title={quickDeleteLabel}
             onClick={() =>
               props.onDeleteAnnotation(interaction.selectedAnnotation!.id)
             }

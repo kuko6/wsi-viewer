@@ -115,6 +115,7 @@ export type ImageAnnotation = {
   createdAt: number
   quantification: AnnotationQuantification
   smartSegmentation?: SmartSegmentationProvenance
+  sourceProperties?: SegmentationProperties
 }
 
 export type SegmentationProperties = {

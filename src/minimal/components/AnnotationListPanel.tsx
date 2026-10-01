@@ -1,22 +1,29 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { AnnotationRow, type AnnotationRowActions } from "./AnnotationRow";
+import { VirtualAnnotationList } from "./VirtualAnnotationList";
+import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconChevronDown,
   IconChevronRight,
   IconEye,
   IconEyeOff,
   IconFileExport,
-  IconPlayerStop,
+  IconFileImport,
   IconPencil,
-  IconRefresh,
   IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
-import { hexToRgb, rgbToHex } from "../../lib/color";
+import { AnnotationMeasurementDetails } from "./AnnotationMeasurementDetails";
+import {
+  importedSegmentationKind,
+  type ImportedSegmentationDisplayMode,
+} from "../lib/importedSegmentationAnnotations";
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
   type ImageAnnotation,
 } from "../../types";
 import type { MinimalChannel } from "../useMinimalChannels";
+import type { ImageSession } from "../model/imageSession";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
 import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
 import {
@@ -25,202 +32,49 @@ import {
   type AnnotationDisplayGroup,
 } from "../lib/annotationGroups";
 
-type AnnotationRowActions = {
-  select: (id: string) => void;
-  delete: (id: string) => void;
-  setColor: (id: string, color: [number, number, number]) => void;
-  rename: (id: string, name: string) => void;
-};
-
-const ANNOTATION_PREVIEW_WIDTH = 26;
-const ANNOTATION_PREVIEW_HEIGHT = 18;
-const ANNOTATION_PREVIEW_PADDING = 2;
-const ANNOTATION_PREVIEW_MAX_POINTS = 192;
-
-function annotationPreviewPath(points: ImageAnnotation["points"]): string {
-  const validPoints = points.filter(
-    ([x, y]) => Number.isFinite(x) && Number.isFinite(y),
-  );
-  if (validPoints.length < 3) return "";
-
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const [x, y] of validPoints) {
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-  }
-
-  const width = maxX - minX;
-  const height = maxY - minY;
-  const availableWidth =
-    ANNOTATION_PREVIEW_WIDTH - ANNOTATION_PREVIEW_PADDING * 2;
-  const availableHeight =
-    ANNOTATION_PREVIEW_HEIGHT - ANNOTATION_PREVIEW_PADDING * 2;
-  const scale = Math.min(
-    width > 0 ? availableWidth / width : Number.POSITIVE_INFINITY,
-    height > 0 ? availableHeight / height : Number.POSITIVE_INFINITY,
-  );
-  if (!Number.isFinite(scale)) return "";
-
-  const scaledWidth = width * scale;
-  const scaledHeight = height * scale;
-  const offsetX = (ANNOTATION_PREVIEW_WIDTH - scaledWidth) / 2;
-  const offsetY = (ANNOTATION_PREVIEW_HEIGHT - scaledHeight) / 2;
-  const pointStep = Math.max(
-    1,
-    Math.ceil(validPoints.length / ANNOTATION_PREVIEW_MAX_POINTS),
-  );
-  const commands: string[] = [];
-  let previousPoint = "";
-
-  for (let index = 0; index < validPoints.length; index += pointStep) {
-    const [x, y] = validPoints[index];
-    const previewX = (offsetX + (x - minX) * scale).toFixed(1);
-    const previewY = (offsetY + (y - minY) * scale).toFixed(1);
-    const point = `${previewX} ${previewY}`;
-    if (point === previousPoint) continue;
-    commands.push(`${commands.length === 0 ? "M" : "L"}${point}`);
-    previousPoint = point;
-  }
-
-  return commands.length >= 3 ? `${commands.join(" ")} Z` : "";
-}
-
-const AnnotationRow = memo(function AnnotationRow(props: {
-  annotation: ImageAnnotation;
-  selected: boolean;
-  actions: AnnotationRowActions;
-}) {
-  const { actions, annotation, selected } = props;
-  const [editing, setEditing] = useState(false);
-  const cancelledRenameRef = useRef(false);
-  const rowRef = useRef<HTMLLIElement>(null);
-  const nameButtonRef = useRef<HTMLButtonElement>(null);
-  const previewPath = useMemo(
-    () => annotationPreviewPath(annotation.points),
-    [annotation.points],
-  );
-  const previewColor = `rgb(${annotation.color.join(" ")})`;
-
-  useEffect(() => {
-    if (selected) rowRef.current?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
-
-  const focusNameButton = () => {
-    requestAnimationFrame(() => nameButtonRef.current?.focus());
-  };
-
-  const commitRename = (
-    input: HTMLInputElement,
-    restoreFocus = false,
-  ) => {
-    if (cancelledRenameRef.current) {
-      cancelledRenameRef.current = false;
-      return;
-    }
-    const trimmed = input.value.trim();
-    if (trimmed) actions.rename(annotation.id, trimmed);
-    setEditing(false);
-    if (restoreFocus) focusNameButton();
-  };
-
-  const cancelRename = () => {
-    // Removing the input may synchronously emit blur. Mark the cancellation so
-    // that blur cannot commit the text the user explicitly discarded.
-    cancelledRenameRef.current = true;
-    setEditing(false);
-    focusNameButton();
-    requestAnimationFrame(() => {
-      cancelledRenameRef.current = false;
-    });
-  };
-
-  return (
-    <li ref={rowRef} className={selected ? "selected" : ""}>
-      <label
-        className="minimal-annotation-swatch"
-        title={`Shape and color for ${annotation.name} — click to change color`}
-      >
-        <svg
-          aria-hidden="true"
-          viewBox={`0 0 ${ANNOTATION_PREVIEW_WIDTH} ${ANNOTATION_PREVIEW_HEIGHT}`}
-        >
-          <path d={previewPath} stroke={previewColor} />
-        </svg>
-        <input
-          type="color"
-          value={rgbToHex(annotation.color)}
-          aria-label={`Color for ${annotation.name}`}
-          onChange={(event) =>
-            actions.setColor(annotation.id, hexToRgb(event.target.value))
-          }
-        />
-      </label>
-      {editing ? (
-        <input
-          className="minimal-annotation-name-input"
-          defaultValue={annotation.name}
-          aria-label={`Rename ${annotation.name}`}
-          autoFocus
-          onFocus={(event) => event.currentTarget.select()}
-          onBlur={(event) => commitRename(event.currentTarget)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.stopPropagation();
-              commitRename(event.currentTarget, true);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              cancelRename();
-            }
-          }}
-        />
-      ) : (
-        <button
-          ref={nameButtonRef}
-          type="button"
-          className="minimal-annotation-name"
-          title={`${annotation.name} — double-click or press F2 to rename`}
-          aria-label={`${annotation.name}; press F2 to rename`}
-          aria-pressed={selected}
-          onDoubleClick={() => setEditing(true)}
-          onKeyDown={(event) => {
-            if (event.key !== "F2") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setEditing(true);
-          }}
-          onClick={() => actions.select(annotation.id)}
-        >
-          {annotation.name}
-        </button>
-      )}
-      <button
-        type="button"
-        className="minimal-annotation-delete"
-        aria-label={`Delete ${annotation.name}; Undo can restore it`}
-        title={`Delete ${annotation.name} — Undo can restore it`}
-        onClick={() => actions.delete(annotation.id)}
-      >
-        <IconTrash aria-hidden="true" size={15} stroke={1.6} />
-      </button>
-    </li>
-  );
-});
-
 function annotationCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "annotation" : "annotations"}`;
 }
 
+function annotationRowId(annotation: ImageAnnotation) {
+  return annotation.id;
+}
+
+function VirtualAnnotationRows(props: {
+  annotations: ImageAnnotation[];
+  selectedAnnotationId: string | null;
+  actions: AnnotationRowActions;
+  label: string;
+}) {
+  return (
+    <VirtualAnnotationList
+      items={props.annotations}
+      selectedAnnotationId={props.selectedAnnotationId}
+      getId={annotationRowId}
+      renderRow={(annotation) => (
+        <AnnotationRow
+          key={annotation.id}
+          annotation={annotation}
+          selected={annotation.id === props.selectedAnnotationId}
+          actions={props.actions}
+        />
+      )}
+      label={props.label}
+    />
+  );
+}
+
 export function AnnotationListPanel(props: {
   fileName: string | null;
+  measurementSession: ImageSession | null;
+  measurementPixelType: string;
   annotations: ImageAnnotation[];
   hiddenAnnotationGroupKeys: ReadonlySet<string>;
+  importedDisplayModes: ReadonlyMap<string, ImportedSegmentationDisplayMode>;
+  onImportedDisplayModeChange: (
+    groupKey: string,
+    mode: ImportedSegmentationDisplayMode,
+  ) => void;
   onAnnotationGroupVisibleChange: (
     groupKey: string,
     visible: boolean,
@@ -230,13 +84,21 @@ export function AnnotationListPanel(props: {
     ids: readonly string[],
   ) => void;
   channels: MinimalChannel[];
+  channelsVisible: boolean[];
   smartSegmentation: MinimalSmartSegmentationController;
   wholeSlideSegmentation: MinimalWholeSlideSegmentationController;
   wholeSlideNucleusCount: number;
+  onMaterializeWholeSlideNucleus: (
+    chunkId: string,
+    instanceIndex: number,
+    expectedOrdinal?: number,
+  ) => string | null;
   wholeSlideNucleiVisible: boolean;
   selectedAnnotationId: string | null;
   exporting: boolean;
   exportError: string | null;
+  importing: boolean;
+  importError: string | null;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
   onDeleteAllAnnotations: () => void;
@@ -247,9 +109,9 @@ export function AnnotationListPanel(props: {
   ) => void;
   onRenameAnnotation: (id: string, name: string) => void;
   onExport: () => void;
+  onImport: (file: File) => void;
 }) {
-  const [wholeSlideCollectionOpen, setWholeSlideCollectionOpen] =
-    useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [wholeSlideSetupOpen, setWholeSlideSetupOpen] = useState(false);
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<
     ReadonlyMap<string, boolean>
@@ -290,15 +152,6 @@ export function AnnotationListPanel(props: {
     if (confirmed) props.onDeleteAllAnnotations();
   };
 
-  const confirmClearWholeSlideNuclei = () => {
-    const count = props.wholeSlideNucleusCount;
-    if (count === 0 || props.wholeSlideSegmentation.running) return;
-    const confirmed = window.confirm(
-      `Clear the whole-slide segmentation containing ${count.toLocaleString()} nuclei? This cannot be undone.`,
-    );
-    if (confirmed) props.wholeSlideSegmentation.clear();
-  };
-
   const confirmDeleteGroup = (group: AnnotationDisplayGroup) => {
     const count = group.annotations.length;
     if (count === 0) return;
@@ -316,40 +169,34 @@ export function AnnotationListPanel(props: {
   const hasWholeSlideNuclei =
     props.wholeSlideNucleusCount > 0 || props.wholeSlideSegmentation.running;
   const wholeSlidePlan = props.wholeSlideSegmentation.plan;
-  const wholeSlideTotalFields = wholeSlidePlan?.totalFields ?? 0;
-  const wholeSlideCompletedFields = Math.min(
-    wholeSlideTotalFields,
-    Math.max(
-      0,
-      Math.round(
-        (props.wholeSlideSegmentation.progress ?? 0) * wholeSlideTotalFields,
-      ),
-    ),
-  );
   const wholeSlideControlsDisabled =
     props.smartSegmentation.busy || props.smartSegmentation.globallyBusy;
   const wholeSlideRunError = props.wholeSlideSegmentation.error;
-  const wholeSlideAnnotations = useMemo(
-    () =>
-      props.annotations.filter(
-        (annotation) =>
-          annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
-      ),
-    [props.annotations],
-  );
   const displayGroups = useMemo(
     () => groupDisplayAnnotations(props.annotations),
     [props.annotations],
   );
+  const listedAnnotationsByGroup = useMemo(() => {
+    const listed = new Map<string, ImageAnnotation[]>();
+    for (const group of displayGroups) {
+      const mode = props.importedDisplayModes.get(group.key) ?? 'both';
+      listed.set(
+        group.key,
+        group.kind === 'imported' && mode !== 'both'
+          ? group.annotations.filter((annotation) =>
+              importedSegmentationKind(annotation.collectionId) === mode,
+            )
+          : group.annotations,
+      );
+    }
+    return listed;
+  }, [displayGroups, props.importedDisplayModes]);
   const ordinaryAnnotationCount = displayGroups.reduce(
     (count, group) => count + group.annotations.length,
     0,
   );
   const totalAnnotationCount =
     ordinaryAnnotationCount + props.wholeSlideNucleusCount;
-  const selectedWholeSlideAnnotation = wholeSlideAnnotations.some(
-    (annotation) => annotation.id === props.selectedAnnotationId,
-  );
   const selectedDisplayGroupKey = useMemo(() => {
     if (!props.selectedAnnotationId) return null;
     const selected = props.annotations.find(
@@ -359,11 +206,11 @@ export function AnnotationListPanel(props: {
     const key = annotationDisplayGroupKey(selected);
     return key === WHOLE_SLIDE_NUCLEI_COLLECTION_ID ? null : key;
   }, [props.annotations, props.selectedAnnotationId]);
-
-  useEffect(() => {
-    if (selectedWholeSlideAnnotation) setWholeSlideCollectionOpen(true);
-  }, [selectedWholeSlideAnnotation]);
-
+  const selectedAnnotation = props.selectedAnnotationId
+    ? props.annotations.find(
+        (annotation) => annotation.id === props.selectedAnnotationId,
+      )
+    : null;
   useEffect(() => {
     if (!selectedDisplayGroupKey) return;
     setGroupOpenOverrides((current) => {
@@ -376,7 +223,6 @@ export function AnnotationListPanel(props: {
 
   useEffect(() => {
     if (!props.wholeSlideSegmentation.running) return;
-    setWholeSlideCollectionOpen(true);
     setWholeSlideSetupOpen(false);
   }, [props.wholeSlideSegmentation.running]);
 
@@ -406,13 +252,13 @@ export function AnnotationListPanel(props: {
   };
 
   const displayGroupOpen = (group: AnnotationDisplayGroup) =>
-    groupOpenOverrides.get(group.key) ?? group.annotations.length <= 8;
+    groupOpenOverrides.get(group.key) ?? (group.kind === 'imported' || group.annotations.length <= 8);
 
   const toggleDisplayGroup = (group: AnnotationDisplayGroup) => {
     setGroupOpenOverrides((current) => {
       const next = new Map(current);
       const currentlyOpen =
-        current.get(group.key) ?? group.annotations.length <= 8;
+        current.get(group.key) ?? (group.kind === 'imported' || group.annotations.length <= 8);
       next.set(group.key, !currentlyOpen);
       return next;
     });
@@ -516,31 +362,67 @@ export function AnnotationListPanel(props: {
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          className="minimal-annotation-export"
-          aria-label="Export annotations"
-          title={
-            props.exporting
-              ? "Saving annotations"
-              : props.wholeSlideSegmentation.running
-              ? "Wait for whole-slide segmentation to finish before exporting"
-              : totalAnnotationCount > 0
-              ? "Export annotations"
-              : "Draw an annotation before exporting"
-          }
-          disabled={
-            props.exporting ||
-            props.wholeSlideSegmentation.running ||
-            totalAnnotationCount === 0
-          }
-          onClick={props.onExport}
-        >
-          <IconFileExport aria-hidden="true" size={16} stroke={1.6} />
-          <span>{props.exporting ? "Saving…" : "Export"}</span>
-        </button>
+        <div className="minimal-annotation-list-heading-actions">
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".geojson,.json,application/geo+json,application/json"
+            className="minimal-file-input"
+            aria-label="Choose GeoJSON"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (file) props.onImport(file);
+              event.currentTarget.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="minimal-annotation-export"
+            aria-label="Import GeoJSON"
+            title="Import annotations or segmentation from GeoJSON"
+            disabled={
+              !props.fileName ||
+              props.importing ||
+              props.exporting ||
+              props.wholeSlideSegmentation.running
+            }
+            onClick={() => importInputRef.current?.click()}
+          >
+            <IconFileImport aria-hidden="true" size={16} stroke={1.6} />
+            <span>{props.importing ? "Loading…" : "Import"}</span>
+          </button>
+          <button
+            type="button"
+            className="minimal-annotation-export"
+            aria-label="Export annotations"
+            title={
+              props.exporting
+                ? "Saving annotations"
+                : props.wholeSlideSegmentation.running
+                ? "Wait for whole-slide segmentation to finish before exporting"
+                : totalAnnotationCount > 0
+                ? "Export annotations"
+                : "Draw an annotation before exporting"
+            }
+            disabled={
+              props.importing ||
+              props.exporting ||
+              props.wholeSlideSegmentation.running ||
+              totalAnnotationCount === 0
+            }
+            onClick={props.onExport}
+          >
+            <IconFileExport aria-hidden="true" size={16} stroke={1.6} />
+            <span>{props.exporting ? "Saving…" : "Export"}</span>
+          </button>
+        </div>
       </header>
       <div className="minimal-annotation-list-content">
+        {props.importError && (
+          <p className="minimal-annotation-export-error" role="alert">
+            {props.importError}
+          </p>
+        )}
         {props.exportError && (
           <p className="minimal-annotation-export-error" role="alert">
             {props.exportError}
@@ -550,6 +432,16 @@ export function AnnotationListPanel(props: {
           <p className="minimal-whole-slide-error" role="alert">
             Whole-image segmentation failed: {wholeSlideRunError}
           </p>
+        )}
+        {selectedAnnotation && props.measurementSession && (
+          <AnnotationMeasurementDetails
+            key={`${props.measurementSession.id}:${selectedAnnotation.id}`}
+            annotation={selectedAnnotation}
+            session={props.measurementSession}
+            channels={props.channels}
+            channelsVisible={props.channelsVisible}
+            pixelType={props.measurementPixelType}
+          />
         )}
         {!hasWholeSlideNuclei && !wholeSlideSetupOpen && (
           <button
@@ -566,147 +458,18 @@ export function AnnotationListPanel(props: {
           </button>
         )}
         {wholeSlideSetup}
-        {hasWholeSlideNuclei && (
-          <section
-            className={`minimal-annotation-collection minimal-whole-slide-collection${props.wholeSlideNucleiVisible ? "" : " hidden"}`}
-            aria-label="Whole-image nuclei annotation collection"
-          >
-          <div className="minimal-annotation-collection-heading">
-            <button
-              type="button"
-              className="minimal-annotation-collection-toggle"
-              aria-label={`${wholeSlideCollectionOpen ? "Collapse" : "Expand"} whole-image nuclei`}
-              aria-expanded={wholeSlideCollectionOpen}
-              onClick={() =>
-                setWholeSlideCollectionOpen((current) => !current)
-              }
-            >
-              {wholeSlideCollectionOpen ? (
-                <IconChevronDown aria-hidden="true" size={15} stroke={1.7} />
-              ) : (
-                <IconChevronRight aria-hidden="true" size={15} stroke={1.7} />
-              )}
-            </button>
-            <span
-              className="minimal-whole-slide-annotation-swatch"
-              aria-hidden="true"
-            />
-            <button
-              type="button"
-              className="minimal-annotation-collection-summary"
-              onClick={() =>
-                setWholeSlideCollectionOpen((current) => !current)
-              }
-            >
-              <strong>Whole-image nuclei</strong>
-              <span>
-                {props.wholeSlideSegmentation.running
-                  ? `${annotationCountLabel(props.wholeSlideNucleusCount)} · processing…`
-                  : annotationCountLabel(props.wholeSlideNucleusCount)}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="minimal-annotation-collection-visibility"
-              aria-label={`${props.wholeSlideNucleiVisible ? "Hide" : "Show"} whole-image nuclei`}
-              title={`${props.wholeSlideNucleiVisible ? "Hide" : "Show"} whole-image nuclei`}
-              aria-pressed={props.wholeSlideNucleiVisible}
-              onClick={() =>
-                props.onWholeSlideNucleiVisibleChange(
-                  !props.wholeSlideNucleiVisible,
-                )
-              }
-            >
-              {props.wholeSlideNucleiVisible ? (
-                <IconEye aria-hidden="true" size={15} stroke={1.6} />
-              ) : (
-                <IconEyeOff aria-hidden="true" size={15} stroke={1.6} />
-              )}
-            </button>
-            <button
-              type="button"
-              className="minimal-annotation-delete"
-              aria-label="Delete whole-image nuclei collection"
-              title="Delete whole-image nuclei collection"
-              disabled={props.wholeSlideSegmentation.running}
-              onClick={confirmClearWholeSlideNuclei}
-            >
-              <IconTrash aria-hidden="true" size={15} stroke={1.6} />
-            </button>
-          </div>
-          {wholeSlideCollectionOpen && (
-            <div className="minimal-annotation-collection-body">
-              {props.wholeSlideSegmentation.running ? (
-                <div
-                  className="minimal-whole-slide-progress"
-                  aria-live="polite"
-                >
-                  <div className="minimal-whole-slide-progress-count">
-                    {wholeSlideTotalFields > 0 ? (
-                      <>
-                        <strong>
-                          {wholeSlideCompletedFields.toLocaleString()} of{" "}
-                          {wholeSlideTotalFields.toLocaleString()} tiles processed
-                        </strong>
-                      </>
-                    ) : (
-                      <strong>Segmenting the whole image…</strong>
-                    )}
-                  </div>
-                  <progress
-                    value={props.wholeSlideSegmentation.progress ?? undefined}
-                    max={
-                      props.wholeSlideSegmentation.progress === null
-                        ? undefined
-                        : 1
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={props.wholeSlideSegmentation.cancel}
-                  >
-                    <IconPlayerStop
-                      aria-hidden="true"
-                      size={14}
-                      stroke={1.7}
-                    />
-                    <span>Stop after current field</span>
-                  </button>
-                </div>
-              ) : (
-                <p>Select any nucleus on the image to edit it.</p>
-              )}
-              {wholeSlideAnnotations.length > 0 && (
-                <ul className="minimal-annotation-list-rows collection-members">
-                  {wholeSlideAnnotations.map((annotation) => (
-                    <AnnotationRow
-                      key={annotation.id}
-                      annotation={annotation}
-                      selected={annotation.id === props.selectedAnnotationId}
-                      actions={rowActions}
-                    />
-                  ))}
-                </ul>
-              )}
-              {!props.wholeSlideSegmentation.running && (
-                <div className="minimal-annotation-collection-actions">
-                  <button
-                    type="button"
-                    disabled={wholeSlideControlsDisabled}
-                    onClick={() => {
-                      setWholeSlideCollectionOpen(true);
-                      setWholeSlideSetupOpen(true);
-                    }}
-                  >
-                    <IconRefresh aria-hidden="true" size={14} stroke={1.7} />
-                    <span>Run again…</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          </section>
-        )}
+        <WholeSlideAnnotationCollection
+          annotations={props.annotations}
+          wholeSlideSegmentation={props.wholeSlideSegmentation}
+          wholeSlideNucleusCount={props.wholeSlideNucleusCount}
+          wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
+          selectedAnnotationId={props.selectedAnnotationId}
+          rowActions={rowActions}
+          onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
+          onWholeSlideNucleiVisibleChange={props.onWholeSlideNucleiVisibleChange}
+          onRunAgain={() => setWholeSlideSetupOpen(true)}
+          controlsDisabled={wholeSlideControlsDisabled}
+        />
         {totalAnnotationCount === 0 &&
         !hasWholeSlideNuclei &&
         !wholeSlideSetupOpen ? (
@@ -717,6 +480,8 @@ export function AnnotationListPanel(props: {
           displayGroups.map((group) => {
             const open = displayGroupOpen(group);
             const visible = !props.hiddenAnnotationGroupKeys.has(group.key);
+            const mode = props.importedDisplayModes.get(group.key) ?? 'both';
+            const listedAnnotations = listedAnnotationsByGroup.get(group.key) ?? group.annotations;
             return (
               <section
                 key={group.key}
@@ -762,7 +527,11 @@ export function AnnotationListPanel(props: {
                     onClick={() => toggleDisplayGroup(group)}
                   >
                     <strong>{group.label}</strong>
-                    <span>{annotationCountLabel(group.annotations.length)}</span>
+                    <span>
+                      {listedAnnotations.length === group.annotations.length
+                        ? annotationCountLabel(group.annotations.length)
+                        : `${listedAnnotations.length.toLocaleString()} shown · ${group.annotations.length.toLocaleString()} total`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -792,18 +561,40 @@ export function AnnotationListPanel(props: {
                 </div>
                 {open && (
                   <div className="minimal-annotation-collection-body">
-                    <ul className="minimal-annotation-list-rows">
-                      {group.annotations.map((annotation) => (
-                        <AnnotationRow
-                          key={annotation.id}
-                          annotation={annotation}
-                          selected={
-                            annotation.id === props.selectedAnnotationId
-                          }
-                          actions={rowActions}
-                        />
-                      ))}
-                    </ul>
+                    {group.kind === 'imported' && (
+                      <div className="minimal-imported-mode" role="group" aria-label={`Show ${group.label}`}>
+                        {(['both', 'cell', 'nucleus'] as const).map((option) => (
+                          <button
+                            key={option}
+                            type="button"
+                            aria-pressed={mode === option}
+                            onClick={() => props.onImportedDisplayModeChange(group.key, option)}
+                          >
+                            {option === 'both' ? 'Both' : option === 'cell' ? 'Cells' : 'Nuclei'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {listedAnnotations.length > 100 ? (
+                      <VirtualAnnotationRows
+                        key={`${group.key}:${mode}`}
+                        annotations={listedAnnotations}
+                        selectedAnnotationId={props.selectedAnnotationId}
+                        actions={rowActions}
+                        label={`${group.label} list`}
+                      />
+                    ) : (
+                      <ul className="minimal-annotation-list-rows">
+                        {listedAnnotations.map((annotation) => (
+                          <AnnotationRow
+                            key={annotation.id}
+                            annotation={annotation}
+                            selected={annotation.id === props.selectedAnnotationId}
+                            actions={rowActions}
+                          />
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
               </section>

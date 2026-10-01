@@ -5,13 +5,15 @@ import {
   useReducer,
   useSyncExternalStore,
 } from 'react'
-import { saveAnnotationsGeoJson } from '../lib/annotationExport'
+import { annotationsFromGeoJson, saveAnnotationsGeoJson } from '../lib/annotationExport'
+import type { Feature, Geometry } from 'geojson'
 import type { SmartSegmentationCommit } from '../lib/smartSegmentationExecution'
 import type {
   ActiveAnnotationTool,
   AnnotationPoint,
   AnnotationTool,
   ImageAnnotation,
+  SegmentationProperties,
 } from '../types'
 import { WHOLE_SLIDE_NUCLEI_COLLECTION_ID } from '../types'
 import {
@@ -19,6 +21,7 @@ import {
   preparePolygonPoints,
 } from './lib/annotationGeometry'
 import { prepareFreehandPoints } from './lib/freehandAnnotation'
+import { importedSegmentationItems } from './lib/importedSegmentationAnnotations'
 import {
   annotationDocumentFor,
   type AnnotationGeometrySnapshot,
@@ -212,15 +215,12 @@ export function useMinimalAnnotations(session: ImageSession | null) {
   const materializeWholeSlideNucleus = useCallback(
     (nucleus: WholeSlideMaterializedNucleus): string | null => {
       if (!session) return null
-      const prepared = preparePolygonPoints(nucleus.points)
-      if (!prepared) return null
-      const id = documentStore.materializeAnnotation(prepared, 'polygon', {
+      const id = documentStore.materializeAnnotation(nucleus.points, 'polygon', {
         id: nucleus.id,
         name: nucleus.name,
         collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
         smartSegmentation: nucleus.provenance,
       })
-      if (id) paneDispatch({ type: 'select', session, id })
       return id
     },
     [documentStore, session],
@@ -255,8 +255,9 @@ export function useMinimalAnnotations(session: ImageSession | null) {
       )
       if (deletedIndex < 0) return
       documentStore.deleteAnnotation(id)
-      if (selectedAnnotationId === id) {
+      if (selectedAnnotationId) {
         const after = documentStore.getSnapshot().annotations
+        if (after.some((annotation) => annotation.id === selectedAnnotationId)) return
         const replacement = after[Math.min(deletedIndex, after.length - 1)]
         paneDispatch({
           type: 'select',
@@ -278,8 +279,9 @@ export function useMinimalAnnotations(session: ImageSession | null) {
       )
       if (firstDeletedIndex < 0) return
       documentStore.deleteAnnotations(ids)
-      if (selectedAnnotationId && deletedIds.has(selectedAnnotationId)) {
+      if (selectedAnnotationId) {
         const after = documentStore.getSnapshot().annotations
+        if (after.some((annotation) => annotation.id === selectedAnnotationId)) return
         const replacement =
           after[Math.min(firstDeletedIndex, after.length - 1)]
         paneDispatch({
@@ -396,6 +398,51 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     [documentStore, session],
   )
 
+  const importAnnotations = useCallback(
+    (features: Feature<Geometry, SegmentationProperties>[]): number => {
+      if (!session || features.length === 0) return 0
+      const existingIds = new Set(
+        documentStore.getSnapshot().annotations.map((annotation) => annotation.id),
+      )
+      const imported = annotationsFromGeoJson(features)
+      const seenImportIds = new Map<string, number>()
+      const items = imported.flatMap((annotation) => {
+        const occurrence = seenImportIds.get(annotation.id) ?? 0
+        seenImportIds.set(annotation.id, occurrence + 1)
+        const id = /^imported-\d+$/.test(annotation.id)
+          ? crypto.randomUUID()
+          : occurrence === 0
+            ? annotation.id
+            : `${annotation.id}:part${occurrence + 1}`
+        if (existingIds.has(id)) return []
+        existingIds.add(id)
+        return [{
+          points: annotation.points,
+          tool: 'polygon' as const,
+          options: {
+            id,
+            name: annotation.name,
+            collectionId: annotation.collectionId,
+            smartSegmentation: annotation.smartSegmentation,
+            color: annotation.color,
+            sourceProperties: annotation.sourceProperties,
+          },
+        }]
+      })
+      return documentStore.createAnnotations(items).length
+    },
+    [documentStore, session],
+  )
+
+  const importSegmentation = useCallback(
+    (features: Feature<Geometry, SegmentationProperties>[], fileName: string): number => {
+      if (!session || features.length === 0) return 0
+      const items = importedSegmentationItems(features, fileName)
+      return documentStore.createAnnotations(items).length
+    },
+    [documentStore, session],
+  )
+
   return {
     tool,
     setTool,
@@ -420,5 +467,7 @@ export function useMinimalAnnotations(session: ImageSession | null) {
     canRedo: document.future.length > 0,
     redo,
     exportAnnotations,
+    importAnnotations,
+    importSegmentation,
   }
 }

@@ -44,6 +44,7 @@ type ChannelAccumulator = {
 
 export type AnnotationQuantificationResult = {
   geometry: AnnotationGeometryStats
+  centroid: { x: number; y: number } | null
   channels: AnnotationChannelStats[]
   elapsedMs: number
 }
@@ -442,15 +443,26 @@ export async function quantifyAnnotation(args: {
   if (endX <= startX || endY <= startY) {
     return {
       geometry,
+      centroid: null,
       channels: accumulators.map(finalizeAccumulator),
       elapsedMs: performance.now() - started,
     }
   }
 
   let pixelCount = 0
+  let centroidXSum = 0
+  let centroidYSum = 0
+  let lastYield = performance.now()
 
   for (let ty = range.firstTileY; ty <= range.lastTileY; ty++) {
     for (let tx = range.firstTileX; tx <= range.lastTileX; tx++) {
+      // Large hand-drawn regions may span many tiles, including tiles with
+      // no pixels inside the polygon. Yield even when no channels are active
+      // so navigation and cancellation can still run during geometry work.
+      if (performance.now() - lastYield >= 16) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        lastYield = performance.now()
+      }
       throwIfAborted(signal)
       const insidePixels = getInsidePixelsForTile({
         points,
@@ -464,6 +476,10 @@ export async function quantifyAnnotation(args: {
       })
       if (insidePixels.length === 0) continue
       pixelCount += insidePixels.length
+      for (const pixel of insidePixels) {
+        centroidXSum += tx * shape.tileWidth + pixel.localX + 0.5
+        centroidYSum += ty * shape.tileHeight + pixel.localY + 0.5
+      }
 
       for (const acc of accumulators) {
         throwIfAborted(signal)
@@ -497,6 +513,9 @@ export async function quantifyAnnotation(args: {
 
   return {
     geometry: { ...geometry, pixelCount },
+    centroid: pixelCount > 0
+      ? { x: centroidXSum / pixelCount, y: centroidYSum / pixelCount }
+      : null,
     channels: accumulators.map(finalizeAccumulator),
     elapsedMs: performance.now() - started,
   }

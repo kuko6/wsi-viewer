@@ -20,6 +20,14 @@ const IMPORT_COLORS: [number, number, number][] = [
 ]
 const EXPORT_CHUNK_CHARACTER_LIMIT = 256 * 1024
 
+function importedColor(value: unknown): [number, number, number] | null {
+  if (!Array.isArray(value) || value.length !== 3 ||
+      !value.every((channel) => typeof channel === 'number' && Number.isFinite(channel) && channel >= 0 && channel <= 255)) {
+    return null
+  }
+  return [value[0], value[1], value[2]]
+}
+
 function openRing(coordinates: number[][]): AnnotationPoint[] | null {
   const points: AnnotationPoint[] = []
   for (const coordinate of coordinates) {
@@ -73,7 +81,8 @@ export function annotationsFromGeoJson(
             : undefined,
         tool: 'polygon',
         points,
-        color: IMPORT_COLORS[index % IMPORT_COLORS.length],
+        color: importedColor(feature.properties?.annotationColor) ??
+          IMPORT_COLORS[index % IMPORT_COLORS.length],
         createdAt: Date.now(),
         quantification: { status: 'pending', visibleChannels: [] },
         smartSegmentation:
@@ -81,6 +90,7 @@ export function annotationsFromGeoJson(
           typeof feature.properties.smartSegmentation === 'object'
             ? feature.properties.smartSegmentation as ImageAnnotation['smartSegmentation']
             : undefined,
+        sourceProperties: feature.properties,
       })
     }
   }
@@ -106,8 +116,14 @@ function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
   // has been quantified, so the export is self-contained without diverging from
   // the format QuPath itself writes.
   const properties: Record<string, unknown> = {
+    ...annotation.sourceProperties,
     objectType: 'annotation',
     name: annotation.name,
+    annotationColor: annotation.color,
+  }
+  if (annotation.sourceProperties?.objectType &&
+      annotation.sourceProperties.objectType !== 'annotation') {
+    properties.sourceObjectType = annotation.sourceProperties.objectType
   }
   if (annotation.collectionId) {
     properties.annotationCollection = annotation.collectionId

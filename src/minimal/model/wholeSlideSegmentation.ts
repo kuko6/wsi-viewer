@@ -2,9 +2,12 @@ import type {
   SmartSegmentationInstance,
   WholeSlideNucleusSegmentationPlan,
 } from '../../lib/smartSegmentationExecution'
+import type { Feature, Geometry } from 'geojson'
+import { annotationsFromGeoJson } from '../../lib/annotationExport'
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
   type ImageAnnotation,
+  type SegmentationProperties,
   type SmartSegmentationProvenance,
 } from '../../types'
 import type { ImageSession } from './imageSession'
@@ -78,8 +81,10 @@ export type WholeSlideSegmentationStore = {
   materializeInstance: (
     chunkId: string,
     instanceIndex: number,
+    expectedOrdinal?: number,
   ) => WholeSlideMaterializedNucleus | null
   exportAnnotations: () => Iterable<ImageAnnotation>
+  importAnnotations: (features: Feature<Geometry, SegmentationProperties>[]) => number
 }
 
 type ActiveRun = {
@@ -123,7 +128,7 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
     run: IDLE_RUN,
   }
   let builder: WholeSlideChunkBuilder = createWholeSlideChunkBuilder()
-  let collectionRunId = crypto.randomUUID()
+  let collectionRunId: string = crypto.randomUUID()
   let nextOrdinal = 0
   let activeRun: ActiveRun | null = null
   const listeners = new Set<() => void>()
@@ -270,11 +275,14 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
       state = { ...state, visible }
       emit()
     },
-    materializeInstance: (chunkId, instanceIndex) => {
+    materializeInstance: (chunkId, instanceIndex, expectedOrdinal) => {
       if (activeRun) return null
       const chunkIndex = state.chunks.findIndex((chunk) => chunk.id === chunkId)
       const chunk = state.chunks[chunkIndex]
       if (!chunk) return null
+      if (expectedOrdinal !== undefined && chunk.ordinals[instanceIndex] !== expectedOrdinal) {
+        return null
+      }
       const points = wholeSlideInstancePoints(chunk, instanceIndex)
       if (!points) return null
       const ordinal = chunk.ordinals[instanceIndex]
@@ -299,6 +307,73 @@ function createWholeSlideSegmentationStore(): WholeSlideSegmentationStore {
           ? { ...state.provenance, score }
           : undefined,
       }
+    },
+    importAnnotations: (features) => {
+      if (activeRun) {
+        throw new Error('Wait for segmentation to finish before importing')
+      }
+      if (features.length === 0) return 0
+      const importedRunId = String(features[0].id ?? '').match(
+        /^whole-slide-nuclei:([^:]+):\d+$/,
+      )?.[1]
+      if (!importedRunId) throw new Error('Invalid whole-image nuclei export')
+      const chunks: WholeSlideSegmentationChunk[] = []
+      let nextBuilder = createWholeSlideChunkBuilder()
+      let maximumOrdinal = -1
+      let provenance: SmartSegmentationProvenance | null = null
+      const seenOrdinals = new Set<number>()
+      for (const feature of features) {
+        const match = String(feature.id ?? '').match(
+          /^whole-slide-nuclei:([^:]+):(\d+)$/,
+        )
+        const ordinal = match ? Number(match[2]) : NaN
+        if (
+          !match ||
+          match[1] !== importedRunId ||
+          !Number.isSafeInteger(ordinal) ||
+          ordinal > 0xffffffff ||
+          seenOrdinals.has(ordinal) ||
+          feature.geometry?.type !== 'Polygon'
+        ) {
+          throw new Error('Whole-image nuclei have inconsistent IDs')
+        }
+        seenOrdinals.add(ordinal)
+        const annotation = annotationsFromGeoJson([feature])[0]
+        if (
+          !annotation ||
+          !appendWholeSlideInstance(
+            nextBuilder,
+            {
+              points: annotation.points,
+              score: annotation.smartSegmentation?.score ?? 0,
+            },
+            ordinal,
+          )
+        ) {
+          throw new Error('Whole-image nuclei contain an invalid polygon')
+        }
+        maximumOrdinal = Math.max(maximumOrdinal, ordinal)
+        provenance ??= annotation.smartSegmentation ?? null
+        if (nextBuilder.instanceCount === WHOLE_SLIDE_CHUNK_CAPACITY) {
+          const chunk = finishWholeSlideChunk(nextBuilder)
+          if (chunk) chunks.push(chunk)
+          nextBuilder = createWholeSlideChunkBuilder()
+        }
+      }
+      const finalChunk = finishWholeSlideChunk(nextBuilder)
+      if (finalChunk) chunks.push(finalChunk)
+      resetCollection()
+      collectionRunId = importedRunId
+      nextOrdinal = maximumOrdinal + 1
+      state = {
+        chunks,
+        instanceCount: features.length,
+        visible: true,
+        provenance,
+        run: IDLE_RUN,
+      }
+      emit()
+      return features.length
     },
     exportAnnotations: () => {
       if (activeRun) {
@@ -358,6 +433,7 @@ const EMPTY_STORE: WholeSlideSegmentationStore = {
   setVisible: () => undefined,
   materializeInstance: () => null,
   exportAnnotations: () => [],
+  importAnnotations: () => 0,
 }
 
 export function wholeSlideSegmentationFor(

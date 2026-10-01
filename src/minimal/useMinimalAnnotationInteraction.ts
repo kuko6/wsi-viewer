@@ -70,6 +70,23 @@ function screenPointForEvent(
 
 // Ray-casting point-in-polygon test. Annotations are drawn as closed rings in
 // image-pixel coordinates; clicking anywhere inside selects the shape.
+const annotationBoundsCache = new WeakMap<AnnotationPoint[], [number, number, number, number]>()
+
+function annotationBounds(points: AnnotationPoint[]): [number, number, number, number] {
+  const cached = annotationBoundsCache.get(points)
+  if (cached) return cached
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const [x, y] of points) {
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+  }
+  const bounds: [number, number, number, number] = [minX, minY, maxX, maxY]
+  annotationBoundsCache.set(points, bounds)
+  return bounds
+}
+
 function pointInAnnotationPolygon(
   x: number,
   y: number,
@@ -651,6 +668,8 @@ export function useMinimalAnnotationInteraction(args: {
       const [x, y] = coordinate
       for (let index = annotations.length - 1; index >= 0; index--) {
         const annotation = annotations[index]
+        const [minX, minY, maxX, maxY] = annotationBounds(annotation.points)
+        if (x < minX || x > maxX || y < minY || y > maxY) continue
         if (pointInAnnotationPolygon(x, y, annotation.points)) {
           onSelectAnnotation(annotation.id)
           return

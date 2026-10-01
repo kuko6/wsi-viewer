@@ -1,6 +1,8 @@
+import { useMinimalAnnotationImport } from '../useMinimalAnnotationImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
+import { isGeoJsonFile } from '../../lib/geojson'
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
   type PaneDropZone,
@@ -14,6 +16,10 @@ import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { useMinimalWholeSlideSegmentation } from '../useMinimalWholeSlideSegmentation'
 import { annotationDisplayGroupKey } from '../lib/annotationGroups'
+import {
+  importedSegmentationKind,
+  type ImportedSegmentationDisplayMode,
+} from '../lib/importedSegmentationAnnotations'
 import {
   useMinimalSmartSegmentation,
   type SmartSegmentationPrompt,
@@ -92,11 +98,23 @@ export function MinimalPane(props: {
     canRedo,
     redo,
     exportAnnotations,
+    importAnnotations,
+    importSegmentation,
+    discardWholeSlideNuclei,
   } = useMinimalAnnotations(pane.session)
   const wholeSlideSegmentation = useMinimalWholeSlideSegmentation(pane.session)
+  const { annotationsImporting, annotationImportError, importAnnotationDocument, importDroppedFiles } =
+    useMinimalAnnotationImport(
+      pane.session,
+      { importAnnotations, importSegmentation, discardWholeSlideNuclei },
+      wholeSlideSegmentation.importAnnotations,
+    )
   const [hiddenAnnotationGroupKeys, setHiddenAnnotationGroupKeys] = useState<
     ReadonlySet<string>
   >(() => new Set())
+  const [importedDisplayModes, setImportedDisplayModes] = useState<
+    ReadonlyMap<string, ImportedSegmentationDisplayMode>
+  >(() => new Map())
   const materializedWholeSlideNuclei = useMemo(
     () =>
       annotations.filter(
@@ -117,13 +135,16 @@ export function MinimalPane(props: {
         ) {
           return wholeSlideSegmentation.visible
         }
-        return !hiddenAnnotationGroupKeys.has(
-          annotationDisplayGroupKey(annotation),
-        )
+        const groupKey = annotationDisplayGroupKey(annotation)
+        if (hiddenAnnotationGroupKeys.has(groupKey)) return false
+        const mode = importedDisplayModes.get(groupKey) ?? 'both'
+        return mode === 'both' ||
+          importedSegmentationKind(annotation.collectionId) === mode
       }),
     [
       annotations,
       hiddenAnnotationGroupKeys,
+      importedDisplayModes,
       wholeSlideSegmentation.visible,
     ],
   )
@@ -195,24 +216,29 @@ export function MinimalPane(props: {
       toolDockHidden,
     ],
   )
-  const selectWholeSlideNucleus = useCallback(
-    (chunkId: string, instanceIndex: number) => {
-      if (smartSegmentationBusy || smartSegmentationGloballyBusy) return
+  const makeWholeSlideNucleusEditable = useCallback(
+    (chunkId: string, instanceIndex: number, expectedOrdinal?: number) => {
+      if (smartSegmentationBusy || smartSegmentationGloballyBusy) return null
       const nucleus = wholeSlideSegmentation.materializeInstance(
         chunkId,
         instanceIndex,
+        expectedOrdinal,
       )
-      if (!nucleus) return
-      const id = materializeWholeSlideNucleus(nucleus)
-      if (id) selectAnnotationFromViewer(id)
+      return nucleus ? materializeWholeSlideNucleus(nucleus) : null
     },
     [
       materializeWholeSlideNucleus,
-      selectAnnotationFromViewer,
       smartSegmentationBusy,
       smartSegmentationGloballyBusy,
       wholeSlideSegmentation,
     ],
+  )
+  const selectWholeSlideNucleus = useCallback(
+    (chunkId: string, instanceIndex: number) => {
+      const id = makeWholeSlideNucleusEditable(chunkId, instanceIndex)
+      if (id) selectAnnotationFromViewer(id)
+    },
+    [makeWholeSlideNucleusEditable, selectAnnotationFromViewer],
   )
   const setWholeSlideNucleiVisible = useCallback(
     (visible: boolean) => {
@@ -272,6 +298,7 @@ export function MinimalPane(props: {
     setAnnotationsExporting(false)
     setAnnotationExportError(null)
     setHiddenAnnotationGroupKeys(new Set())
+    setImportedDisplayModes(new Map())
   }, [pane.session?.id])
 
   useEffect(() => {
@@ -305,6 +332,31 @@ export function MinimalPane(props: {
           (annotation) => annotation.id === selectedAnnotationId,
         )
         if (selected && annotationDisplayGroupKey(selected) === groupKey) {
+          selectAnnotation(null)
+        }
+      }
+    },
+    [annotations, selectAnnotation, selectedAnnotationId],
+  )
+
+  const setImportedDisplayMode = useCallback(
+    (groupKey: string, mode: ImportedSegmentationDisplayMode) => {
+      setImportedDisplayModes((current) => {
+        if ((current.get(groupKey) ?? 'both') === mode) return current
+        const next = new Map(current)
+        if (mode === 'both') next.delete(groupKey)
+        else next.set(groupKey, mode)
+        return next
+      })
+      if (selectedAnnotationId && mode !== 'both') {
+        const selected = annotations.find(
+          (annotation) => annotation.id === selectedAnnotationId,
+        )
+        if (
+          selected &&
+          annotationDisplayGroupKey(selected) === groupKey &&
+          importedSegmentationKind(selected.collectionId) !== mode
+        ) {
           selectAnnotation(null)
         }
       }
@@ -348,6 +400,20 @@ export function MinimalPane(props: {
   const openFiles = (files: FileList | File[]) => {
     const selected = Array.from(files)
     if (selected.length > 0) props.onOpenSources(selected)
+  }
+
+  const dropFiles = (files: FileList) => {
+    const dropped = Array.from(files)
+    if (dropped.length === 0) return
+    const geoJsonFiles = dropped.filter(isGeoJsonFile)
+    if (pane.session && !pane.loading && !pane.closing && geoJsonFiles.length > 0) {
+      onToolDockHiddenChange(false)
+      onOpenToolChange('annotations')
+      onAnnotationListOpenChange(true)
+      void importDroppedFiles(dropped)
+      return
+    }
+    props.onOpenSources(dropped)
   }
 
   const closeContextMenu = useCallback((restoreFocus = false) => {
@@ -400,7 +466,7 @@ export function MinimalPane(props: {
         if (paneDrag.onPaneDrop(event)) return
         event.preventDefault()
         props.onActivate()
-        openFiles(event.dataTransfer.files)
+        dropFiles(event.dataTransfer.files)
       }}
     >
       <main className="minimal-stage">
@@ -506,6 +572,7 @@ export function MinimalPane(props: {
         <MinimalViewerChrome
           active={props.active && !pane.closing}
           sessionId={pane.session?.id ?? null}
+          measurementSession={pane.session}
           fileName={pane.session?.fileName ?? null}
           loading={pane.loading}
           channels={channels}
@@ -532,9 +599,12 @@ export function MinimalPane(props: {
           }
           annotations={annotations}
           hiddenAnnotationGroupKeys={hiddenAnnotationGroupKeys}
+          importedDisplayModes={importedDisplayModes}
+          onImportedDisplayModeChange={setImportedDisplayMode}
           onAnnotationGroupVisibleChange={setAnnotationGroupVisible}
           onDeleteAnnotationGroup={deleteAnnotationGroup}
           wholeSlideNucleusCount={wholeSlideNucleusCount}
+          onMaterializeWholeSlideNucleus={makeWholeSlideNucleusEditable}
           wholeSlideNucleiVisible={wholeSlideSegmentation.visible}
           onWholeSlideNucleiVisibleChange={setWholeSlideNucleiVisible}
           selectedAnnotationId={selectedAnnotationId}
@@ -551,6 +621,9 @@ export function MinimalPane(props: {
           annotationsExporting={annotationsExporting}
           annotationExportError={annotationExportError}
           onExportAnnotations={() => void exportAnnotationDocument()}
+          annotationsImporting={annotationsImporting}
+          annotationImportError={annotationImportError}
+          onImportAnnotations={(file) => void importAnnotationDocument(file)}
           isAnchor={props.isAnchor}
           canLink={props.canLink}
           synchronized={props.synchronized}

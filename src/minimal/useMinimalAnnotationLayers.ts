@@ -34,6 +34,8 @@ const SMART_PROMPT_ERROR_COLOR: [number, number, number, number] = [
 ]
 const SELECTED_LINE_ALPHA = 255
 const ANNOTATION_PATH_CHUNK_SIZE = 256
+const ANNOTATION_DOT_MIN_COUNT = 500
+const ANNOTATION_DOT_LOD_THRESHOLD_PX = 4
 const EDIT_HANDLE_OUTLINE: [number, number, number, number] = [
   20, 158, 255, 255,
 ]
@@ -50,6 +52,41 @@ type AnnotationPathCacheEntry = {
   path: AnnotationPath
 }
 
+type AnnotationPointData = {
+  length: number
+  attributes: {
+    getPosition: { value: Float32Array; size: 2 }
+    getFillColor: { value: Uint8Array; size: 4 }
+  }
+}
+
+const annotationOverviewCache = new WeakMap<
+  AnnotationPoint[],
+  { x: number; y: number; size: number }
+>()
+
+function annotationOverview(points: AnnotationPoint[]) {
+  const cached = annotationOverviewCache.get(points)
+  if (cached) return cached
+  let sumX = 0, sumY = 0
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const [x, y] of points) {
+    sumX += x
+    sumY += y
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+  }
+  const overview = {
+    x: sumX / points.length,
+    y: sumY / points.length,
+    size: Math.max(maxX - minX, maxY - minY),
+  }
+  annotationOverviewCache.set(points, overview)
+  return overview
+}
+
 type PolygonDraftHandle = {
   index: number
   position: AnnotationPoint
@@ -62,13 +99,14 @@ const OVERLAY_DEPTH_PARAMS = {
   depthWriteEnabled: false,
 }
 
-// deck.gl overlays for manual annotations. Saved shapes are outline-only paths
-// because transparent GeoJSON polygons still pay the triangulation cost. The
-// saved and draft layers are memoized independently so a live stroke never
-// rebuilds all committed annotation geometry. Selection hit-testing remains
-// in JS; only the currently selected shape gets small pickable edit surfaces.
+// Committed shapes use outline-only paths because transparent polygons still
+// pay triangulation cost. Dense documents use one binary dot layer while the
+// view moves or the outlines become subpixel. Selection hit-testing remains
+// in JS; only the selected shape gets pickable edit surfaces.
 export function useMinimalAnnotationLayers(args: {
   annotations: ImageAnnotation[]
+  zoom: number
+  isNavigating: boolean
   selectedAnnotationId: string | null
   draftTool: ActiveAnnotationTool | null
   draftPoints: AnnotationPoint[]
@@ -120,6 +158,8 @@ export function useMinimalAnnotationLayers(args: {
 }): Layer[] {
   const {
     annotations,
+    zoom,
+    isNavigating,
     draftPoints,
     draftTool,
     editingEnabled,
@@ -191,6 +231,36 @@ export function useMinimalAnnotationLayers(args: {
     return next
   }, [annotationPaths])
 
+  const overview = useMemo(() => {
+    if (annotations.length < ANNOTATION_DOT_MIN_COUNT) return null
+    const positions = new Float32Array(annotations.length * 2)
+    const colors = new Uint8Array(annotations.length * 4)
+    let totalSize = 0
+    annotations.forEach((annotation, index) => {
+      const point = annotationOverview(annotation.points)
+      positions[index * 2] = point.x
+      positions[index * 2 + 1] = point.y
+      const colorOffset = index * 4
+      colors[colorOffset] = annotation.color[0]
+      colors[colorOffset + 1] = annotation.color[1]
+      colors[colorOffset + 2] = annotation.color[2]
+      colors[colorOffset + 3] = ANNOTATION_LINE_ALPHA
+      totalSize += point.size
+    })
+    const data: AnnotationPointData = {
+      length: annotations.length,
+      attributes: {
+        getPosition: { value: positions, size: 2 },
+        getFillColor: { value: colors, size: 4 },
+      },
+    }
+    return { data, averageSize: totalSize / annotations.length }
+  }, [annotations])
+  const useDots = overview !== null && (
+    isNavigating ||
+    overview.averageSize * Math.pow(2, zoom) < ANNOTATION_DOT_LOD_THRESHOLD_PX
+  )
+
   // Only the selected annotation gets an invisible filled picking surface.
   // This makes dragging anywhere inside the region move it without returning
   // all saved polygons to the more expensive filled GeoJSON path.
@@ -223,7 +293,8 @@ export function useMinimalAnnotationLayers(args: {
 
   // Keep committed outlines in modest, identity-stable chunks. Appending one
   // Smart Click result then only asks deck.gl to rebuild the final chunk rather
-  // than repacking every annotation accumulated so far.
+  // than repacking every annotation accumulated so far. During navigation,
+  // toggle visibility without discarding their GPU buffers.
   const committedLayers = useMemo<Layer[]>(() => {
     if (!hasImage) return []
     return annotationPathChunks.map(
@@ -233,6 +304,7 @@ export function useMinimalAnnotationLayers(args: {
           data: paths,
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
+          visible: !useDots,
           getPath: (datum) => datum.path,
           getColor: (datum) => [...datum.color, ANNOTATION_LINE_ALPHA],
           getWidth: 1.5,
@@ -241,7 +313,24 @@ export function useMinimalAnnotationLayers(args: {
           parameters: OVERLAY_DEPTH_PARAMS,
         }),
     )
-  }, [annotationPathChunks, hasImage])
+  }, [annotationPathChunks, hasImage, useDots])
+
+  const overviewLayer = useMemo<Layer | null>(() => {
+    if (!hasImage || !overview) return null
+    return new ScatterplotLayer({
+      id: `minimal-annotation-overview-#${DETAIL_VIEW_ID}#`,
+      data: overview.data,
+      coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+      pickable: false,
+      visible: useDots,
+      filled: true,
+      stroked: false,
+      radiusUnits: 'pixels',
+      getRadius: 1.5,
+      radiusMinPixels: 1,
+      parameters: OVERLAY_DEPTH_PARAMS,
+    })
+  }, [hasImage, overview, useDots])
 
   // Selection is a one-object overlay, so changing the selected annotation no
   // longer invalidates color and width attributes across every saved outline.
@@ -470,6 +559,7 @@ export function useMinimalAnnotationLayers(args: {
     () =>
       [
         ...committedLayers,
+        overviewLayer,
         selectedOutlineLayer,
         editBodyLayer,
         editEdgeLayer,
@@ -481,6 +571,7 @@ export function useMinimalAnnotationLayers(args: {
       ].filter((layer): layer is Layer => !!layer),
     [
       committedLayers,
+      overviewLayer,
       draftLayer,
       editBodyLayer,
       editEdgeLayer,
