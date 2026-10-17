@@ -16,6 +16,16 @@ export type AnnotationDisplayGroup = {
   annotations: ImageAnnotation[]
 }
 
+// Display settings exist before a group's annotations are inspected (for
+// example when resolving a style during rendering), so the group kind must be
+// recoverable from its key alone.
+export function annotationGroupKindForKey(
+  key: string,
+): AnnotationDisplayGroup['kind'] {
+  if (importedCollectionLabel(key)) return 'imported'
+  return key.startsWith('smart:') ? 'smart' : 'manual'
+}
+
 export function annotationDisplayGroupKey(
   annotation: ImageAnnotation,
 ): string {

@@ -35,6 +35,7 @@ import { hexToRgb, rgbToHex } from '../../lib/color'
 import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
+import type { AnnotationStyleResolver } from '../model/annotationDisplay'
 import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
 import { ReadyColorPaletteExtension } from '../ReadyColorPaletteExtension'
 
@@ -157,6 +158,7 @@ export function MinimalVivViewer(props: {
   smartSegmentationPrompt: SmartSegmentationPrompt | null
   smartSegmentationError: string | null
   annotations: ImageAnnotation[]
+  annotationStyleResolver: AnnotationStyleResolver
   wholeSlideSegmentationChunks: readonly WholeSlideSegmentationChunk[]
   wholeSlideSegmentationVisible: boolean
   onSelectWholeSlideNucleus: (
@@ -347,6 +349,7 @@ export function MinimalVivViewer(props: {
         : 0
   const annotationLayers = useMinimalAnnotationLayers({
     annotations: props.annotations,
+    styleResolver: props.annotationStyleResolver,
     zoom,
     isNavigating,
     selectedAnnotationId: props.selectedAnnotationId,

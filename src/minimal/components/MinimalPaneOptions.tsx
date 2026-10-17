@@ -5,6 +5,7 @@ import {
   IconLayoutColumns,
   IconLayoutRows,
   IconLink,
+  IconListDetails,
   IconSquareX,
   IconTarget,
   IconZoomCheck,
@@ -69,10 +70,13 @@ export function MinimalPaneOptions(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
+  // Present while a visible group is colored by class in this pane.
+  classLegend?: { visible: boolean; onToggle: () => void } | null
   onRequestClose: () => void
   actions: MinimalPaneActions
 }) {
   const contextMenu = props.variant === 'context'
+  const classLegend = props.classLegend
   const runAction = (action: () => void) => {
     props.onRequestClose()
     action()
@@ -154,6 +158,24 @@ export function MinimalPaneOptions(props: {
             : props.actions.toggleSynchronized
         }
       />
+      {classLegend && (
+        <>
+          <div className="minimal-action-separator" role="separator" />
+          <PaneOption
+            contextMenu={contextMenu}
+            icon={IconListDetails}
+            label="Show class legend"
+            active={classLegend.visible}
+            checked={classLegend.visible}
+            title="Show which color means which class in this pane"
+            onClick={
+              contextMenu
+                ? () => runAction(classLegend.onToggle)
+                : classLegend.onToggle
+            }
+          />
+        </>
+      )}
       <div className="minimal-action-separator" role="separator" />
       <PaneOption
         contextMenu={contextMenu}

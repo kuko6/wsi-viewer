@@ -1,0 +1,386 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  IconChevronLeft,
+  IconEye,
+  IconEyeOff,
+  IconPlus,
+  IconSearch,
+  IconTrash,
+} from '@tabler/icons-react'
+import { hexToRgb, rgbToHex } from '../../lib/color'
+import { importedCollectionFileName } from '../lib/importedSegmentationAnnotations'
+import {
+  ANNOTATION_PRESET_COLORS,
+  classColorFor,
+  type AnnotationGroupColorMode,
+  type Rgb,
+} from '../model/annotationDisplay'
+import type {
+  AnnotationDisplayActions,
+  AnnotationGroupView,
+} from '../useMinimalAnnotationDisplay'
+import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
+import { Slider } from './Slider'
+
+// Long class lists get a search field, and very long ones are cut with an
+// explicit "Show N more" row rather than silently.
+const CLASS_SEARCH_THRESHOLD = 12
+const CLASS_LIST_LIMIT = 64
+
+function sameColor(left: Rgb, right: Rgb) {
+  return left[0] === right[0] && left[1] === right[1] && left[2] === right[2]
+}
+
+function countLabel(count: number, singular: string, plural = `${singular}s`) {
+  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
+}
+
+function groupSummary(view: AnnotationGroupView): string {
+  const total = view.group.annotations.length
+  if (view.group.kind === 'smart') {
+    return `${countLabel(total, 'annotation')} from Smart Click`
+  }
+  if (view.group.kind === 'manual') return countLabel(total, 'annotation')
+  const classCount = view.classes.filter((entry) => entry.count > 0).length
+  return [
+    view.cellCount > 0 ? countLabel(view.cellCount, 'cell') : null,
+    view.nucleusCount > 0 ? countLabel(view.nucleusCount, 'nucleus', 'nuclei') : null,
+    view.hasClasses ? countLabel(classCount, 'class', 'classes') : null,
+  ].filter(Boolean).join(' · ')
+}
+
+// How one annotation group looks in this split (design system
+// AnnotationDisplaySettings). It replaces the annotation list in the same
+// drawer, macOS System Settings style; the back link or Escape returns.
+export function AnnotationDisplaySettings(props: {
+  view: AnnotationGroupView
+  actions: AnnotationDisplayActions
+  onBack: () => void
+  onDeleteGroup: () => void
+}) {
+  const { actions, onBack, view } = props
+  const { display, group } = view
+  const imported = group.kind === 'imported'
+  const backRef = useRef<HTMLButtonElement>(null)
+  const [classQuery, setClassQuery] = useState('')
+  const [showAllClasses, setShowAllClasses] = useState(false)
+
+  useEffect(() => {
+    backRef.current?.focus()
+  }, [])
+
+  // Capture before the drawer's global Escape handler, which would otherwise
+  // close the whole Annotations surface instead of stepping back one level.
+  // Text fields, open menus and the drawing toolbar's popovers keep their own
+  // Escape behavior.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target
+      if (
+        target instanceof HTMLInputElement && target.type !== 'range' &&
+        target.type !== 'color'
+      ) {
+        return
+      }
+      if (
+        target instanceof Element &&
+        target.closest('[role="menu"], .minimal-annotation-toolbar')
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      onBack()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [onBack])
+
+  const colorOptions: readonly SegmentedOption<AnnotationGroupColorMode>[] = imported
+    ? [
+        { value: 'single', label: 'One color' },
+        {
+          value: 'class',
+          label: 'Class',
+          disabled: !view.hasClasses,
+          title: view.hasClasses
+            ? 'Color each cell by its classification'
+            : 'This file has no classes',
+        },
+        {
+          value: 'unique',
+          label: 'Per cell',
+          title: 'Give touching cells different colors',
+        },
+      ]
+    : [
+        { value: 'single', label: 'One color' },
+        {
+          value: 'own',
+          label: 'Own colors',
+          title: 'Use the color each annotation got from its row',
+        },
+      ]
+
+  const filteredClasses = useMemo(() => {
+    const query = classQuery.trim().toLowerCase()
+    return query
+      ? view.classes.filter((entry) => entry.name.toLowerCase().includes(query))
+      : view.classes
+  }, [classQuery, view.classes])
+  const shownClasses = showAllClasses
+    ? filteredClasses
+    : filteredClasses.slice(0, CLASS_LIST_LIMIT)
+  const remainingClasses = filteredClasses.length - shownClasses.length
+  const hasEditedClasses = Object.keys(display.classColors).length > 0
+  const fileName = imported ? importedCollectionFileName(group.key) : null
+  const total = group.annotations.length
+  const pickColor = (color: Rgb) =>
+    actions.updateGroup(group.key, { colorBy: 'single', color })
+  const customColor = !ANNOTATION_PRESET_COLORS.some((preset) =>
+    sameColor(preset.color, display.color),
+  )
+
+  return (
+    <div className="minimal-display-settings">
+      <header className="minimal-display-settings-head">
+        <button
+          ref={backRef}
+          type="button"
+          className="minimal-display-back"
+          title="Back to annotations (Escape)"
+          onClick={onBack}
+        >
+          <IconChevronLeft aria-hidden="true" size={14} stroke={1.7} />
+          Annotations
+        </button>
+        <h2 id="minimal-annotation-list-tools-title" title={group.label}>
+          {group.label}
+        </h2>
+        {fileName && <p className="file" title={fileName}>{fileName}</p>}
+        <p className="sub">{groupSummary(view)}</p>
+      </header>
+      <div className="minimal-display-settings-body">
+        <div className="minimal-settings">
+          {imported && view.cellCount > 0 && view.nucleusCount > 0 && (
+            <div className="minimal-setting">
+              <span>Show</span>
+              <SegmentedControl
+                label="Show"
+                value={display.show}
+                options={[
+                  { value: 'cell', label: 'Cells' },
+                  { value: 'nucleus', label: 'Nuclei' },
+                  { value: 'both', label: 'Both' },
+                ]}
+                onChange={(show) => actions.updateGroup(group.key, { show })}
+              />
+            </div>
+          )}
+          <div className="minimal-setting">
+            <span>Style</span>
+            <SegmentedControl
+              label="Style"
+              value={display.style}
+              options={[
+                { value: 'outline', label: 'Outline' },
+                { value: 'filled', label: 'Filled' },
+              ]}
+              onChange={(style) => actions.updateGroup(group.key, { style })}
+            />
+          </div>
+          <div className="minimal-setting">
+            <span>Opacity</span>
+            <Slider
+              label="Opacity"
+              value={Math.round(display.opacity * 100)}
+              unit="%"
+              onChange={(value) =>
+                actions.updateGroup(group.key, { opacity: value / 100 })}
+            />
+          </div>
+          <div className="minimal-setting">
+            <span>Color by</span>
+            <SegmentedControl
+              label="Color by"
+              value={view.colorBy}
+              options={colorOptions}
+              onChange={(colorBy) => actions.updateGroup(group.key, { colorBy })}
+            />
+          </div>
+          {view.colorBy === 'single' && (
+            <div className="minimal-setting">
+              <span>Color</span>
+              <div className="minimal-color-presets" role="group" aria-label="Color">
+                {ANNOTATION_PRESET_COLORS.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    style={{ background: rgbToHex(preset.color) }}
+                    aria-label={preset.name}
+                    title={preset.name}
+                    aria-pressed={sameColor(preset.color, display.color)}
+                    onClick={() => pickColor(preset.color)}
+                  />
+                ))}
+                <label
+                  className={`custom${customColor ? ' selected' : ''}`}
+                  title="Custom color…"
+                  style={customColor ? { background: rgbToHex(display.color) } : undefined}
+                >
+                  {!customColor && <IconPlus aria-hidden="true" size={12} stroke={1.8} />}
+                  <input
+                    type="color"
+                    value={rgbToHex(display.color)}
+                    aria-label="Custom color"
+                    onChange={(event) => pickColor(hexToRgb(event.currentTarget.value))}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+          {!imported && view.colorBy === 'single' && (
+            <p className="minimal-setting-hint">
+              Shows all {countLabel(total, 'annotation')} in this color in this
+              split. Own colors shows the color each one got from its row.
+            </p>
+          )}
+        </div>
+        {view.colorBy === 'class' && (
+          <section className="minimal-class-section" aria-label="Classes">
+            <div className="minimal-class-head">
+              <strong>Classes</strong>
+              <span>
+                <button
+                  type="button"
+                  className="minimal-link"
+                  disabled={display.hiddenClasses.size === 0}
+                  onClick={() => actions.showAllClasses(group.key)}
+                >
+                  Show all
+                </button>
+                <button
+                  type="button"
+                  className="minimal-link"
+                  disabled={!hasEditedClasses}
+                  onClick={() => actions.resetClassColors(group.key)}
+                >
+                  Reset colors
+                </button>
+              </span>
+            </div>
+            {view.classes.length > CLASS_SEARCH_THRESHOLD && (
+              <label className="minimal-class-search">
+                <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+                <input
+                  type="search"
+                  placeholder="Search classes"
+                  aria-label="Search classes"
+                  value={classQuery}
+                  onChange={(event) => setClassQuery(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape') return
+                    // First Escape clears the query, the next steps back.
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (classQuery) setClassQuery('')
+                    else onBack()
+                  }}
+                />
+              </label>
+            )}
+            <ul className="minimal-class-list">
+              {shownClasses.map((entry) => {
+                const hidden = display.hiddenClasses.has(entry.key)
+                const color = classColorFor(display, entry)
+                const edited = entry.key in display.classColors
+                return (
+                  <li
+                    key={entry.key}
+                    className={`minimal-class-row${hidden ? ' is-hidden' : ''}`}
+                  >
+                    <label
+                      className="minimal-class-swatch"
+                      title={`Change color of ${entry.name}`}
+                      style={{ background: rgbToHex(color) }}
+                    >
+                      <input
+                        type="color"
+                        value={rgbToHex(color)}
+                        aria-label={`Color of ${entry.name}`}
+                        onChange={(event) =>
+                          actions.setClassColor(
+                            group.key,
+                            entry.key,
+                            hexToRgb(event.currentTarget.value),
+                          )}
+                      />
+                    </label>
+                    <span className="name" title={entry.name}>
+                      {entry.name}
+                      {edited && <span className="edited">edited</span>}
+                    </span>
+                    <span className="count">{entry.count.toLocaleString()}</span>
+                    <button
+                      type="button"
+                      className="minimal-icon-button"
+                      aria-label={`${hidden ? 'Show' : 'Hide'} ${entry.name}`}
+                      title={`${hidden ? 'Show' : 'Hide'} (⌥ click to show only this class)`}
+                      onClick={(event) =>
+                        event.altKey
+                          ? actions.isolateClass(group.key, entry.key)
+                          : actions.setClassVisible(group.key, entry.key, hidden)}
+                    >
+                      {hidden ? (
+                        <IconEyeOff aria-hidden="true" size={16} stroke={1.6} />
+                      ) : (
+                        <IconEye aria-hidden="true" size={16} stroke={1.6} />
+                      )}
+                    </button>
+                  </li>
+                )
+              })}
+              {remainingClasses > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    className="minimal-class-more"
+                    onClick={() => setShowAllClasses(true)}
+                  >
+                    Show {remainingClasses.toLocaleString()} more
+                  </button>
+                </li>
+              )}
+              {filteredClasses.length === 0 && (
+                <li className="minimal-class-empty">No classes match</li>
+              )}
+            </ul>
+          </section>
+        )}
+      </div>
+      <footer className="minimal-display-settings-foot">
+        <button
+          type="button"
+          onClick={() => actions.setGroupVisible(group.key, display.hidden)}
+        >
+          {display.hidden ? (
+            <IconEye aria-hidden="true" size={16} stroke={1.6} />
+          ) : (
+            <IconEyeOff aria-hidden="true" size={16} stroke={1.6} />
+          )}
+          <span>{display.hidden ? 'Show group' : 'Hide group'}</span>
+        </button>
+        <button
+          type="button"
+          className="danger"
+          title="Undo can restore them"
+          onClick={props.onDeleteGroup}
+        >
+          <IconTrash aria-hidden="true" size={16} stroke={1.6} />
+          <span>{imported ? 'Remove group…' : `Delete all ${total.toLocaleString()}…`}</span>
+        </button>
+      </footer>
+    </div>
+  )
+}

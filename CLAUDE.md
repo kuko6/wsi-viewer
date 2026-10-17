@@ -62,6 +62,16 @@ They deliberately share Electron, the secure local-file protocol, image
 loaders, color/contrast helpers, and pure pane-layout transforms. Do not assume
 that a feature in the legacy surface is already available in the minimal one.
 
+## Design system
+
+The minimal UI follows the "WSI Viewer" design system:
+https://claude.ai/artifact/4PLiiE9VqrnjDBgi4qWSNK
+Read its README first, then the guidelines of each component you touch.
+Use its token names for CSS variables (for example --surface, --accent,
+--radius-md) instead of hard-coded values. Its previews use wsi-* class
+names; keep the existing minimal-* names in code and map them using the
+"From the current code" section.
+
 ## Commands
 
 ```bash
@@ -287,6 +297,16 @@ MinimalApp
 - Annotation history has no toolbar buttons. Use `Cmd/Ctrl+Z` for undo and
   `Cmd/Ctrl+Shift+Z` (plus `Ctrl+Y`) for redo. A committed edit clears the redo
   branch; transient geometry previews/cancelled drags do not.
+- Group display settings (Show cells/nuclei, Outline/Filled, opacity, Color
+  by, class colors and visibility) are **per pane**, like channels:
+  `useMinimalAnnotationDisplay.ts` owns them, `model/annotationDisplay.ts`
+  resolves per-annotation styles by reusing the legacy
+  `enumerateSegmentationClasses` / `makeSegmentationColorAccessor`. They never
+  touch the session document or exports. The style resolver's identity
+  changes only with settings, so layers use it as their style update trigger;
+  keep it independent of document edits. Imported groups with classes split
+  into class subgroups in the list; a ClassLegend shows for the most recently
+  styled class-colored group.
 - Annotation points and exports remain level-0 image-pixel coordinates.
   GeoJSON export is a QuPath-style Polygon FeatureCollection and preserves the
   stable annotation UUID across repeated exports.

@@ -21,8 +21,11 @@ import type {
   MinimalAnnotationInsertionHandle,
   MinimalAnnotationVertexHandle,
 } from './useMinimalAnnotationEditing'
+import type {
+  AnnotationRenderStyle,
+  AnnotationStyleResolver,
+} from './model/annotationDisplay'
 
-const ANNOTATION_LINE_ALPHA = 230
 const ANNOTATION_DRAFT_COLOR: [number, number, number, number] = [
   255, 235, 0, 230,
 ]
@@ -43,13 +46,33 @@ const EDIT_HANDLE_OUTLINE: [number, number, number, number] = [
 type AnnotationPath = {
   id: string
   path: AnnotationPoint[]
-  color: [number, number, number]
+  style: AnnotationRenderStyle
 }
 
 type AnnotationPathCacheEntry = {
   points: AnnotationPoint[]
-  color: [number, number, number]
+  style: AnnotationRenderStyle
   path: AnnotationPath
+}
+
+function reuseChunks<Item>(
+  items: readonly Item[],
+  previous: readonly Item[][],
+): Item[][] {
+  const next: Item[][] = []
+  for (
+    let start = 0, chunkIndex = 0;
+    start < items.length;
+    start += ANNOTATION_PATH_CHUNK_SIZE, chunkIndex++
+  ) {
+    const end = Math.min(items.length, start + ANNOTATION_PATH_CHUNK_SIZE)
+    const existing = previous[chunkIndex]
+    const reusable =
+      existing?.length === end - start &&
+      existing.every((item, index) => item === items[start + index])
+    next.push(reusable ? existing : items.slice(start, end))
+  }
+  return next
 }
 
 type AnnotationPointData = {
@@ -105,6 +128,9 @@ const OVERLAY_DEPTH_PARAMS = {
 // in JS; only the selected shape gets pickable edit surfaces.
 export function useMinimalAnnotationLayers(args: {
   annotations: ImageAnnotation[]
+  // Per-split group display settings (color, opacity, fill). A new resolver
+  // means the settings changed; document edits keep the same one.
+  styleResolver: AnnotationStyleResolver
   zoom: number
   isNavigating: boolean
   selectedAnnotationId: string | null
@@ -170,35 +196,40 @@ export function useMinimalAnnotationLayers(args: {
     selectedAnnotationId,
     smartSegmentationError,
     smartSegmentationPrompt,
+    styleResolver,
     vertexHandles,
   } = args
   const annotationPathCacheRef = useRef(
     new Map<string, AnnotationPathCacheEntry>(),
   )
   const annotationChunkCacheRef = useRef<AnnotationPath[][]>([])
+  const fillChunkCacheRef = useRef<ImageAnnotation[][]>([])
   const annotationPaths = useMemo<AnnotationPath[]>(
     () => {
       const previous = annotationPathCacheRef.current
       const next = new Map<string, AnnotationPathCacheEntry>()
       const paths = annotations.map((annotation) => {
         const cached = previous.get(annotation.id)
+        const style = styleResolver(annotation)
         if (
           cached &&
           cached.points === annotation.points &&
-          cached.color === annotation.color
+          cached.style === style
         ) {
           next.set(annotation.id, cached)
           return cached.path
         }
         const entry: AnnotationPathCacheEntry = {
           points: annotation.points,
-          color: annotation.color,
+          style,
           path: {
             id: annotation.id,
             // PathLayer draws open paths, so repeat the first vertex once when
             // this annotation's geometry actually changes.
-            path: [...annotation.points, annotation.points[0]],
-            color: annotation.color,
+            path: cached?.points === annotation.points
+              ? cached.path.path
+              : [...annotation.points, annotation.points[0]],
+            style,
           },
         }
         next.set(annotation.id, entry)
@@ -207,29 +238,25 @@ export function useMinimalAnnotationLayers(args: {
       annotationPathCacheRef.current = next
       return paths
     },
-    [annotations],
+    [annotations, styleResolver],
   )
   const annotationPathChunks = useMemo(() => {
-    const previous = annotationChunkCacheRef.current
-    const next: AnnotationPath[][] = []
-    for (
-      let start = 0, chunkIndex = 0;
-      start < annotationPaths.length;
-      start += ANNOTATION_PATH_CHUNK_SIZE, chunkIndex++
-    ) {
-      const end = Math.min(
-        annotationPaths.length,
-        start + ANNOTATION_PATH_CHUNK_SIZE,
-      )
-      const existing = previous[chunkIndex]
-      const reusable =
-        existing?.length === end - start &&
-        existing.every((path, index) => path === annotationPaths[start + index])
-      next.push(reusable ? existing : annotationPaths.slice(start, end))
-    }
+    const next = reuseChunks(annotationPaths, annotationChunkCacheRef.current)
     annotationChunkCacheRef.current = next
     return next
   }, [annotationPaths])
+
+  // Only groups set to Filled pay for triangulated polygons. Chunks keep their
+  // identity while their annotations are unchanged, so a style change only
+  // refreshes fill colors instead of re-tessellating every filled cell.
+  const fillChunks = useMemo(() => {
+    const filled = annotations.filter(
+      (annotation) => styleResolver(annotation).fill !== null,
+    )
+    const next = reuseChunks(filled, fillChunkCacheRef.current)
+    fillChunkCacheRef.current = next
+    return next
+  }, [annotations, styleResolver])
 
   const overview = useMemo(() => {
     if (annotations.length < ANNOTATION_DOT_MIN_COUNT) return null
@@ -241,10 +268,11 @@ export function useMinimalAnnotationLayers(args: {
       positions[index * 2] = point.x
       positions[index * 2 + 1] = point.y
       const colorOffset = index * 4
-      colors[colorOffset] = annotation.color[0]
-      colors[colorOffset + 1] = annotation.color[1]
-      colors[colorOffset + 2] = annotation.color[2]
-      colors[colorOffset + 3] = ANNOTATION_LINE_ALPHA
+      const line = styleResolver(annotation).line
+      colors[colorOffset] = line[0]
+      colors[colorOffset + 1] = line[1]
+      colors[colorOffset + 2] = line[2]
+      colors[colorOffset + 3] = line[3]
       totalSize += point.size
     })
     const data: AnnotationPointData = {
@@ -255,7 +283,7 @@ export function useMinimalAnnotationLayers(args: {
       },
     }
     return { data, averageSize: totalSize / annotations.length }
-  }, [annotations])
+  }, [annotations, styleResolver])
   const useDots = overview !== null && (
     isNavigating ||
     overview.averageSize * Math.pow(2, zoom) < ANNOTATION_DOT_LOD_THRESHOLD_PX
@@ -306,14 +334,35 @@ export function useMinimalAnnotationLayers(args: {
           pickable: false,
           visible: !useDots,
           getPath: (datum) => datum.path,
-          getColor: (datum) => [...datum.color, ANNOTATION_LINE_ALPHA],
-          getWidth: 1.5,
+          getColor: (datum) => datum.style.line,
+          getWidth: (datum) => datum.style.width,
           widthUnits: 'pixels',
           widthMinPixels: 1,
           parameters: OVERLAY_DEPTH_PARAMS,
         }),
     )
   }, [annotationPathChunks, hasImage, useDots])
+
+  const fillLayers = useMemo<Layer[]>(() => {
+    if (!hasImage) return []
+    return fillChunks.map(
+      (chunk, chunkIndex) =>
+        new PolygonLayer<ImageAnnotation>({
+          id: `minimal-polygon-annotation-fill-${chunkIndex}-#${DETAIL_VIEW_ID}#`,
+          data: chunk,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          visible: !useDots,
+          filled: true,
+          stroked: false,
+          getPolygon: (annotation) => annotation.points,
+          getFillColor: (annotation) =>
+            styleResolver(annotation).fill ?? [0, 0, 0, 0],
+          updateTriggers: { getFillColor: styleResolver },
+          parameters: OVERLAY_DEPTH_PARAMS,
+        }),
+    )
+  }, [fillChunks, hasImage, styleResolver, useDots])
 
   const overviewLayer = useMemo<Layer | null>(() => {
     if (!hasImage || !overview) return null
@@ -346,7 +395,7 @@ export function useMinimalAnnotationLayers(args: {
       coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
       pickable: false,
       getPath: (datum) => datum.path,
-      getColor: (datum) => [...datum.color, SELECTED_LINE_ALPHA],
+      getColor: (datum) => [...datum.style.color, SELECTED_LINE_ALPHA],
       getWidth: 2.5,
       widthUnits: 'pixels',
       widthMinPixels: 1,
@@ -558,6 +607,7 @@ export function useMinimalAnnotationLayers(args: {
   return useMemo(
     () =>
       [
+        ...fillLayers,
         ...committedLayers,
         overviewLayer,
         selectedOutlineLayer,
@@ -571,6 +621,7 @@ export function useMinimalAnnotationLayers(args: {
       ].filter((layer): layer is Layer => !!layer),
     [
       committedLayers,
+      fillLayers,
       overviewLayer,
       draftLayer,
       editBodyLayer,

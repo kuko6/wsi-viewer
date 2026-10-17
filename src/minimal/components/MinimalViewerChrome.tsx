@@ -19,7 +19,11 @@ import type {
   MinimalPaneActions,
 } from "../../types";
 import type { OmeLikeMetadata } from "../../lib/imageLoaders/types";
-import type { ImportedSegmentationDisplayMode } from "../lib/importedSegmentationAnnotations";
+import type { AnnotationStyleResolver } from "../model/annotationDisplay";
+import type {
+  AnnotationDisplayActions,
+  AnnotationGroupView,
+} from "../useMinimalAnnotationDisplay";
 import { AnnotationListPanel } from "./AnnotationListPanel";
 import type { ImageSession } from "../model/imageSession";
 import { ChannelPanel } from "./ChannelPanel";
@@ -65,16 +69,10 @@ export function MinimalViewerChrome(props: {
   annotationTool: MinimalAnnotationTool;
   onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
   annotations: ImageAnnotation[];
-  hiddenAnnotationGroupKeys: ReadonlySet<string>;
-  importedDisplayModes: ReadonlyMap<string, ImportedSegmentationDisplayMode>;
-  onImportedDisplayModeChange: (
-    groupKey: string,
-    mode: ImportedSegmentationDisplayMode,
-  ) => void;
-  onAnnotationGroupVisibleChange: (
-    groupKey: string,
-    visible: boolean,
-  ) => void;
+  annotationGroups: AnnotationGroupView[];
+  annotationDisplayActions: AnnotationDisplayActions;
+  annotationStyleResolver: AnnotationStyleResolver;
+  classLegend: { visible: boolean; onToggle: () => void } | null;
   onDeleteAnnotationGroup: (
     groupKey: string,
     ids: readonly string[],
@@ -242,6 +240,7 @@ export function MinimalViewerChrome(props: {
               canLink={props.canLink}
               synchronized={props.synchronized}
               canClosePane={props.canClosePane}
+              classLegend={props.classLegend}
               onRequestClose={() => props.onOpenToolChange(null)}
               actions={props.actions}
             />
@@ -279,12 +278,9 @@ export function MinimalViewerChrome(props: {
                 measurementSession={props.measurementSession}
                 measurementPixelType={props.channels.sourcePixelType}
                 annotations={props.annotations}
-                hiddenAnnotationGroupKeys={props.hiddenAnnotationGroupKeys}
-                importedDisplayModes={props.importedDisplayModes}
-                onImportedDisplayModeChange={props.onImportedDisplayModeChange}
-                onAnnotationGroupVisibleChange={
-                  props.onAnnotationGroupVisibleChange
-                }
+                groups={props.annotationGroups}
+                displayActions={props.annotationDisplayActions}
+                styleResolver={props.annotationStyleResolver}
                 onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
                 channels={props.channels.channels}
                 channelsVisible={props.channels.channelsVisible}

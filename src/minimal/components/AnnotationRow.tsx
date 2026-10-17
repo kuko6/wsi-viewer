@@ -71,6 +71,9 @@ function annotationPreviewPath(points: ImageAnnotation["points"]): string {
 
 export const AnnotationRow = memo(function AnnotationRow(props: {
   annotation: ImageAnnotation;
+  // How the annotation currently draws in this split (group display
+  // settings may recolor it); the color picker still edits its own color.
+  displayColor?: [number, number, number];
   selected: boolean;
   actions: AnnotationRowActions;
 }) {
@@ -83,7 +86,7 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
     () => annotationPreviewPath(annotation.points),
     [annotation.points],
   );
-  const previewColor = `rgb(${annotation.color.join(" ")})`;
+  const previewColor = `rgb(${(props.displayColor ?? annotation.color).join(" ")})`;
   const deleteLabel = importedSegmentationKind(annotation.collectionId)
     ? `Delete ${annotation.name} and its paired region; Undo restores both`
     : `Delete ${annotation.name}; Undo can restore it`;

@@ -15,17 +15,14 @@ import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { useMinimalWholeSlideSegmentation } from '../useMinimalWholeSlideSegmentation'
-import { annotationDisplayGroupKey } from '../lib/annotationGroups'
-import {
-  importedSegmentationKind,
-  type ImportedSegmentationDisplayMode,
-} from '../lib/importedSegmentationAnnotations'
+import { useMinimalAnnotationDisplay } from '../useMinimalAnnotationDisplay'
 import {
   useMinimalSmartSegmentation,
   type SmartSegmentationPrompt,
 } from '../useMinimalSmartSegmentation'
 import { MinimalVivViewer } from './MinimalVivViewer'
 import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
+import { ClassLegend } from './ClassLegend'
 import {
   MinimalViewerChrome,
   type MinimalViewerTool,
@@ -109,12 +106,6 @@ export function MinimalPane(props: {
       { importAnnotations, importSegmentation, discardWholeSlideNuclei },
       wholeSlideSegmentation.importAnnotations,
     )
-  const [hiddenAnnotationGroupKeys, setHiddenAnnotationGroupKeys] = useState<
-    ReadonlySet<string>
-  >(() => new Set())
-  const [importedDisplayModes, setImportedDisplayModes] = useState<
-    ReadonlyMap<string, ImportedSegmentationDisplayMode>
-  >(() => new Map())
   const materializedWholeSlideNuclei = useMemo(
     () =>
       annotations.filter(
@@ -126,27 +117,30 @@ export function MinimalPane(props: {
   const wholeSlideNucleusCount =
     wholeSlideSegmentation.instanceCount +
     materializedWholeSlideNuclei.length
-  const viewerAnnotations = useMemo(
+  const annotationDisplay = useMinimalAnnotationDisplay({
+    sessionId: pane.session?.id ?? null,
+    annotations,
+    wholeSlideNucleiVisible: wholeSlideSegmentation.visible,
+    selectedAnnotationId,
+    selectAnnotation,
+  })
+  const {
+    actions: annotationDisplayActions,
+    legendAvailable,
+    legendGroup,
+    legendHidden,
+    setLegendHidden,
+    viewerAnnotations,
+  } = annotationDisplay
+  const classLegendOption = useMemo(
     () =>
-      annotations.filter((annotation) => {
-        if (
-          annotation.collectionId ===
-          WHOLE_SLIDE_NUCLEI_COLLECTION_ID
-        ) {
-          return wholeSlideSegmentation.visible
-        }
-        const groupKey = annotationDisplayGroupKey(annotation)
-        if (hiddenAnnotationGroupKeys.has(groupKey)) return false
-        const mode = importedDisplayModes.get(groupKey) ?? 'both'
-        return mode === 'both' ||
-          importedSegmentationKind(annotation.collectionId) === mode
-      }),
-    [
-      annotations,
-      hiddenAnnotationGroupKeys,
-      importedDisplayModes,
-      wholeSlideSegmentation.visible,
-    ],
+      legendAvailable
+        ? {
+            visible: !legendHidden,
+            onToggle: () => setLegendHidden((hidden) => !hidden),
+          }
+        : null,
+    [legendAvailable, legendHidden, setLegendHidden],
   )
   const visibleChannelIndices = useMemo(
     () =>
@@ -297,84 +291,15 @@ export function MinimalPane(props: {
   useEffect(() => {
     setAnnotationsExporting(false)
     setAnnotationExportError(null)
-    setHiddenAnnotationGroupKeys(new Set())
-    setImportedDisplayModes(new Map())
   }, [pane.session?.id])
-
-  useEffect(() => {
-    if (!selectedAnnotationId) return
-    const selected = annotations.find(
-      (annotation) => annotation.id === selectedAnnotationId,
-    )
-    if (!selected) return
-    const groupKey = annotationDisplayGroupKey(selected)
-    if (groupKey === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return
-    setHiddenAnnotationGroupKeys((current) => {
-      if (!current.has(groupKey)) return current
-      const next = new Set(current)
-      next.delete(groupKey)
-      return next
-    })
-  }, [annotations, selectedAnnotationId])
-
-  const setAnnotationGroupVisible = useCallback(
-    (groupKey: string, visible: boolean) => {
-      setHiddenAnnotationGroupKeys((current) => {
-        const currentlyVisible = !current.has(groupKey)
-        if (currentlyVisible === visible) return current
-        const next = new Set(current)
-        if (visible) next.delete(groupKey)
-        else next.add(groupKey)
-        return next
-      })
-      if (!visible && selectedAnnotationId) {
-        const selected = annotations.find(
-          (annotation) => annotation.id === selectedAnnotationId,
-        )
-        if (selected && annotationDisplayGroupKey(selected) === groupKey) {
-          selectAnnotation(null)
-        }
-      }
-    },
-    [annotations, selectAnnotation, selectedAnnotationId],
-  )
-
-  const setImportedDisplayMode = useCallback(
-    (groupKey: string, mode: ImportedSegmentationDisplayMode) => {
-      setImportedDisplayModes((current) => {
-        if ((current.get(groupKey) ?? 'both') === mode) return current
-        const next = new Map(current)
-        if (mode === 'both') next.delete(groupKey)
-        else next.set(groupKey, mode)
-        return next
-      })
-      if (selectedAnnotationId && mode !== 'both') {
-        const selected = annotations.find(
-          (annotation) => annotation.id === selectedAnnotationId,
-        )
-        if (
-          selected &&
-          annotationDisplayGroupKey(selected) === groupKey &&
-          importedSegmentationKind(selected.collectionId) !== mode
-        ) {
-          selectAnnotation(null)
-        }
-      }
-    },
-    [annotations, selectAnnotation, selectedAnnotationId],
-  )
 
   const deleteAnnotationGroup = useCallback(
     (groupKey: string, ids: readonly string[]) => {
       deleteAnnotations(ids)
-      setHiddenAnnotationGroupKeys((current) => {
-        if (!current.has(groupKey)) return current
-        const next = new Set(current)
-        next.delete(groupKey)
-        return next
-      })
+      // Undo restores the group; bring it back visible, as it was drawn.
+      annotationDisplayActions.setGroupVisible(groupKey, true)
     },
-    [deleteAnnotations],
+    [annotationDisplayActions, deleteAnnotations],
   )
 
   const exportAnnotationDocument = useCallback(async () => {
@@ -492,6 +417,7 @@ export function MinimalPane(props: {
           smartSegmentationPrompt={smartSegmentation.prompt}
           smartSegmentationError={smartSegmentation.error}
           annotations={viewerAnnotations}
+          annotationStyleResolver={annotationDisplay.styleResolver}
           wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
           wholeSlideSegmentationVisible={wholeSlideSegmentation.visible}
           onSelectWholeSlideNucleus={selectWholeSlideNucleus}
@@ -560,6 +486,28 @@ export function MinimalPane(props: {
             <span>Choose one or more files, or drop them here</span>
           </button>
         )}
+        {legendGroup && pane.session && !pane.loading && (
+          <ClassLegend
+            groupLabel={legendGroup.group.label}
+            display={legendGroup.display}
+            classes={legendGroup.classes}
+            raised={
+              props.active &&
+              props.openTool === 'annotations' &&
+              !props.toolDockHidden
+            }
+            onToggleClass={(classKey, visible, isolate) =>
+              isolate
+                ? annotationDisplayActions.isolateClass(legendGroup.group.key, classKey)
+                : annotationDisplayActions.setClassVisible(
+                    legendGroup.group.key,
+                    classKey,
+                    visible,
+                  )
+            }
+            onClose={() => setLegendHidden(true)}
+          />
+        )}
         {pane.error && (
           <div className="minimal-error" role="alert">
             <strong>Could not open image</strong>
@@ -598,10 +546,10 @@ export function MinimalPane(props: {
             )
           }
           annotations={annotations}
-          hiddenAnnotationGroupKeys={hiddenAnnotationGroupKeys}
-          importedDisplayModes={importedDisplayModes}
-          onImportedDisplayModeChange={setImportedDisplayMode}
-          onAnnotationGroupVisibleChange={setAnnotationGroupVisible}
+          annotationGroups={annotationDisplay.groups}
+          annotationDisplayActions={annotationDisplayActions}
+          annotationStyleResolver={annotationDisplay.styleResolver}
+          classLegend={classLegendOption}
           onDeleteAnnotationGroup={deleteAnnotationGroup}
           wholeSlideNucleusCount={wholeSlideNucleusCount}
           onMaterializeWholeSlideNucleus={makeWholeSlideNucleusEditable}
@@ -641,6 +589,7 @@ export function MinimalPane(props: {
             canLink={props.canLink}
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
+            classLegend={classLegendOption}
             onClose={closeContextMenu}
             actions={actions}
           />

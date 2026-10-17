@@ -297,7 +297,15 @@ export async function loadGeoJsonSegmentation(
 // applies the user's transparency slider uniformly across all modes.
 
 export const DEFAULT_SEGMENTATION_COLOR: [number, number, number] = [74, 222, 128]
-const UNCLASSIFIED_KEY = '__unclassified__'
+export const UNCLASSIFIED_KEY = '__unclassified__'
+
+// The class bucket a feature belongs to: the same key that
+// `enumerateSegmentationClasses` reports and class color overrides use.
+export function segmentationClassKey(
+  properties: SegmentationProperties | null | undefined,
+): string {
+  return classKeyFromColor(properties?.classification?.color)
+}
 
 function classKeyFromColor(color: unknown): string {
   if (

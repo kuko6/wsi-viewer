@@ -1,23 +1,17 @@
 import { AnnotationRow, type AnnotationRowActions } from "./AnnotationRow";
 import { VirtualAnnotationList } from "./VirtualAnnotationList";
 import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  IconChevronDown,
-  IconChevronRight,
-  IconEye,
-  IconEyeOff,
   IconFileExport,
   IconFileImport,
-  IconPencil,
   IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
 import { AnnotationMeasurementDetails } from "./AnnotationMeasurementDetails";
-import {
-  importedSegmentationKind,
-  type ImportedSegmentationDisplayMode,
-} from "../lib/importedSegmentationAnnotations";
+import { AnnotationDisplaySettings } from "./AnnotationDisplaySettings";
+import { AnnotationGroup, type AnnotationGroupChips } from "./AnnotationGroup";
+import { getUniqueSegmentationColor } from "../../lib/geojson";
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
   type ImageAnnotation,
@@ -26,11 +20,48 @@ import type { MinimalChannel } from "../useMinimalChannels";
 import type { ImageSession } from "../model/imageSession";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
 import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
+import type { AnnotationDisplayGroup } from "../lib/annotationGroups";
 import {
-  annotationDisplayGroupKey,
-  groupDisplayAnnotations,
-  type AnnotationDisplayGroup,
-} from "../lib/annotationGroups";
+  ANNOTATION_DEFAULT_COLOR,
+  annotationClassKey,
+  annotationGroupKey,
+  classColorFor,
+  type AnnotationStyleResolver,
+} from "../model/annotationDisplay";
+import type {
+  AnnotationDisplayActions,
+  AnnotationGroupView,
+} from "../useMinimalAnnotationDisplay";
+
+// Matches the class cap in the display settings: never cut a list silently.
+const CLASS_SUBGROUP_LIMIT = 64;
+const VIRTUAL_ROW_THRESHOLD = 100;
+
+function classSubgroupKey(groupKey: string, classKey: string) {
+  return `${groupKey}\u0000class:${classKey}`;
+}
+
+function groupChips(view: AnnotationGroupView): AnnotationGroupChips {
+  if (view.colorBy === "class") {
+    return {
+      dots: view.classes
+        .slice(0, 4)
+        .map((entry) => classColorFor(view.display, entry)),
+    };
+  }
+  if (view.colorBy === "unique") {
+    return {
+      dots: [0, 1, 2, 3].map((index) => {
+        const [r, g, b] = getUniqueSegmentationColor(index);
+        return [r, g, b];
+      }),
+    };
+  }
+  if (view.colorBy === "single") return { ring: view.display.color };
+  return {
+    ring: view.group.annotations[0]?.color ?? ANNOTATION_DEFAULT_COLOR,
+  };
+}
 
 function annotationCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "annotation" : "annotations"}`;
@@ -40,12 +71,28 @@ function annotationRowId(annotation: ImageAnnotation) {
   return annotation.id;
 }
 
-function VirtualAnnotationRows(props: {
+function AnnotationRows(props: {
   annotations: ImageAnnotation[];
   selectedAnnotationId: string | null;
   actions: AnnotationRowActions;
+  styleResolver: AnnotationStyleResolver;
   label: string;
 }) {
+  if (props.annotations.length <= VIRTUAL_ROW_THRESHOLD) {
+    return (
+      <ul className="minimal-annotation-list-rows">
+        {props.annotations.map((annotation) => (
+          <AnnotationRow
+            key={annotation.id}
+            annotation={annotation}
+            displayColor={props.styleResolver(annotation).color}
+            selected={annotation.id === props.selectedAnnotationId}
+            actions={props.actions}
+          />
+        ))}
+      </ul>
+    );
+  }
   return (
     <VirtualAnnotationList
       items={props.annotations}
@@ -55,6 +102,7 @@ function VirtualAnnotationRows(props: {
         <AnnotationRow
           key={annotation.id}
           annotation={annotation}
+          displayColor={props.styleResolver(annotation).color}
           selected={annotation.id === props.selectedAnnotationId}
           actions={props.actions}
         />
@@ -69,16 +117,9 @@ export function AnnotationListPanel(props: {
   measurementSession: ImageSession | null;
   measurementPixelType: string;
   annotations: ImageAnnotation[];
-  hiddenAnnotationGroupKeys: ReadonlySet<string>;
-  importedDisplayModes: ReadonlyMap<string, ImportedSegmentationDisplayMode>;
-  onImportedDisplayModeChange: (
-    groupKey: string,
-    mode: ImportedSegmentationDisplayMode,
-  ) => void;
-  onAnnotationGroupVisibleChange: (
-    groupKey: string,
-    visible: boolean,
-  ) => void;
+  groups: AnnotationGroupView[];
+  displayActions: AnnotationDisplayActions;
+  styleResolver: AnnotationStyleResolver;
   onDeleteAnnotationGroup: (
     groupKey: string,
     ids: readonly string[],
@@ -112,7 +153,13 @@ export function AnnotationListPanel(props: {
   onImport: (file: File) => void;
 }) {
   const importInputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const [wholeSlideSetupOpen, setWholeSlideSetupOpen] = useState(false);
+  const [settingsGroupKey, setSettingsGroupKey] = useState<string | null>(null);
+  const [returnToGroupKey, setReturnToGroupKey] = useState<string | null>(null);
+  const [expandedClassLists, setExpandedClassLists] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<
     ReadonlyMap<string, boolean>
   >(() => new Map());
@@ -154,7 +201,7 @@ export function AnnotationListPanel(props: {
 
   const confirmDeleteGroup = (group: AnnotationDisplayGroup) => {
     const count = group.annotations.length;
-    if (count === 0) return;
+    if (count === 0) return false;
     const confirmed = window.confirm(
       `Delete ${annotationCountLabel(count)} in “${group.label}”? You can restore them with Undo.`,
     );
@@ -164,6 +211,7 @@ export function AnnotationListPanel(props: {
         group.annotations.map((annotation) => annotation.id),
       );
     }
+    return confirmed;
   };
 
   const hasWholeSlideNuclei =
@@ -172,54 +220,68 @@ export function AnnotationListPanel(props: {
   const wholeSlideControlsDisabled =
     props.smartSegmentation.busy || props.smartSegmentation.globallyBusy;
   const wholeSlideRunError = props.wholeSlideSegmentation.error;
-  const displayGroups = useMemo(
-    () => groupDisplayAnnotations(props.annotations),
-    [props.annotations],
-  );
-  const listedAnnotationsByGroup = useMemo(() => {
-    const listed = new Map<string, ImageAnnotation[]>();
-    for (const group of displayGroups) {
-      const mode = props.importedDisplayModes.get(group.key) ?? 'both';
-      listed.set(
-        group.key,
-        group.kind === 'imported' && mode !== 'both'
-          ? group.annotations.filter((annotation) =>
-              importedSegmentationKind(annotation.collectionId) === mode,
-            )
-          : group.annotations,
-      );
-    }
-    return listed;
-  }, [displayGroups, props.importedDisplayModes]);
-  const ordinaryAnnotationCount = displayGroups.reduce(
-    (count, group) => count + group.annotations.length,
+  const groupViews = props.groups;
+  const ordinaryAnnotationCount = groupViews.reduce(
+    (count, view) => count + view.group.annotations.length,
     0,
   );
   const totalAnnotationCount =
     ordinaryAnnotationCount + props.wholeSlideNucleusCount;
-  const selectedDisplayGroupKey = useMemo(() => {
-    if (!props.selectedAnnotationId) return null;
-    const selected = props.annotations.find(
-      (annotation) => annotation.id === props.selectedAnnotationId,
-    );
-    if (!selected) return null;
-    const key = annotationDisplayGroupKey(selected);
-    return key === WHOLE_SLIDE_NUCLEI_COLLECTION_ID ? null : key;
-  }, [props.annotations, props.selectedAnnotationId]);
   const selectedAnnotation = props.selectedAnnotationId
     ? props.annotations.find(
         (annotation) => annotation.id === props.selectedAnnotationId,
       )
     : null;
+  // The selection's group, plus its class subgroup when the group has classes,
+  // open so the selected row is in the list and scrolls into view.
+  const selectedOpenKeys = useMemo(() => {
+    if (
+      !selectedAnnotation ||
+      selectedAnnotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID
+    ) {
+      return null;
+    }
+    const groupKey = annotationGroupKey(selectedAnnotation);
+    const view = groupViews.find((entry) => entry.group.key === groupKey);
+    return view?.hasClasses
+      ? [groupKey, classSubgroupKey(groupKey, annotationClassKey(selectedAnnotation))]
+      : [groupKey];
+  }, [groupViews, selectedAnnotation]);
+  const selectedOpenSignature = selectedOpenKeys?.join("\u0001") ?? null;
   useEffect(() => {
-    if (!selectedDisplayGroupKey) return;
+    if (!selectedOpenSignature) return;
+    const keys = selectedOpenSignature.split("\u0001");
     setGroupOpenOverrides((current) => {
-      if (current.get(selectedDisplayGroupKey) === true) return current;
+      if (keys.every((key) => current.get(key) === true)) return current;
       const next = new Map(current);
-      next.set(selectedDisplayGroupKey, true);
+      for (const key of keys) next.set(key, true);
       return next;
     });
-  }, [selectedDisplayGroupKey]);
+  }, [selectedOpenSignature]);
+
+  const settingsView = settingsGroupKey
+    ? groupViews.find((view) => view.group.key === settingsGroupKey) ?? null
+    : null;
+  // A group can vanish under open settings (deleted here, undone in a mirror).
+  useEffect(() => {
+    if (settingsGroupKey && !settingsView) setSettingsGroupKey(null);
+  }, [settingsGroupKey, settingsView]);
+
+  const closeSettings = useCallback(() => {
+    setReturnToGroupKey(settingsGroupKey);
+    setSettingsGroupKey(null);
+  }, [settingsGroupKey]);
+
+  // Back from display settings lands on the same group, scrolled into view.
+  useEffect(() => {
+    if (!returnToGroupKey || settingsGroupKey) return;
+    const head = panelRef.current?.querySelector<HTMLElement>(
+      `[data-group-key="${CSS.escape(returnToGroupKey)}"]`,
+    );
+    head?.scrollIntoView({ block: "nearest" });
+    head?.querySelector<HTMLElement>(".minimal-group-toggle")?.focus();
+    setReturnToGroupKey(null);
+  }, [returnToGroupKey, settingsGroupKey]);
 
   useEffect(() => {
     if (!props.wholeSlideSegmentation.running) return;
@@ -254,14 +316,80 @@ export function AnnotationListPanel(props: {
   const displayGroupOpen = (group: AnnotationDisplayGroup) =>
     groupOpenOverrides.get(group.key) ?? (group.kind === 'imported' || group.annotations.length <= 8);
 
-  const toggleDisplayGroup = (group: AnnotationDisplayGroup) => {
+  const setOpen = (key: string, open: boolean) => {
     setGroupOpenOverrides((current) => {
+      if (current.get(key) === open) return current;
       const next = new Map(current);
-      const currentlyOpen =
-        current.get(group.key) ?? (group.kind === 'imported' || group.annotations.length <= 8);
-      next.set(group.key, !currentlyOpen);
+      next.set(key, open);
       return next;
     });
+  };
+
+  const renderClassSubgroups = (view: AnnotationGroupView) => {
+    const { display, group } = view;
+    const expanded = expandedClassLists.has(group.key);
+    const shown = expanded
+      ? view.classes
+      : view.classes.slice(0, CLASS_SUBGROUP_LIMIT);
+    const remaining = view.classes.length - shown.length;
+    return (
+      <div className="minimal-group-sub-rows">
+        {shown.map((entry) => {
+          const key = classSubgroupKey(group.key, entry.key);
+          const open = groupOpenOverrides.get(key) ?? false;
+          const visible = !display.hiddenClasses.has(entry.key);
+          return (
+            <section
+              key={entry.key}
+              className={`minimal-annotation-group${visible ? "" : " hidden"}`}
+              aria-label={`${entry.name} class`}
+            >
+              <AnnotationGroup
+                groupKey={key}
+                label={entry.name}
+                count={entry.count}
+                chips={{ dots: [classColorFor(display, entry)] }}
+                open={open}
+                onOpenChange={(next) => setOpen(key, next)}
+                visible={visible}
+                visibilityHint="⌥ click to show only this class"
+                onVisibleChange={(nextVisible, isolate) =>
+                  isolate
+                    ? props.displayActions.isolateClass(group.key, entry.key)
+                    : props.displayActions.setClassVisible(
+                        group.key,
+                        entry.key,
+                        nextVisible,
+                      )
+                }
+                onOpenSettings={() => setSettingsGroupKey(group.key)}
+              />
+              {open && (
+                <AnnotationRows
+                  key={`${key}:${display.show}`}
+                  annotations={entry.annotations}
+                  selectedAnnotationId={props.selectedAnnotationId}
+                  actions={rowActions}
+                  styleResolver={props.styleResolver}
+                  label={`${entry.name} list`}
+                />
+              )}
+            </section>
+          );
+        })}
+        {remaining > 0 && (
+          <button
+            type="button"
+            className="minimal-class-more"
+            onClick={() =>
+              setExpandedClassLists((current) => new Set(current).add(group.key))
+            }
+          >
+            Show {remaining.toLocaleString()} more {remaining === 1 ? "class" : "classes"}
+          </button>
+        )}
+      </div>
+    );
   };
 
   const wholeSlideSetup = wholeSlideSetupOpen && (
@@ -350,8 +478,24 @@ export function AnnotationListPanel(props: {
     </section>
   );
 
+  if (settingsView) {
+    return (
+      <aside ref={panelRef} className="minimal-annotation-panel">
+        <AnnotationDisplaySettings
+          key={settingsView.group.key}
+          view={settingsView}
+          actions={props.displayActions}
+          onBack={closeSettings}
+          onDeleteGroup={() => {
+            if (confirmDeleteGroup(settingsView.group)) setSettingsGroupKey(null);
+          }}
+        />
+      </aside>
+    );
+  }
+
   return (
-    <aside className="minimal-annotation-panel">
+    <aside ref={panelRef} className="minimal-annotation-panel">
       <header className="minimal-annotation-list-heading">
         <div className="minimal-annotation-list-heading-copy">
           <h2 id="minimal-annotation-list-tools-title">Annotations</h2>
@@ -477,126 +621,42 @@ export function AnnotationListPanel(props: {
             Pick Freehand and draw on the image.
           </p>
         ) : (
-          displayGroups.map((group) => {
+          groupViews.map((view) => {
+            const { display, group } = view;
             const open = displayGroupOpen(group);
-            const visible = !props.hiddenAnnotationGroupKeys.has(group.key);
-            const mode = props.importedDisplayModes.get(group.key) ?? 'both';
-            const listedAnnotations = listedAnnotationsByGroup.get(group.key) ?? group.annotations;
+            const visible = !display.hidden;
             return (
               <section
                 key={group.key}
-                className={`minimal-annotation-collection minimal-annotation-display-group${visible ? "" : " hidden"}`}
+                className={`minimal-annotation-group${visible ? "" : " hidden"}`}
                 aria-label={`${group.label} annotation group`}
               >
-                <div className="minimal-annotation-collection-heading">
-                  <button
-                    type="button"
-                    className="minimal-annotation-collection-toggle"
-                    aria-label={`${open ? "Collapse" : "Expand"} ${group.label}`}
-                    aria-expanded={open}
-                    onClick={() => toggleDisplayGroup(group)}
-                  >
-                    {open ? (
-                      <IconChevronDown
-                        aria-hidden="true"
-                        size={15}
-                        stroke={1.7}
-                      />
-                    ) : (
-                      <IconChevronRight
-                        aria-hidden="true"
-                        size={15}
-                        stroke={1.7}
-                      />
-                    )}
-                  </button>
-                  <span
-                    className={`minimal-annotation-group-kind ${group.kind}`}
-                    aria-hidden="true"
-                  >
-                    {group.kind === "smart" ? (
-                      <IconSparkles size={14} stroke={1.7} />
-                    ) : (
-                      <IconPencil size={14} stroke={1.7} />
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    className="minimal-annotation-collection-summary"
-                    title={group.label}
-                    onClick={() => toggleDisplayGroup(group)}
-                  >
-                    <strong>{group.label}</strong>
-                    <span>
-                      {listedAnnotations.length === group.annotations.length
-                        ? annotationCountLabel(group.annotations.length)
-                        : `${listedAnnotations.length.toLocaleString()} shown · ${group.annotations.length.toLocaleString()} total`}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="minimal-annotation-collection-visibility"
-                    aria-label={`${visible ? "Hide" : "Show"} ${group.label}`}
-                    title={`${visible ? "Hide" : "Show"} ${group.label}`}
-                    aria-pressed={visible}
-                    onClick={() =>
-                      props.onAnnotationGroupVisibleChange(group.key, !visible)
-                    }
-                  >
-                    {visible ? (
-                      <IconEye aria-hidden="true" size={15} stroke={1.6} />
-                    ) : (
-                      <IconEyeOff aria-hidden="true" size={15} stroke={1.6} />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="minimal-annotation-delete"
-                    aria-label={`Delete ${group.label}`}
-                    title={`Delete ${group.label} — Undo can restore them`}
-                    onClick={() => confirmDeleteGroup(group)}
-                  >
-                    <IconTrash aria-hidden="true" size={15} stroke={1.6} />
-                  </button>
-                </div>
-                {open && (
-                  <div className="minimal-annotation-collection-body">
-                    {group.kind === 'imported' && (
-                      <div className="minimal-imported-mode" role="group" aria-label={`Show ${group.label}`}>
-                        {(['both', 'cell', 'nucleus'] as const).map((option) => (
-                          <button
-                            key={option}
-                            type="button"
-                            aria-pressed={mode === option}
-                            onClick={() => props.onImportedDisplayModeChange(group.key, option)}
-                          >
-                            {option === 'both' ? 'Both' : option === 'cell' ? 'Cells' : 'Nuclei'}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {listedAnnotations.length > 100 ? (
-                      <VirtualAnnotationRows
-                        key={`${group.key}:${mode}`}
-                        annotations={listedAnnotations}
-                        selectedAnnotationId={props.selectedAnnotationId}
-                        actions={rowActions}
-                        label={`${group.label} list`}
-                      />
-                    ) : (
-                      <ul className="minimal-annotation-list-rows">
-                        {listedAnnotations.map((annotation) => (
-                          <AnnotationRow
-                            key={annotation.id}
-                            annotation={annotation}
-                            selected={annotation.id === props.selectedAnnotationId}
-                            actions={rowActions}
-                          />
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
+                <AnnotationGroup
+                  groupKey={group.key}
+                  label={group.label}
+                  count={view.listed.length}
+                  chips={groupChips(view)}
+                  open={open}
+                  onOpenChange={(next) => setOpen(group.key, next)}
+                  visible={visible}
+                  onVisibleChange={(nextVisible) =>
+                    props.displayActions.setGroupVisible(group.key, nextVisible)
+                  }
+                  onOpenSettings={() => setSettingsGroupKey(group.key)}
+                />
+                {open &&
+                  (view.hasClasses ? (
+                    renderClassSubgroups(view)
+                  ) : (
+                    <AnnotationRows
+                      key={`${group.key}:${display.show}`}
+                      annotations={view.listed}
+                      selectedAnnotationId={props.selectedAnnotationId}
+                      actions={rowActions}
+                      styleResolver={props.styleResolver}
+                      label={`${group.label} list`}
+                    />
+                  ))}
               </section>
             );
           })

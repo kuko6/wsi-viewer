@@ -1,0 +1,279 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { UNCLASSIFIED_KEY } from '../lib/geojson'
+import { WHOLE_SLIDE_NUCLEI_COLLECTION_ID, type ImageAnnotation } from '../types'
+import {
+  groupDisplayAnnotations,
+  type AnnotationDisplayGroup,
+} from './lib/annotationGroups'
+import { importedSegmentationKind } from './lib/importedSegmentationAnnotations'
+import {
+  annotationClassKey,
+  annotationGroupKey,
+  annotationVisibleInDisplay,
+  createAnnotationStyleResolver,
+  effectiveColorMode,
+  groupDisplayFor,
+  summarizeAnnotationClasses,
+  type AnnotationClassSummary,
+  type AnnotationDisplaySettings,
+  type AnnotationGroupColorMode,
+  type AnnotationGroupDisplay,
+  type Rgb,
+} from './model/annotationDisplay'
+
+export type AnnotationGroupView = {
+  group: AnnotationDisplayGroup
+  display: AnnotationGroupDisplay
+  // What the settings UI shows as pressed; differs from `display.colorBy`
+  // only for an imported group without classes (see `effectiveColorMode`).
+  colorBy: AnnotationGroupColorMode
+  // The group's annotations after its Cells/Nuclei filter. Hidden classes stay
+  // listed (dimmed in their subgroup) so they can be shown again.
+  listed: ImageAnnotation[]
+  // Imported groups only; empty for hand drawn and Smart Click groups.
+  classes: AnnotationClassSummary[]
+  hasClasses: boolean
+  cellCount: number
+  nucleusCount: number
+}
+
+export type AnnotationDisplayActions = {
+  updateGroup: (groupKey: string, patch: Partial<AnnotationGroupDisplay>) => void
+  setGroupVisible: (groupKey: string, visible: boolean) => void
+  setClassVisible: (groupKey: string, classKey: string, visible: boolean) => void
+  // ⌥ click on a class eye: show only that class, or everything again when it
+  // already is the only visible one (the layers-panel convention).
+  isolateClass: (groupKey: string, classKey: string) => void
+  showAllClasses: (groupKey: string) => void
+  setClassColor: (groupKey: string, classKey: string, color: Rgb) => void
+  resetClassColors: (groupKey: string) => void
+}
+
+type ClassSummaryCacheEntry = {
+  all: ImageAnnotation[]
+  listed: ImageAnnotation[]
+  classes: AnnotationClassSummary[]
+}
+
+function sameItems<T>(left: readonly T[], right: readonly T[]) {
+  return left.length === right.length &&
+    left.every((item, index) => item === right[index])
+}
+
+// Pane-local display settings for annotation groups (outline/fill, opacity,
+// coloring, class visibility) plus the derived views the list, legend and
+// viewer read. Like channels, these belong to the split, not the image
+// session: two mirrors share annotations but may style them differently.
+export function useMinimalAnnotationDisplay(args: {
+  sessionId: string | null
+  annotations: ImageAnnotation[]
+  wholeSlideNucleiVisible: boolean
+  selectedAnnotationId: string | null
+  selectAnnotation: (id: string | null) => void
+}) {
+  const { annotations, selectAnnotation, selectedAnnotationId, sessionId } = args
+  const [settings, setSettings] = useState<AnnotationDisplaySettings>(() => new Map())
+  const [legendGroupKey, setLegendGroupKey] = useState<string | null>(null)
+  const [legendHidden, setLegendHidden] = useState(false)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  const annotationsRef = useRef(annotations)
+  annotationsRef.current = annotations
+  const selectedIdRef = useRef(selectedAnnotationId)
+  selectedIdRef.current = selectedAnnotationId
+  const classCacheRef = useRef(new Map<string, ClassSummaryCacheEntry>())
+
+  useEffect(() => {
+    setSettings(new Map())
+    setLegendGroupKey(null)
+    setLegendHidden(false)
+    classCacheRef.current = new Map()
+  }, [sessionId])
+
+  const displayGroups = useMemo(
+    () => groupDisplayAnnotations(annotations),
+    [annotations],
+  )
+
+  const groups = useMemo<AnnotationGroupView[]>(() => {
+    const previousCache = classCacheRef.current
+    const nextCache = new Map<string, ClassSummaryCacheEntry>()
+    const views = displayGroups.map((group) => {
+      const display = groupDisplayFor(settings, group.key)
+      let cellCount = 0
+      let nucleusCount = 0
+      for (const annotation of group.annotations) {
+        const kind = importedSegmentationKind(annotation.collectionId)
+        if (kind === 'cell') cellCount++
+        else if (kind === 'nucleus') nucleusCount++
+      }
+      const listed = group.kind === 'imported' && display.show !== 'both'
+        ? group.annotations.filter((annotation) =>
+            importedSegmentationKind(annotation.collectionId) === display.show,
+          )
+        : group.annotations
+      let classes: AnnotationClassSummary[] = []
+      if (group.kind === 'imported') {
+        // Pointer-frame edits elsewhere in the document rebuild every group
+        // array; reuse the class enumeration while this group's members are
+        // unchanged so large imports do not re-bucket on each frame.
+        const cached = previousCache.get(group.key)
+        classes = cached &&
+          sameItems(cached.all, group.annotations) &&
+          sameItems(cached.listed, listed)
+          ? cached.classes
+          : summarizeAnnotationClasses(group.annotations, listed)
+        nextCache.set(group.key, { all: group.annotations, listed, classes })
+      }
+      const hasClasses = classes.some((entry) => entry.key !== UNCLASSIFIED_KEY)
+      return {
+        group,
+        display,
+        colorBy: effectiveColorMode(display, hasClasses),
+        listed,
+        classes,
+        hasClasses,
+        cellCount,
+        nucleusCount,
+      }
+    })
+    classCacheRef.current = nextCache
+    return views
+  }, [displayGroups, settings])
+
+  const groupsRef = useRef(groups)
+  groupsRef.current = groups
+
+  const viewerAnnotations = useMemo(
+    () =>
+      annotations.filter((annotation) => {
+        if (annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) {
+          return args.wholeSlideNucleiVisible
+        }
+        return annotationVisibleInDisplay(
+          annotation,
+          groupDisplayFor(settings, annotationGroupKey(annotation)),
+        )
+      }),
+    [annotations, args.wholeSlideNucleiVisible, settings],
+  )
+
+  const styleResolver = useMemo(
+    () => createAnnotationStyleResolver(settings),
+    [settings],
+  )
+
+  // Hidden things cannot stay selected: deselect when a change hides the
+  // selected annotation, so canvas editing never targets an invisible shape.
+  const commit = useCallback(
+    (next: AnnotationDisplaySettings) => {
+      settingsRef.current = next
+      setSettings(next)
+      const selectedId = selectedIdRef.current
+      if (!selectedId) return
+      const selected = annotationsRef.current.find(
+        (annotation) => annotation.id === selectedId,
+      )
+      if (
+        selected &&
+        selected.collectionId !== WHOLE_SLIDE_NUCLEI_COLLECTION_ID &&
+        !annotationVisibleInDisplay(
+          selected,
+          groupDisplayFor(next, annotationGroupKey(selected)),
+        )
+      ) {
+        selectAnnotation(null)
+      }
+    },
+    [selectAnnotation],
+  )
+
+  const patchGroup = useCallback(
+    (
+      groupKey: string,
+      patch: (display: AnnotationGroupDisplay) => Partial<AnnotationGroupDisplay>,
+      styled = true,
+    ) => {
+      const current = settingsRef.current
+      const display = groupDisplayFor(current, groupKey)
+      const next = new Map(current)
+      next.set(groupKey, { ...display, ...patch(display) })
+      commit(next)
+      // The class legend follows the group most recently styled.
+      if (styled) setLegendGroupKey(groupKey)
+    },
+    [commit],
+  )
+
+  // Selecting an annotation (from the list or a mirror) reveals its group and
+  // class again, matching the earlier group-visibility behavior.
+  useEffect(() => {
+    if (!selectedAnnotationId) return
+    const selected = annotations.find(
+      (annotation) => annotation.id === selectedAnnotationId,
+    )
+    if (!selected || selected.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return
+    const groupKey = annotationGroupKey(selected)
+    const display = groupDisplayFor(settingsRef.current, groupKey)
+    const classKey = annotationClassKey(selected)
+    if (!display.hidden && !display.hiddenClasses.has(classKey)) return
+    const hiddenClasses = new Set(display.hiddenClasses)
+    hiddenClasses.delete(classKey)
+    const next = new Map(settingsRef.current)
+    next.set(groupKey, { ...display, hidden: false, hiddenClasses })
+    settingsRef.current = next
+    setSettings(next)
+  }, [annotations, selectedAnnotationId])
+
+  const actions = useMemo<AnnotationDisplayActions>(() => ({
+    updateGroup: (groupKey, patch) => patchGroup(groupKey, () => patch),
+    setGroupVisible: (groupKey, visible) =>
+      patchGroup(groupKey, () => ({ hidden: !visible }), false),
+    setClassVisible: (groupKey, classKey, visible) =>
+      patchGroup(groupKey, (display) => {
+        const hiddenClasses = new Set(display.hiddenClasses)
+        if (visible) hiddenClasses.delete(classKey)
+        else hiddenClasses.add(classKey)
+        return { hiddenClasses }
+      }, false),
+    isolateClass: (groupKey, classKey) =>
+      patchGroup(groupKey, (display) => {
+        const view = groupsRef.current.find((entry) => entry.group.key === groupKey)
+        const others = (view?.classes ?? [])
+          .map((entry) => entry.key)
+          .filter((key) => key !== classKey)
+        const alreadyIsolated = !display.hiddenClasses.has(classKey) &&
+          others.every((key) => display.hiddenClasses.has(key))
+        return { hiddenClasses: new Set(alreadyIsolated ? [] : others) }
+      }, false),
+    showAllClasses: (groupKey) =>
+      patchGroup(groupKey, () => ({ hiddenClasses: new Set() }), false),
+    setClassColor: (groupKey, classKey, color) =>
+      patchGroup(groupKey, (display) => ({
+        classColors: { ...display.classColors, [classKey]: color },
+      })),
+    resetClassColors: (groupKey) =>
+      patchGroup(groupKey, () => ({ classColors: {} })),
+  }), [patchGroup])
+
+  // One legend per split, for the most recently styled visible group that is
+  // colored by class; otherwise the first such group.
+  const legendCandidates = groups.filter(
+    (view) => !view.display.hidden && view.colorBy === 'class',
+  )
+  const legendGroup =
+    legendCandidates.find((view) => view.group.key === legendGroupKey) ??
+    legendCandidates[0] ??
+    null
+
+  return {
+    groups,
+    viewerAnnotations,
+    styleResolver,
+    actions,
+    legendGroup: legendHidden ? null : legendGroup,
+    legendAvailable: legendGroup !== null,
+    legendHidden,
+    setLegendHidden,
+  }
+}

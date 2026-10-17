@@ -19,6 +19,7 @@ export function MinimalPaneContextMenu(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
+  classLegend: { visible: boolean; onToggle: () => void } | null
   onClose: (restoreFocus?: boolean) => void
   actions: MinimalPaneActions
 }) {
@@ -145,6 +146,7 @@ export function MinimalPaneContextMenu(props: {
         canLink={props.canLink}
         synchronized={props.synchronized}
         canClosePane={props.canClosePane}
+        classLegend={props.classLegend}
         onRequestClose={() => props.onClose()}
         actions={props.actions}
       />

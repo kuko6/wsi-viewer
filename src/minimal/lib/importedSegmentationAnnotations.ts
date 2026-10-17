@@ -4,12 +4,13 @@ import type {
   ImageAnnotation,
   SegmentationFeature,
   SegmentationFeatureWithNucleus,
+  SegmentationMode,
   SegmentationProperties,
 } from '../../types'
 import type { CreateAnnotationOptions } from '../model/annotationDocument'
 
 export const IMPORTED_SEGMENTATION_PREFIX = 'imported-segmentation:'
-export type ImportedSegmentationDisplayMode = 'both' | 'cell' | 'nucleus'
+export type ImportedSegmentationDisplayMode = SegmentationMode
 const CELL_COLOR: [number, number, number] = [74, 222, 128]
 const NUCLEUS_COLOR: [number, number, number] = [142, 226, 250]
 
@@ -43,19 +44,22 @@ export function importedSegmentationGroupKey(id: string | undefined): string | n
     : null
 }
 
-export function importedCollectionLabel(id: string): string | null {
+export function importedCollectionFileName(id: string): string | null {
   if (!id.startsWith(IMPORTED_SEGMENTATION_PREFIX)) return null
   const rest = id.slice(IMPORTED_SEGMENTATION_PREFIX.length)
   if (!rest.startsWith('file:')) return null
-  let fileName: string
   try {
     // The optional suffix identifies the import, not the displayed filename.
     // Older exports contain only the encoded filename and still parse here.
-    fileName = decodeURIComponent(rest.slice(5).split(':')[0])
+    return decodeURIComponent(rest.slice(5).split(':')[0])
   } catch {
     return null
   }
-  return `Imported segmentation · ${fileName}`
+}
+
+export function importedCollectionLabel(id: string): string | null {
+  const fileName = importedCollectionFileName(id)
+  return fileName === null ? null : `Imported segmentation · ${fileName}`
 }
 
 export function importedSegmentationPairKey(annotation: ImageAnnotation): string | null {
@@ -67,6 +71,15 @@ export function importedSegmentationPairKey(annotation: ImageAnnotation): string
   return match
     ? `${IMPORTED_SEGMENTATION_PREFIX}object:${parts.sourceKey}:${match[1]}`
     : null
+}
+
+// The source feature index shared by a cell and its nucleus. Display settings
+// use it to give both outlines of one object the same Per cell hue, the role
+// `nucleusToCellIdx` plays in the legacy segmentation overlay.
+export function importedSegmentationObjectIndex(annotation: ImageAnnotation): number | null {
+  if (!importedCollectionParts(annotation.collectionId)) return null
+  const match = /:(?:cell|nucleus):(\d+):part\d+$/.exec(annotation.id)
+  return match ? Number(match[1]) : null
 }
 
 function editableRing(ring: number[][], label: string): AnnotationPoint[] {
