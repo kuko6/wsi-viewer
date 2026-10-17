@@ -1,10 +1,6 @@
 import { ipcMain, type WebContents } from 'electron'
 import {
-  downloadSmartSegmentationModel,
-  getSmartSegmentationHardwareProfile,
-  importSmartSegmentationModel,
   listSmartSegmentationModels,
-  removeSmartSegmentationModel,
   resolveCachedDefaultSmartSegmentationModel,
   resolveSmartSegmentationModel,
   type SmartSegmentationModelStatus,
@@ -225,55 +221,14 @@ export function prepareSmartSegmentation(): Promise<void> {
 
 export function registerSmartSegmentationIpc() {
   ipcMain.removeHandler('smart-segmentation:list-models')
-  ipcMain.removeHandler('smart-segmentation:hardware')
-  ipcMain.removeHandler('smart-segmentation:download-model')
-  ipcMain.removeHandler('smart-segmentation:import-model')
-  ipcMain.removeHandler('smart-segmentation:remove-model')
   ipcMain.removeHandler('smart-segmentation:segment')
   ipcMain.removeHandler('smart-segmentation:release-working-memory')
   ipcMain.handle('smart-segmentation:list-models', () =>
     listSmartSegmentationModels(),
   )
-  ipcMain.handle('smart-segmentation:hardware', () =>
-    getSmartSegmentationHardwareProfile(),
-  )
-  ipcMain.handle(
-    'smart-segmentation:download-model',
-    (event, modelId: unknown, requestId: unknown) =>
-      enqueue(async () => {
-        if (typeof modelId !== 'string' || typeof requestId !== 'string') {
-          throw new Error(
-            'Invalid smart-segmentation model download request',
-          )
-        }
-        return downloadSmartSegmentationModel(
-          event.sender,
-          modelId,
-          requestId,
-          sendStatus,
-        )
-      }),
-  )
-  ipcMain.handle('smart-segmentation:import-model', (event) =>
-    enqueue(() => importSmartSegmentationModel(event.sender)),
-  )
   ipcMain.handle(
     'smart-segmentation:release-working-memory',
     () => enqueue(() => sidecar.releaseWorkingMemory()),
-  )
-  ipcMain.handle(
-    'smart-segmentation:remove-model',
-    (_event, modelId: unknown) =>
-      enqueue(async () => {
-        if (typeof modelId !== 'string') {
-          throw new Error(
-            'Invalid smart-segmentation model id',
-          )
-        }
-        const result = await removeSmartSegmentationModel(modelId)
-        if (result.removed) sidecar.dispose()
-        return result.models
-      }),
   )
   ipcMain.handle(
     'smart-segmentation:segment',

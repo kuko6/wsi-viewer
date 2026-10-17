@@ -4,13 +4,11 @@ import type {
   ImageAnnotation,
   SegmentationFeature,
   SegmentationFeatureWithNucleus,
-  SegmentationMode,
   SegmentationProperties,
 } from '../../types'
 import type { CreateAnnotationOptions } from '../model/annotationDocument'
 
 export const IMPORTED_SEGMENTATION_PREFIX = 'imported-segmentation:'
-export type ImportedSegmentationDisplayMode = SegmentationMode
 const CELL_COLOR: [number, number, number] = [74, 222, 128]
 const NUCLEUS_COLOR: [number, number, number] = [142, 226, 250]
 

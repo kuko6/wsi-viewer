@@ -174,16 +174,6 @@ export function paneIdsInLayout(node: LayoutNode): string[] {
   return node.children.flatMap(paneIdsInLayout)
 }
 
-export function reorderPanesForLayout<T extends { id: string }>(
-  panes: T[],
-  node: LayoutNode,
-): T[] {
-  const byId = new Map(panes.map((pane) => [pane.id, pane]))
-  return paneIdsInLayout(node)
-    .map((id) => byId.get(id))
-    .filter((pane): pane is T => pane !== undefined)
-}
-
 export function insertPanesAtEdge(
   node: LayoutNode,
   targetId: string,

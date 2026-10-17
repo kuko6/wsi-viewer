@@ -49,20 +49,6 @@ type LocalResourceRegistration =
       name: string
     }
 
-type ImageDirectoryEntry = {
-  kind: 'file' | 'zarr'
-  id: string
-  name: string
-  relativePath: string
-}
-
-type ImageDirectoryListing = {
-  id: string
-  name: string
-  entries: ImageDirectoryEntry[]
-  truncated: boolean
-}
-
 type LocalOmeCompanionRegistration = {
   kind: 'ome-companion'
   id: string
@@ -78,17 +64,7 @@ interface LocalFileAccess {
   release(id: string): Promise<void>
 }
 
-interface ImageDirectoryAccess {
-  pick(): Promise<ImageDirectoryListing | null>
-  openEntry(
-    directoryId: string,
-    entryId: string,
-  ): Promise<LocalResourceRegistration>
-  close(directoryId: string): Promise<void>
-}
-
 interface Window {
   ipcRenderer: ExposedIpcRenderer
   localFileAccess?: LocalFileAccess
-  imageDirectory?: ImageDirectoryAccess
 }

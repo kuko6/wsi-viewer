@@ -39,8 +39,9 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 2. Rework the Python sidecar — too big, not cross-platform (Mac/Linux/Windows).
 3. ~~Update dependencies~~ **done Aug 2026**: Electron 30→43, React 18→19,
    viv 0.22.1 / deck.gl 9.3 / luma.gl 9.3, Vite 8, electron-builder 26.
-4. Expanded histogram features (the minimal channel drawer now has one shared
-   sampled contrast editor; full views and exports remain legacy-only).
+4. Expanded histogram features (the channel drawer has one shared sampled
+   contrast editor; the old full histogram views and CSV exports were removed
+   with the legacy UI).
 5. User settings — notably user-specified channel colors matched via regex on
    channel names, plus personalization of annotation colors/theme.
 6. Extensions idea: non-essential features (e.g. one-click segmentation) could
@@ -49,22 +50,19 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 ## What this is
 
 An Electron + React + Vite desktop app that renders whole-slide microscopy
-images (OME-TIFF / plain TIFF) from **local disk** using [Viv](https://github.com/hms-dbmi/viv)
-(deck.gl + luma.gl under the hood). There are currently two renderer surfaces:
-
-- the **legacy/full app** under `src/App.tsx`, with segmentation, smart
-  segmentation, measurement, image processing, and the original controls; and
-- the **minimal rewrite** under `src/minimal/`, which is the active clean
-  foundation for opening images, channels, panes, linked views, image info,
-  and manual annotations.
-
-They deliberately share Electron, the secure local-file protocol, image
-loaders, color/contrast helpers, and pure pane-layout transforms. Do not assume
-that a feature in the legacy surface is already available in the minimal one.
+images (OME-TIFF / plain TIFF, OME-Zarr, OpenSlide formats) from **local disk**
+using [Viv](https://github.com/hms-dbmi/viv) (deck.gl + luma.gl under the
+hood). There is **one renderer**, under `src/minimal/` (the name is historical:
+it began as a rewrite next to a legacy UI, which was removed in Oct 2026 —
+recover it from git history if a removed feature such as morphology,
+thresholding, view snapshots or the model library is needed as reference).
+Shared, UI-independent code lives in `src/lib/` (loaders, contrast/color,
+GeoJSON parsing and class helpers, pane-layout transforms, smart-segmentation
+crop/IPC) and `src/types.ts`.
 
 ## Design system
 
-The minimal UI follows the "WSI Viewer" design system:
+The UI follows the "WSI Viewer" design system:
 https://claude.ai/artifact/4PLiiE9VqrnjDBgi4qWSNK
 Read its README first, then the guidelines of each component you touch.
 Use its token names for CSS variables (for example --surface, --accent,
@@ -76,13 +74,10 @@ names; keep the existing minimal-* names in code and map them using the
 
 ```bash
 npm install
-npm run dev           # default/legacy Vite + Electron development surface
-npm run dev:legacy    # explicit legacy surface
-npm run dev:minimal   # minimal rewrite surface
+npm run dev           # Vite + Electron development
 npm run build:sidecar # uv/PyInstaller macOS arm64 Python sidecar in sidecar/dist/
 npm run build         # build sidecar → tsc → vite build → electron-builder (release/)
 npm run build:app     # tsc → vite build → electron-builder; reuses existing sidecar/dist/
-npm run build:app:minimal # tsc → minimal Vite build → electron-builder
 npm exec -- tsc --noEmit # clean TypeScript gate without packaging
 npm run lint          # eslint, --max-warnings 0 (CI-strict: warnings fail)
 ```
@@ -92,18 +87,12 @@ There is **no test suite or test runner** configured — don't invent one or ref
 You don't have to verify the feature yourself, let the user do it and tell you the results.
 <!-- Verification is manual: `npm run dev` and exercise the feature. `npm run lint` + the `tsc` step in `build` are the only automated gates. -->
 
-> **`npm run lint` currently fails on a pre-existing baseline** — do not read a
-> non-zero lint exit as "I broke something." The `@typescript-eslint/recommended`
-> `no-explicit-any` rule flags dozens of deliberate `any`s: the Viv
-> `loader`/`viewState` typing (see Conventions) *and* the `Object.create`-based
-> loader-wrapper / tile-reader code in `downcast.ts`, `morphology.ts`,
-> `histogram.ts`, `imageLifecycle.ts`, `types.ts`, and parts of `Pane.tsx`
-> (plus one `react-hooks/exhaustive-deps` warning in `Pane.tsx`, which also trips
-> `--max-warnings 0`). These predate any single change. To judge *your* diff,
-> check whether a reported file/line is one you actually touched (or diff the
-> lint output against HEAD) rather than the raw count — and don't mass-"fix"
-> the baseline as a side effect of an unrelated feature. `tsc --noEmit` is the
-> clean gate; it passes.
+> **`npm run lint` currently fails on a small pre-existing baseline** — six
+> deliberate `no-explicit-any` errors in `src/lib/downcast.ts` and
+> `src/lib/imageLifecycle.ts` (the Viv `loader` typing, see Conventions, and
+> the `Object.create`-based loader wrappers). Do not read a non-zero lint exit
+> as "I broke something"; check whether a reported file/line is one you
+> touched. `tsc --noEmit` is the clean gate; it passes.
 
 ## Process architecture (the IPC split)
 
@@ -120,25 +109,24 @@ usually touches all three:
   Vite renderer Node polyfill** (it injects `__require("child_process")` shims
   that crash at runtime — see the comment in `vite.config.ts`).
 
-### Menu ↔ renderer bridge (`src/lib/menuBridge.ts`)
+### Native menu bridge (`src/minimal/nativeMenu.ts`)
 
 The menu is native (main process) but its enabled/checked state depends on
-renderer state (is an image loaded? which pane is active? is an annotation selected?).
-The bridge keeps them in sync:
+renderer state (is an image loaded? can panes link? is this pane the anchor?).
 
-- **main → renderer**: menu clicks are sent as `menu:*` IPC, re-dispatched on a
-  local `EventTarget`; components subscribe via `onMenuEvent(name, handler)`.
-- **renderer → main**: each pane reports its slice via `reportPaneMenuState`;
-  App reports the active pane + app-global flags. `menuBridge` aggregates,
-  surfaces **only the active pane's state**, and ships it as `menu:state`; main
-  rebuilds the whole menu from that object.
-- A menu action is broadcast to *every* pane — each pane handler guards on
-  `isActiveRef.current` so only the active pane acts.
-- `publish()` **deduplicates** redundant `menu:state` sends. This matters: a
-  annotation vertex drag re-runs the menu-state effect every frame, and without the
-  dedupe main would rebuild the native menu each frame, making the macOS
-  menubar visibly blink. Preserve this when adding menu state fields (extend
-  `publishedStateEqual`).
+- **main → renderer**: menu clicks are sent as `menu:*` IPC;
+  `subscribeMinimalMenu` maps each channel onto a workspace handler (one row
+  per item in `MENU_EVENT_HANDLERS`).
+- **renderer → main**: `MinimalWorkspace` reports the active pane's state via
+  `reportMinimalMenuState`, sent as `menu:state`; main rebuilds the whole
+  menu from that object (`RendererMenuState` in `electron/main.ts`).
+- `reportMinimalMenuState` **deduplicates** content-equal states. Preserve
+  this when adding fields (extend `minimalMenuStatesEqual`): effects re-run
+  with fresh objects, and rebuilding the macOS menu every frame makes the
+  menubar visibly blink.
+- The preload allowlists (`electron/preload.ts`) list exactly the channels the
+  renderer uses. Add a channel there and in main together; remove both when a
+  feature goes away.
 
 ### `viv-file://` streaming protocol
 
@@ -156,14 +144,11 @@ filesystem locations. Registrations are tied to the originating renderer and
 released with the image loader (or immediately after GeoJSON parsing). Keep
 raw paths out of protocol URLs and generic renderer IPC.
 
-## Renderer surfaces
+## Renderer architecture
 
-`src/main.tsx` selects the renderer at build/dev time. Only Vite mode
-`minimal` imports `src/minimal/MinimalApp.tsx`; every other mode imports the
-legacy `src/App.tsx`. Keep mode-specific CSS dynamically imported beside its
-surface so a minimal bundle does not silently pull in the legacy UI.
+`src/main.tsx` mounts `src/minimal/MinimalApp.tsx` with `minimal.css`.
 
-### Minimal rewrite (`src/minimal/`)
+### Component tree (`src/minimal/`)
 
 ```
 MinimalApp
@@ -196,9 +181,9 @@ MinimalApp
   Mirrors acquire the same exact `ImageSession`; only the final owner disposes
   it. Never release a menu registration separately after a successful
   `loadImage()`—the loader array already owns that capability.
-- Image close/replacement follows the same essential Viv rule as legacy:
-  synchronously render `BLANK_LOADER`, wait `afterViewerDiff()` (two animation
-  frames), then release the session. Preserve generation checks before and
+- Image close/replacement follows the essential Viv rule: synchronously
+  render `BLANK_LOADER`, wait `afterViewerDiff()` (two animation frames), then
+  release the session (see "Memory/lifecycle management"). Preserve generation checks before and
   after load/retirement so stale async results cannot attach to a reused pane.
 - View matching copies **position and zoom** from the chosen anchor but leaves
   pane-specific rotation alone. Live synchronization applies pan/zoom deltas
@@ -206,7 +191,7 @@ MinimalApp
   travel through imperative `MinimalViewportController`s instead of forcing a
   full React workspace render on every pointer frame.
 
-#### Minimal channels and viewer
+#### Channels and viewer
 
 - `useMinimalChannels.ts` owns state per pane, even when mirrored panes share
   an image session. Automatic contrast work is cached per `ImageSession`, while
@@ -240,7 +225,7 @@ MinimalApp
   `useDevicePixels={false}`, and caps the image tile cache at 64. Its view state
   is local/imperative; `initialViewState` is not a general controlled prop.
 
-#### Minimal chrome and pane interactions
+#### Chrome and pane interactions
 
 - The interface is intentionally full-bleed: no image axes, permanent sidebars,
   or always-visible pane borders. The active pane renders the floating dock via
@@ -253,12 +238,8 @@ MinimalApp
 - Pane operations are available through both the floating Pane surface and a
   custom right-click context menu. Both use pane-bound callbacks; do not route
   renderer context actions back through global IPC state.
-- The minimal native menu uses `src/minimal/nativeMenu.ts`, reports
-  `surface: 'minimal'`, and deduplicates content-equal menu states. The legacy
-  `menuBridge.ts` remains the full app's bridge; do not make the minimal surface
-  depend on it.
 
-#### Minimal annotations
+#### Annotations
 
 - Annotation documents are session-owned in
   `model/annotationDocument.ts`: a `WeakMap<ImageSession, store>` shares saved
@@ -271,12 +252,12 @@ MinimalApp
   Backspace/Delete to remove the latest draft point, and Escape to cancel.
   Rectangle/Ellipse use drag-to-create with Shift constraining to a
   square/circle.
-- Minimal Smart Click accepts a point or dragged box plus a Nucleus/Clump mode
-  and raw source channel. `useMinimalSmartSegmentation.ts` owns its pane-local
+- Smart Click accepts a point or dragged box plus a Nucleus/Clump mode and
+  raw source channel. `useMinimalSmartSegmentation.ts` owns its pane-local
   UI/generation state and uses the renderer-global lock plus the shared
   `smartSegmentationExecution.ts` crop/inference path. Successful results are
-  committed as ordinary editable polygon annotations; the minimal surface uses
-  the default managed model and does not expose the legacy model library.
+  committed as ordinary editable polygon annotations (see "Prompt-based smart
+  segmentation").
 - Select mode supports moving a whole annotation and dragging vertices.
   Freehand/Polygon edges expose one hover insertion handle; click it to add a
   vertex, and Option-click a real vertex to delete it (never below three).
@@ -300,8 +281,8 @@ MinimalApp
 - Group display settings (Show cells/nuclei, Outline/Filled, opacity, Color
   by, class colors and visibility) are **per pane**, like channels:
   `useMinimalAnnotationDisplay.ts` owns them, `model/annotationDisplay.ts`
-  resolves per-annotation styles by reusing the legacy
-  `enumerateSegmentationClasses` / `makeSegmentationColorAccessor`. They never
+  resolves per-annotation styles by reusing `enumerateSegmentationClasses` /
+  `makeSegmentationColorAccessor` from `lib/geojson.ts`. They never
   touch the session document or exports. The style resolver's identity
   changes only with settings, so layers use it as their style update trigger;
   keep it independent of document edits. Imported groups with classes split
@@ -311,86 +292,21 @@ MinimalApp
   GeoJSON export is a QuPath-style Polygon FeatureCollection and preserves the
   stable annotation UUID across repeated exports.
 
-### Legacy/full renderer architecture
+### The loader-wrapper pattern (display type)
 
-```
-App (multi-pane manager)
- └─ Pane (per-image state: channels, segmentation, annotations, processing)
-     ├─ LowDprViewer (the actual deck.gl/Viv canvas + overlays + interaction)
-     ├─ ControlsPanel / HistogramStrip (channel UI)
-     ├─ SegmentationInspector / AnnotationInspector (floating panels)
-     └─ Modals: HistogramModal, MorphologyModal, ThresholdModal
-```
+`lib/downcast.ts` implements **view-only** pixel conversion by wrapping each
+pyramid level's `getTile`/`getRaster` with `Object.create(level)` and
+overriding the two readers — the underlying loader is never mutated.
+Re-wrapping changes the loader array identity, which is exactly what makes Viv
+refetch tiles (its cache key is `[loader, selections]`).
 
-- **`App.tsx`** owns the array of panes (`PaneSlot[]`), layout state,
-  split/mirror/close orchestration, and pane "linking" (Match-to-First +
-  delta-based Synchronize Movement). Pure pane-tree transforms, ordering,
-  resizing, and rectangle geometry live in `lib/paneLayout.ts`. Panes are
-  keyed by a stable `id` so per-pane state follows the pane through reorders.
-  Files are routed to panes via one-shot
-  `pendingFile` / `pendingSegmentationFile` / `pendingAnnotations` slots that the pane
-  consumes on mount/change and then clears.
-- **`Pane.tsx`** coordinates the per-image domains and delegates their state
-  and lifecycle to focused controllers. It reinitializes display,
-  segmentation, and annotation state whenever the `image` identity changes.
-  Many handlers read state through
-  `*Ref` mirrors so their identity stays stable for the memoized children (the
-  Pane re-renders on every pan via `viewState`).
-- Per-image domains with independent state and lifecycle live in focused hooks,
-  including the display controller (`usePaneDisplay`, which owns channels,
-  contrast, histograms, and view processing), annotation, segmentation,
-  smart-segmentation, menu, keyboard, measurement, snapshot-export, drag/drop,
-  and viewport controllers.
-- `ControlsPanel.tsx` is only the sidebar composition shell. Its grouped
-  display, channel, annotation, and segmentation contracts render through the
-  matching components under `components/controls/`; state ownership remains
-  in the pane controllers.
-- **`LowDprViewer.tsx`** drops below Viv's high-level components to `VivViewer`
-  specifically to force `useDevicePixels={false}` (Viv hardcodes `true`, which
-  4×'s texture VRAM on Retina). It composes the image layer config with
-  `useViewerOverlayLayers`; pointer, selection, annotation editing, and
-  right-button pan state live in `useViewerInteraction`.
-
-### The loader-wrapper pattern (downcast / morphology / threshold)
-
-`downcast.ts` and `morphology.ts` implement **view-only filters** by wrapping
-each pyramid level's `getTile`/`getRaster` with
-`Object.create(level)` and overriding the two readers — the underlying loader is
-never mutated. Re-wrapping changes the loader array identity, which is exactly
-what makes Viv refetch tiles (its cache key is `[loader, selections]`).
-
-In `usePaneDisplay.ts` the chain is: `image.loader` → `processingInputLoader`
-(downcast wrap, if 8-bit mode) → `activeLoader` (morphology stack + previews
-wrapped outermost).
-Morphology ops **stack** (saved ops chain in order, then the
-unsaved Morphology/Threshold previews on top). Downcast bakes the snapshotted
-contrast windows into uint8 and clamps the contrast UI to `[0,255]`;
-toggling off restores `preDowncastLimits`.
-
-The minimal viewer uses `buildDisplayTypeLoader`: its per-pane Channels drawer
-can snapshot the current raw contrast windows and pass a uint8, uint16, or
-float32 wrapper to Viv while the session-owned raw loader remains the source
-for segmentation. Minimal does not inherit the legacy morphology/threshold
-chain.
-
-- **Grayscale** and **Invert background** are independent display-only
-  controls. Grayscale restricts channel selection to exactly one channel and
-  forces white `activeColors`; selecting another channel switches the active
-  radio-style selection. Inversion uses
-  `InvertColorExtension` to flip the final composited image RGB in the fragment
-  shader. Applying inversion after channel compositing avoids turning every
-  dark channel into a bright plane. Annotation summary statistics, annotation histogram
-  dialogs, and annotation histogram exports always read the original
-  `image.loader`; view processing never changes measurements. Image histograms
-  used by the processing UI continue to read `processingInputLoader`.
-
-- Morphology is a **per-tile** op so it replicate-pads at tile borders → thin
-  seams on the ~256px tile grid (documented, accepted). Threshold is pointwise
-  and seam-free.
-- This morphology is intentionally **view-only and JS-only**. Smart
-  segmentation has its own raw-pixel preprocessing path and **must not** reuse
-  downcast, contrast, morphology, threshold, grayscale, or inversion output.
-  Live per-tile filters stay in JS; on-demand model work belongs in Python.
+`buildDisplayTypeLoader` backs the Channels drawer's Display type: the pane
+snapshots its raw contrast windows and passes a uint8, uint16, or float32
+wrapper to Viv while the session-owned raw loader remains the source for
+measurements and segmentation. Smart and whole-slide segmentation have their
+own raw-pixel preprocessing path and **must not** read display-converted or
+contrast-adjusted output. Live per-tile filters stay in JS; on-demand model
+work belongs in Python.
 
 ### Prompt-based smart segmentation
 
@@ -405,11 +321,12 @@ Organoid** modes and a single source-channel selector.
 
 The request path crosses all three process boundaries:
 
-1. `LowDprViewer.tsx` reports the point or dragged box in level-0 image
-   coordinates.
-2. `Pane.tsx` uses `lib/smartSegmentationCrop.ts` to read a bounded crop from
-   `image.loader[0]` (the original loader, never `processingInputLoader` or
-   `activeLoader`). Metadata-aware fields are ~128 µm for nuclei and ~1 mm for
+1. `useMinimalAnnotationInteraction.ts` reports the point or dragged box in
+   level-0 image coordinates.
+2. `useMinimalSmartSegmentation.ts` calls `executeSmartSegmentation`
+   (`lib/smartSegmentationExecution.ts`), which uses
+   `lib/smartSegmentationCrop.ts` to read a bounded crop from the session's raw
+   loader (never the pane's display-type wrapper). Metadata-aware fields are ~128 µm for nuclei and ~1 mm for
    clumps, with 512/2048-pixel fallbacks. Large Nucleus boxes use ~256 µm
    automatic-segmentation tiles with a 1024-pixel fallback. Edge-touching masks
    retry with a larger crop up to twice. Source crops are capped at 4096 px,
@@ -421,7 +338,7 @@ The request path crosses all three process boundaries:
    or pane destruction.
 4. `electron/smartSegmentation.ts` validates and globally serializes requests.
    `electron/smartSegmentationModels.ts` owns checkpoint storage, consent,
-   download, import, and integrity verification;
+   download, and integrity verification;
    `electron/smartSegmentationSidecar.ts` owns the one persistent process and
    length-prefixed stdin/stdout protocol. Never send the WSI path to Python
    and do not replace this transport with a localhost server.
@@ -441,8 +358,8 @@ The request path crosses all three process boundaries:
 
 Returned geometry is committed immediately as one or more normal
 `tool: "polygon"` annotations named `Nucleus N` or `Clump N`. Therefore
-selection, vertex editing, undo, quantification, cross-pane copy, and GeoJSON
-export use the existing annotation pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
+selection, vertex editing, undo, quantification, and GeoJSON export use the
+existing annotation pipeline. `ActiveAnnotationTool` includes `"smart"`, but persisted geometry
 must remain a polygon. Optional provenance (`mode`, source channel, model,
 score, generation time, crop attempts) is preserved in GeoJSON; polygon holes
 are intentionally omitted because the editor supports one exterior ring.
@@ -467,7 +384,7 @@ are intentionally omitted because the editor supports one exterior ring.
   framing and process restart behavior belong in
   `electron/smartSegmentationSidecar.ts`.
 - A valid cached model skips both consent and download. Cancel/failure remains
-  retryable from the Smart Segment controls.
+  retryable by clicking again.
 - After the first renderer load, Electron prepares the cached default model
   and automatic decoder in the background using the existing sidecar and
   request queue. Startup never downloads weights or opens consent dialogs;
@@ -475,16 +392,17 @@ are intentionally omitted because the editor supports one exterior ring.
   shares preparation, and quitting prevents pending preparation from spawning
   a worker. Successful built-in checksums are cached for the app session and
   invalidated when the model file's identity, size, or timestamps change.
-- The Smart Segment controls expose a model library. **Add checkpoint...**
-  opens a native file picker for `.pt`/`.pth` files. Electron asks the sidecar
-  to inspect the checkpoint architecture before accepting it, copies accepted
-  files into `userData/models/custom`, stores their SHA-256 in
-  `custom-models.json`, and verifies that hash on first use each launch. The
-  original user-selected path is never retained or sent with inference
-  requests. Custom checkpoints must load through PyTorch's
-  `weights_only=True`; never enable pickle fallback for user files. Custom
-  models can be selected per pane and removed; changing the selected model
-  restarts the persistent sidecar because one process owns one loaded model.
+- There is currently **no UI or IPC to add or remove checkpoints** (the model
+  library went with the legacy UI). `list-models` still reports built-in
+  models and any entries already in `userData/models/custom-models.json`,
+  verified against their stored SHA-256 on first use each launch; the
+  whole-image segmentation setup lets the user pick among them. If import
+  comes back: inspect the architecture in the sidecar before accepting, copy
+  into `userData/models/custom`, never retain or send the user's original
+  path, and load custom checkpoints only through PyTorch's
+  `weights_only=True` — never enable pickle fallback for user files. Changing
+  the selected model restarts the persistent sidecar because one process owns
+  one loaded model.
 - Do not imply arbitrary model compatibility in the UI or docs. The sidecar
   uses MobileSAM for ViT-T and Meta's `segment_anything` registry for ViT-B,
   ViT-L, and ViT-H. SAM 2, Cellpose, and checkpoints requiring
@@ -518,52 +436,45 @@ are intentionally omitted because the editor supports one exterior ring.
   point `SMART_SEGMENTATION_SIDECAR` at the `.venv` python + source — before
   they take effect.)
 
-### Segmentation pipeline (`lib/geojson.ts` + `types.ts`)
+### GeoJSON import (`lib/geojson.ts`, `useMinimalAnnotationImport.ts`)
 
-GeoJSON (QuPath-style) → `partitionGeoJsonFeatures` splits `objectType:
-"annotation"` features into the annotation path and the rest into segmentation →
-`geojsonToBinary` pre-triangulates into `BinaryFeatureCollection` (Float32
-positions, polygon indices, earcut triangles) so `GeoJsonLayer` skips JSON
-normalization/earcut on every rebuild. A QuPath feature's `nucleusGeometry`
-(sibling to `geometry`) becomes a parallel nucleus binary; `nucleusToCellIdx` /
-`cellToNucleusIdx` translate between the two arrays.
-
-- **Picking is done in JS, not deck.gl.** Layers are `pickable: false`; clicks
-  go through a deck-level `onClick` + point-in-polygon hit test against a
-  precomputed bbox/ring index (`PolygonHitIndex`), so clicks anywhere *inside*
-  a cell register — not just on the 1px stroke.
-- **LOD**: below `LOD_PIXEL_THRESHOLD` on-screen cell size (and while actively
-  panning), polygons are swapped for a `ScatterplotLayer` of centroid dots.
-  Both layer sets stay mounted; only `visible` flips, so the GPU keeps buffers.
+QuPath-style GeoJSON → `partitionGeoJsonFeatures` splits `objectType:
+"annotation"` features (ordinary annotations, plus the whole-slide nuclei
+collection) from the rest. Polygon segmentation features become **editable
+polygon annotations** via `importedSegmentationItems`
+(`minimal/lib/importedSegmentationAnnotations.ts`): cells and their
+`nucleusGeometry` go into paired `imported-segmentation:cell|nucleus:` collections
+that keep the source properties (including `classification`), so class
+display, deletion of a cell with its nucleus, and re-export all work on the
+normal annotation document. Polygons with holes are rejected because the
+editor supports one exterior ring.
 
 ### Memory/lifecycle management (`lib/imageLifecycle.ts`)
 
-WSI loaders and segmentation buffers are large (tens of MB); leaks are real and
-this code fights them deliberately:
+WSI loaders are large and leaks are real; this code fights them deliberately:
 
 - `releaseLoaderArray` calls every disposer (`abort/close/destroy/dispose`) and
-  empties the array; `releaseSegmentation` zeroes out the binary typed-arrays in
-  place so any surviving deck.gl tesselator reference points at empty buffers.
-  Both are WeakSet-guarded against double-release.
-- **The deck.gl teardown dance**: the viewer stays mounted across image-close
-  (swap to `BLANK_LOADER`) to avoid a luma.gl WebGLDevice resize-listener leak
-  on full teardown. Closing a pane / replacing an image uses `flushSync` to
-  commit `image=null` (→ `BLANK_LOADER`, `selections=[]`, segmentation layers
-  removed) in one render so deck.gl finalizes layer state through the working
-  *finalize-on-diff* path, then waits **two `requestAnimationFrame`s** before
-  actually unmounting/loading-new so deck.gl's animation loop processes the diff
-  first. If you touch close/replace logic in `App.tsx` (`closePane`) or
-  `Pane.tsx` (`loadFile`, `closeImage`), keep this two-phase pattern.
-- `loadGenerationRef` is a per-pane counter that invalidates in-flight async
-  loads when a newer load/close supersedes them.
+  empties the array, WeakSet-guarded against double-release. `ImageSession`
+  disposal goes through it once the last owning pane lets go.
+- **The deck.gl teardown dance**: each physical pane keeps its viewer mounted
+  across image close (swap to `BLANK_LOADER`) to avoid a luma.gl WebGLDevice
+  resize-listener leak on full teardown, and closed panes are parked rather
+  than unmounted. Close/replace renders the blank loader first, then waits
+  `afterViewerDiff()` (two `requestAnimationFrame`s, `model/retireSession.ts`)
+  so deck.gl finalizes layer state through the working *finalize-on-diff* path
+  before the session is released. Keep this two-phase pattern in
+  `useMinimalPanePool.ts`.
+- Per-pane async generations invalidate in-flight loads when a newer
+  load/close supersedes them.
 
 ## Important constraints & gotchas
 
 - **`MAX_VIV_CHANNELS = 10`** (`constants.ts`): Viv hardcodes 10 channels
   in its shaders and throws past that (still `MAX_CHANNELS = 10` in
   `@vivjs/constants@0.22.x`, verified after the Aug 2026 upgrade).
-  Multiplex files (e.g. 18-channel) must be down-selected. `Pane` keeps a
-  stable set of "loaded slots" separate from `channelsVisible`: hiding a
+  Multiplex files (e.g. 18-channel) must be down-selected.
+  `useMinimalChannels` keeps a stable set of "loaded slots" separate from
+  visibility: hiding a
   channel is a shader-uniform flip (no tile reload); only loading a *new*
   channel into a slot refetches tiles. Preserve this split.
 - **OME-XML namespace stripping** (`lib/loaders.ts`): Viv's OME-XML→JSON
@@ -576,11 +487,10 @@ this code fights them deliberately:
 - A single app-wide `geotiff` worker `Pool` (`lib/loaders.ts`) decompresses
   tiles off the main thread; never torn down, sized to `hardwareConcurrency-1`
   capped at 8.
-- Annotations carry **image-pixel coordinates**, so "copy to other panes"
-  assumes the panes show the same tissue (different treatments registered to the
-  same frame).
-- The annotate-vs-pan cursor is driven from **CSS** (`.pane.annotating` in
-  `index.css`), not deck — `VivViewer` hardcodes `getCursor` after spreading
+- Annotations carry **image-pixel coordinates**; mirrors share them, and any
+  future cross-image copy assumes the images are registered to the same frame.
+- The annotate-vs-pan cursor is driven from **CSS** (`.minimal-viewer canvas`
+  rules in `minimal.css`), not deck — `VivViewer` hardcodes `getCursor` after spreading
   `deckProps`, so a `getCursor` passed in is ignored.
 
 ### deck.gl 9.3 stack quirks (Aug 2026 upgrade)
@@ -593,15 +503,13 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
 - **Per-axis zoom** (`src/lib/orthoViewState.ts`): deck.gl 9.3 changed
   OrthographicView view states to carry `zoomX`/`zoomY` and to *ignore* scalar
   `zoom` when those fields are present. Every view state crossing the deck
-  boundary is normalized back to scalar zoom via `normalizeOrthoViewState()` —
-  applied in `useViewerInteraction.handleViewStateChange` (legacy) and in
-  `MinimalVivViewer`'s `onViewStateChange` (minimal). Both sync layers
-  (`App.tsx` linking deltas; `src/minimal/model/viewport.ts`) speak scalar
-  zoom; skipping normalization silently kills zoom sync while panning still
+  boundary is normalized back to scalar zoom via `normalizeOrthoViewState()` in
+  `MinimalVivViewer`'s `onViewStateChange`. The sync layer
+  (`src/minimal/model/viewport.ts`) speaks scalar zoom; skipping normalization silently kills zoom sync while panning still
   works.
 - **Click delay workaround**: deck.gl ≥9.3.4 delays `onClick` by the
   double-click recognition window (visgl/deck.gl#10384) — every canvas click
-  (selection, polygon placement) lags visibly. Both viewers pass
+  (selection, polygon placement) lags visibly. The viewer passes
   `eventRecognizerOptions: { click: { interval: 1 } }` via `deckProps`.
   Double-click uses a separate recognizer and still works; re-verify if you
   ever remove this.
@@ -623,7 +531,7 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
   `dist/` + `dist-electron/`; shipping node_modules was ~36k files of dead
   weight. Revisit only for native modules that can't be bundled.
 - **Wipe `release/` before repackaging after major toolchain changes**
-  (`rm -rf release && npm run build:app:minimal`). A dirty output dir once
+  (`rm -rf release && npm run build:app`). A dirty output dir once
   produced a corrupt asar — index pointing at wrong byte ranges, Electron read
   binary garbage where `package.json` should be, and exited silently with code
   1 before any error reporting existed. Symptom: packaged app bounces in the

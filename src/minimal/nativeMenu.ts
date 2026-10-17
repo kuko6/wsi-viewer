@@ -98,8 +98,5 @@ export function reportMinimalMenuState(state: MinimalMenuState) {
     return
   }
   lastReportedMenuState = { ...state }
-  ipcRenderer.send('menu:state', {
-    surface: 'minimal',
-    ...state,
-  })
+  ipcRenderer.send('menu:state', state)
 }

@@ -8,7 +8,6 @@ import {
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  copyFile,
   mkdir,
   open,
   readFile,
@@ -444,14 +443,6 @@ async function readCustomModels(): Promise<CustomModelRecord[]> {
   }
 }
 
-async function writeCustomModels(
-  models: CustomModelRecord[],
-): Promise<void> {
-  const paths = modelPaths()
-  await mkdir(paths.directory, { recursive: true })
-  await writeFile(paths.customLibrary, JSON.stringify(models, null, 2))
-}
-
 function customModelPath(record: CustomModelRecord): string {
   return path.join(modelPaths().customDirectory, record.fileName)
 }
@@ -491,153 +482,6 @@ export async function listSmartSegmentationModels(): Promise<
       })),
     ),
   ]
-}
-
-function inspectModel(
-  filePath: string,
-): Promise<{
-  modelType: SmartSegmentationModelType
-  hasDecoder: boolean
-}> {
-  const executable = smartSegmentationSidecarPath()
-  return new Promise((resolve, reject) => {
-    const child = spawn(executable, ['--inspect-model', filePath], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk
-    })
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk
-    })
-    let timedOut = false
-    const timeout = setTimeout(() => {
-      timedOut = true
-      child.kill()
-      reject(
-        new Error('Smart-segmentation model inspection timed out'),
-      )
-    }, MODEL_TOOL_TIMEOUT_MS)
-    child.on('error', (error) => {
-      clearTimeout(timeout)
-      reject(
-        new Error(
-          `Smart-segmentation sidecar is unavailable at ${executable}: ${error.message}`,
-        ),
-      )
-    })
-    child.on('exit', (code) => {
-      clearTimeout(timeout)
-      if (timedOut) return
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || 'Model inspection failed'))
-        return
-      }
-      try {
-        const parsed = JSON.parse(stdout) as {
-          modelType?: unknown
-          hasDecoder?: unknown
-        }
-        if (!isModelType(parsed.modelType)) {
-          throw new Error(
-            'The sidecar returned an unsupported model type',
-          )
-        }
-        resolve({
-          modelType: parsed.modelType,
-          hasDecoder: parsed.hasDecoder === true,
-        })
-      } catch (error) {
-        reject(
-          error instanceof Error
-            ? error
-            : new Error('Model inspection failed'),
-        )
-      }
-    })
-  })
-}
-
-export async function importSmartSegmentationModel(
-  sender: WebContents,
-): Promise<{
-  models: SmartSegmentationModel[]
-  selectedModelId: string | null
-}> {
-  const executable = smartSegmentationSidecarPath()
-  if (!(await fileExists(executable))) {
-    throw new Error(
-      `Smart-segmentation runtime is unavailable at ${executable}. ` +
-        'Run "npm run build:sidecar" before importing a model.',
-    )
-  }
-  const parent = BrowserWindow.fromWebContents(sender)
-  const options: Electron.OpenDialogOptions = {
-    title: 'Add Smart Segmentation Model',
-    properties: ['openFile'],
-    filters: [
-      { name: 'SAM checkpoints', extensions: ['pt', 'pth'] },
-      { name: 'All files', extensions: ['*'] },
-    ],
-  }
-  const result = parent
-    ? await dialog.showOpenDialog(parent, options)
-    : await dialog.showOpenDialog(options)
-  if (result.canceled || result.filePaths.length === 0) {
-    return {
-      models: await listSmartSegmentationModels(),
-      selectedModelId: null,
-    }
-  }
-
-  const sourcePath = result.filePaths[0]
-  const { modelType, hasDecoder } = await inspectModel(sourcePath)
-  const sha256 = await sha256File(sourcePath)
-  const id = `custom:${sha256}`
-  const existing = await readCustomModels()
-  const duplicate = existing.find((record) => record.id === id)
-  if (duplicate) {
-    return {
-      models: await listSmartSegmentationModels(),
-      selectedModelId: duplicate.id,
-    }
-  }
-
-  const paths = modelPaths()
-  await mkdir(paths.customDirectory, { recursive: true })
-  const extension =
-    path.extname(sourcePath).toLowerCase() === '.pth' ? '.pth' : '.pt'
-  const fileName = `${sha256}${extension}`
-  const destination = path.join(paths.customDirectory, fileName)
-  await copyFile(sourcePath, destination)
-  if ((await sha256File(destination)) !== sha256) {
-    await unlinkIfPresent(destination)
-    throw new Error(
-      'The imported model changed while it was being copied',
-    )
-  }
-  const sourceName = path.basename(
-    sourcePath,
-    path.extname(sourcePath),
-  )
-  const record: CustomModelRecord = {
-    id,
-    name: sourceName || `Custom ${modelType.toUpperCase()}`,
-    modelType,
-    fileName,
-    sha256,
-    hasDecoder,
-    importedAt: new Date().toISOString(),
-  }
-  await writeCustomModels([...existing, record])
-  return {
-    models: await listSmartSegmentationModels(),
-    selectedModelId: id,
-  }
 }
 
 async function readModelManifest(
@@ -1069,57 +913,5 @@ export async function resolveSmartSegmentationModel(
     path: modelPath,
     decoderPath: record.hasDecoder ? modelPath : undefined,
     allowUnsafeCheckpoint: false,
-  }
-}
-
-export async function downloadSmartSegmentationModel(
-  sender: WebContents,
-  modelId: string,
-  requestId: string,
-  reportStatus: ReportModelStatus,
-): Promise<{
-  models: SmartSegmentationModel[]
-  selectedModelId: string
-}> {
-  const model = findBuiltInModel(modelId)
-  if (!model) {
-    throw new Error('Only built-in Smart Segment models can be downloaded')
-  }
-  await ensureBuiltInModel(sender, requestId, model, reportStatus, {
-    confirmDownload: false,
-  })
-  return {
-    models: await listSmartSegmentationModels(),
-    selectedModelId: model.id,
-  }
-}
-
-export async function removeSmartSegmentationModel(
-  modelId: string,
-): Promise<{
-  models: SmartSegmentationModel[]
-  removed: boolean
-}> {
-  if (!modelId.startsWith('custom:')) {
-    throw new Error(
-      'The built-in smart-segmentation model cannot be removed',
-    )
-  }
-  const models = await readCustomModels()
-  const record = models.find((candidate) => candidate.id === modelId)
-  if (!record) {
-    return {
-      models: await listSmartSegmentationModels(),
-      removed: false,
-    }
-  }
-  await unlinkIfPresent(customModelPath(record))
-  await writeCustomModels(
-    models.filter((candidate) => candidate.id !== modelId),
-  )
-  verifiedCustomModels.delete(modelId)
-  return {
-    models: await listSmartSegmentationModels(),
-    removed: true,
   }
 }

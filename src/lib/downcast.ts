@@ -38,15 +38,6 @@ export function displayPixelTypeDomainMax(type: DisplayPixelType): number {
   return DISPLAY_TYPE_INFO[type].domainMax
 }
 
-// `windows[c]` is the contrast window for channel c at the moment of toggle.
-// Channels outside the array (or `null`) get a passthrough scale [0, max].
-export function buildDowncastLoader(
-  original: any[],
-  windows: (DowncastWindow | null)[],
-): any[] {
-  return buildDisplayTypeLoader(original, windows, 'uint8')
-}
-
 export function buildDisplayTypeLoader<T>(
   original: T[],
   windows: (DowncastWindow | null)[],

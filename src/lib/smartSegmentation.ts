@@ -59,22 +59,6 @@ export type SmartSegmentationModel = {
   downloadUrl?: string
 }
 
-export type SmartSegmentationHardwareProfile = {
-  systemMemoryGb: number
-  acceleration: 'apple-silicon-gpu' | 'renderer-gpu' | 'cpu'
-  summary: string
-}
-
-export type SmartSegmentationModelImportResult = {
-  models: SmartSegmentationModel[]
-  selectedModelId: string | null
-}
-
-export type SmartSegmentationModelDownloadResult = {
-  models: SmartSegmentationModel[]
-  selectedModelId: string
-}
-
 export type SmartSegmentationResponse = {
   /** Single-object path (point prompt or cluster mode). */
   polygon?: AnnotationPoint[]
@@ -106,7 +90,6 @@ export type SmartSegmentationDtype =
 
 const statusTarget = new EventTarget()
 const busyTarget = new EventTarget()
-const modelTarget = new EventTarget()
 const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
 let globallyBusy = false
 
@@ -175,74 +158,4 @@ export async function listSmartSegmentationModels(): Promise<
 > {
   if (!ipc) return []
   return ipc.invoke<SmartSegmentationModel[]>('smart-segmentation:list-models')
-}
-
-export async function getSmartSegmentationHardware(): Promise<SmartSegmentationHardwareProfile | null> {
-  if (!ipc) return null
-  return ipc.invoke<SmartSegmentationHardwareProfile>(
-    'smart-segmentation:hardware',
-  )
-}
-
-export function onSmartSegmentationModelsChange(
-  handler: (models: SmartSegmentationModel[]) => void,
-): () => void {
-  const listener = (event: Event) => {
-    handler((event as CustomEvent<SmartSegmentationModel[]>).detail)
-  }
-  modelTarget.addEventListener('models', listener)
-  return () => modelTarget.removeEventListener('models', listener)
-}
-
-export async function importSmartSegmentationModel(): Promise<
-  SmartSegmentationModelImportResult
-> {
-  if (!ipc) {
-    throw new Error('Smart segmentation is available only in Electron')
-  }
-  const result = await ipc.invoke<SmartSegmentationModelImportResult>(
-    'smart-segmentation:import-model',
-  )
-  modelTarget.dispatchEvent(
-    new CustomEvent<SmartSegmentationModel[]>('models', {
-      detail: result.models,
-    }),
-  )
-  return result
-}
-
-export async function downloadSmartSegmentationModel(
-  modelId: string,
-  requestId: string,
-): Promise<SmartSegmentationModelDownloadResult> {
-  if (!ipc) {
-    throw new Error('Smart segmentation is available only in Electron')
-  }
-  const result = await ipc.invoke<SmartSegmentationModelDownloadResult>(
-    'smart-segmentation:download-model',
-    modelId,
-    requestId,
-  )
-  modelTarget.dispatchEvent(
-    new CustomEvent<SmartSegmentationModel[]>('models', {
-      detail: result.models,
-    }),
-  )
-  return result
-}
-
-export async function removeSmartSegmentationModel(
-  modelId: string,
-): Promise<SmartSegmentationModel[]> {
-  if (!ipc) {
-    throw new Error('Smart segmentation is available only in Electron')
-  }
-  const models = await ipc.invoke<SmartSegmentationModel[]>(
-    'smart-segmentation:remove-model',
-    modelId,
-  )
-  modelTarget.dispatchEvent(
-    new CustomEvent<SmartSegmentationModel[]>('models', { detail: models }),
-  )
-  return models
 }
