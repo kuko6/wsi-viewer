@@ -1,8 +1,12 @@
-import { type ComponentType, useEffect, useRef } from "react";
+import {
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import {
-  IconChevronLeft,
-  IconChevronRight,
   IconInfoSquareRounded,
   IconLayersSubtract,
   IconLayout,
@@ -26,6 +30,7 @@ import type {
 } from "../useMinimalAnnotationDisplay";
 import { AnnotationListPanel } from "./AnnotationListPanel";
 import type { ImageSession } from "../model/imageSession";
+import type { ScreenRect } from "../model/screenRect";
 import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
 import { MinimalPaneOptions } from "./MinimalPaneOptions";
@@ -48,8 +53,24 @@ export type MinimalAnnotationTool =
 
 type IconComponent = ComponentType<IconProps>;
 
+// A split shorter than this leaves an inspector too little height; the
+// inspector then uses the whole area below the title bar instead.
+const MIN_SPLIT_HEIGHT_FOR_INSPECTOR = 400;
+
+// The focused split's box as CSS variables; minimal.css positions the
+// inspector and the annotation toolbar from them.
+function splitVariables(rect: ScreenRect): CSSProperties {
+  return {
+    "--split-left": `${rect.left}px`,
+    "--split-top": `${rect.top}px`,
+    "--split-width": `${rect.width}px`,
+    "--split-height": `${rect.height}px`,
+  } as CSSProperties;
+}
+
+// icon-md glyphs, the same size as the annotation toolbar's.
 function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
-  return <Icon aria-hidden="true" size={19} stroke={1.6} />;
+  return <Icon aria-hidden="true" size={16} stroke={1.6} />;
 }
 
 export function MinimalViewerChrome(props: {
@@ -65,11 +86,14 @@ export function MinimalViewerChrome(props: {
   openTool: MinimalViewerTool;
   annotationListOpen: boolean;
   onAnnotationListOpenChange: (open: boolean) => void;
-  toolDockHidden: boolean;
+  screenRect: ScreenRect | null;
   annotationTool: MinimalAnnotationTool;
   onAnnotationToolChange: (tool: MinimalAnnotationTool) => void;
   annotations: ImageAnnotation[];
   annotationGroups: AnnotationGroupView[];
+  wholeSlideGroup: AnnotationGroupView;
+  annotationGroupOpen: ReadonlyMap<string, boolean>;
+  onAnnotationGroupOpenChange: (key: string, open: boolean) => void;
   annotationDisplayActions: AnnotationDisplayActions;
   annotationStyleResolver: AnnotationStyleResolver;
   classLegend: { visible: boolean; onToggle: () => void } | null;
@@ -110,7 +134,6 @@ export function MinimalViewerChrome(props: {
   synchronized: boolean;
   canClosePane: boolean;
   onOpenToolChange: (tool: MinimalViewerTool) => void;
-  onToolDockHiddenChange: (hidden: boolean) => void;
   actions: MinimalPaneActions;
 }) {
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -122,11 +145,10 @@ export function MinimalViewerChrome(props: {
     onRedoAnnotation,
     onUndoAnnotation,
     openTool,
-    toolDockHidden,
   } = props;
 
   useEffect(() => {
-    if (!active || !openTool || toolDockHidden) return;
+    if (!active || !openTool) return;
 
     const onDocumentKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
@@ -173,7 +195,6 @@ export function MinimalViewerChrome(props: {
     annotationCanRedo,
     onRedoAnnotation,
     onUndoAnnotation,
-    toolDockHidden,
   ]);
 
   if (!props.active) return null;
@@ -183,255 +204,221 @@ export function MinimalViewerChrome(props: {
     trigger: HTMLButtonElement,
   ) => {
     lastTriggerRef.current = trigger;
+    // Annotations reopens as it was left: a list hidden with the toolbar's
+    // list button stays hidden. Selecting on the slide, a finished run or a
+    // dropped GeoJSON still bring it back (MinimalPane).
     const nextTool = openTool === tool ? null : tool;
-    if (nextTool === "annotations") {
-      props.onAnnotationListOpenChange(true);
-    }
     props.onOpenToolChange(nextTool);
   };
   const hasImage = props.sessionId !== null;
 
+  const splitStyle = props.screenRect
+    ? splitVariables(props.screenRect)
+    : undefined;
+  const inspectorOnSplit =
+    props.screenRect !== null &&
+    props.screenRect.height >= MIN_SPLIT_HEIGHT_FOR_INSPECTOR;
+
+  let inspector: ReactNode = null;
+  if (openTool === "info" && hasImage) {
+    inspector = (
+      <section
+        id="minimal-info-tools"
+        className="minimal-tool-surface"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="minimal-info-tools-title"
+      >
+        <InfoPanel fileName={props.fileName} metadata={props.metadata} />
+      </section>
+    );
+  } else if (openTool === "pane") {
+    inspector = (
+      <section
+        id="minimal-pane-tools"
+        className="minimal-tool-surface"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="minimal-pane-tools-title"
+      >
+        <header className="minimal-tool-heading">
+          <h2 id="minimal-pane-tools-title">Pane</h2>
+          <p className="file">{props.fileName ?? "Empty pane"}</p>
+        </header>
+        <MinimalPaneOptions
+          variant="drawer"
+          loading={props.loading}
+          hasImage={hasImage}
+          isAnchor={props.isAnchor}
+          canLink={props.canLink}
+          synchronized={props.synchronized}
+          canClosePane={props.canClosePane}
+          classLegend={props.classLegend}
+          onRequestClose={() => props.onOpenToolChange(null)}
+          actions={props.actions}
+        />
+      </section>
+    );
+  } else if (openTool === "channels" && hasImage) {
+    inspector = (
+      <section
+        id="minimal-channel-tools"
+        className="minimal-tool-surface"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="minimal-channel-tools-title"
+      >
+        <ChannelPanel controls={props.channels} fileName={props.fileName} />
+      </section>
+    );
+  } else if (
+    openTool === "annotations" &&
+    props.annotationListOpen &&
+    hasImage
+  ) {
+    inspector = (
+      <section
+        id="minimal-annotation-list-tools"
+        className="minimal-tool-surface"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="minimal-annotation-list-tools-title"
+      >
+        <AnnotationListPanel
+          fileName={props.fileName}
+          measurementSession={props.measurementSession}
+          measurementPixelType={props.channels.sourcePixelType}
+          annotations={props.annotations}
+          groups={props.annotationGroups}
+          wholeSlideGroup={props.wholeSlideGroup}
+          groupOpen={props.annotationGroupOpen}
+          onGroupOpenChange={props.onAnnotationGroupOpenChange}
+          displayActions={props.annotationDisplayActions}
+          styleResolver={props.annotationStyleResolver}
+          onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
+          channels={props.channels.channels}
+          channelsVisible={props.channels.channelsVisible}
+          smartSegmentation={props.smartSegmentation}
+          wholeSlideSegmentation={props.wholeSlideSegmentation}
+          wholeSlideNucleusCount={props.wholeSlideNucleusCount}
+          onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
+          wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
+          selectedAnnotationId={props.selectedAnnotationId}
+          exporting={props.annotationsExporting}
+          exportError={props.annotationExportError}
+          importing={props.annotationsImporting}
+          importError={props.annotationImportError}
+          onSelectAnnotation={props.onSelectAnnotation}
+          onDeleteAnnotation={props.onDeleteAnnotation}
+          onDeleteAllAnnotations={props.onDeleteAllAnnotations}
+          onWholeSlideNucleiVisibleChange={
+            props.onWholeSlideNucleiVisibleChange
+          }
+          onSetAnnotationColor={props.onSetAnnotationColor}
+          onRenameAnnotation={props.onRenameAnnotation}
+          onExport={props.onExportAnnotations}
+          onImport={props.onImportAnnotations}
+        />
+      </section>
+    );
+  }
+
   return createPortal(
     <>
-      <div
-        className={[
-          "minimal-floating-chrome",
-          openTool ? "open" : "",
-          props.toolDockHidden ? "hidden" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+      {/* The tool rail's buttons (design system ToolRail). The rail strip
+          itself is a fixed column of the workspace grid; the active pane
+          fills it, so the buttons always act on the focused split. */}
+      <nav
+        className="minimal-tool-rail"
+        role="toolbar"
+        aria-label="Inspectors"
+        aria-orientation="vertical"
         onContextMenu={(event) => {
           event.preventDefault();
           event.stopPropagation();
         }}
       >
-        {!props.toolDockHidden && openTool === "info" && hasImage && (
-          <section
-            id="minimal-info-tools"
-            className="minimal-tool-surface minimal-info-drawer"
-            role="dialog"
-            aria-modal="false"
-            aria-labelledby="minimal-info-tools-title"
-          >
-            <InfoPanel fileName={props.fileName} metadata={props.metadata} />
-          </section>
-        )}
-
-        {!props.toolDockHidden && openTool === "pane" && (
-          <section
-            id="minimal-pane-tools"
-            className="minimal-tool-surface minimal-pane-menu"
-            role="dialog"
-            aria-modal="false"
-            aria-labelledby="minimal-pane-tools-title"
-          >
-            <header className="minimal-tool-heading">
-              <div>
-                <h2 id="minimal-pane-tools-title">Pane</h2>
-                <p>{props.fileName ?? "Empty pane"}</p>
-              </div>
-            </header>
-            <MinimalPaneOptions
-              variant="drawer"
-              loading={props.loading}
-              hasImage={hasImage}
-              isAnchor={props.isAnchor}
-              canLink={props.canLink}
-              synchronized={props.synchronized}
-              canClosePane={props.canClosePane}
-              classLegend={props.classLegend}
-              onRequestClose={() => props.onOpenToolChange(null)}
-              actions={props.actions}
-            />
-          </section>
-        )}
-
-        {!props.toolDockHidden && openTool === "channels" && hasImage && (
-          <section
-            id="minimal-channel-tools"
-            className="minimal-tool-surface minimal-channel-drawer"
-            role="dialog"
-            aria-modal="false"
-            aria-labelledby="minimal-channel-tools-title"
-          >
-            <ChannelPanel
-              controls={props.channels}
-              fileName={props.fileName}
-            />
-          </section>
-        )}
-
-        {!props.toolDockHidden &&
-          openTool === "annotations" &&
-          props.annotationListOpen &&
-          hasImage && (
-            <section
-              id="minimal-annotation-list-tools"
-              className="minimal-tool-surface minimal-annotation-drawer"
-              role="dialog"
-              aria-modal="false"
-              aria-labelledby="minimal-annotation-list-tools-title"
-            >
-              <AnnotationListPanel
-                fileName={props.fileName}
-                measurementSession={props.measurementSession}
-                measurementPixelType={props.channels.sourcePixelType}
-                annotations={props.annotations}
-                groups={props.annotationGroups}
-                displayActions={props.annotationDisplayActions}
-                styleResolver={props.annotationStyleResolver}
-                onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
-                channels={props.channels.channels}
-                channelsVisible={props.channels.channelsVisible}
-                smartSegmentation={props.smartSegmentation}
-                wholeSlideSegmentation={props.wholeSlideSegmentation}
-                wholeSlideNucleusCount={props.wholeSlideNucleusCount}
-                onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
-                wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
-                selectedAnnotationId={props.selectedAnnotationId}
-                exporting={props.annotationsExporting}
-                exportError={props.annotationExportError}
-                importing={props.annotationsImporting}
-                importError={props.annotationImportError}
-                onSelectAnnotation={props.onSelectAnnotation}
-                onDeleteAnnotation={props.onDeleteAnnotation}
-                onDeleteAllAnnotations={props.onDeleteAllAnnotations}
-                onWholeSlideNucleiVisibleChange={
-                  props.onWholeSlideNucleiVisibleChange
-                }
-                onSetAnnotationColor={props.onSetAnnotationColor}
-                onRenameAnnotation={props.onRenameAnnotation}
-                onExport={props.onExportAnnotations}
-                onImport={props.onImportAnnotations}
-              />
-            </section>
-          )}
-
-        {props.toolDockHidden
-          ? (
-            <button
-              type="button"
-              className="minimal-edge-reveal"
-              aria-label="Show pane tools"
-              title="Show tools"
-              onClick={() => props.onToolDockHiddenChange(false)}
-            >
-              <IconChevronLeft aria-hidden="true" size={14} stroke={1.8} />
-              {props.synchronized && (
-                <span className="minimal-sync-indicator" aria-hidden="true" />
-              )}
-            </button>
-          )
-          : (
-            <nav
-              className="minimal-edge-launcher"
-              role="toolbar"
-              aria-label="Active pane tools"
-              aria-orientation="vertical"
-            >
-              {/* Image info */}
-              <button
-                type="button"
-                className={openTool === "info" ? "selected" : ""}
-                disabled={!hasImage}
-                aria-label="Image info"
-                aria-pressed={openTool === "info"}
-                aria-expanded={openTool === "info"}
-                aria-controls="minimal-info-tools"
-                title={hasImage ? "Info" : "Open an image to view its info"}
-                onClick={(event) => toggleTool("info", event.currentTarget)}
-              >
-                <ToolIcon icon={IconInfoSquareRounded} />
-              </button>
-              {/* Pane tools */}
-              <button
-                type="button"
-                className={openTool === "pane" ? "selected" : ""}
-                aria-label={props.synchronized
-                  ? "Pane controls — movement synchronized"
-                  : "Pane controls"}
-                aria-pressed={openTool === "pane"}
-                aria-expanded={openTool === "pane"}
-                aria-controls="minimal-pane-tools"
-                title={props.synchronized
-                  ? "Pane · movement synchronized"
-                  : "Pane"}
-                onClick={(event) => toggleTool("pane", event.currentTarget)}
-              >
-                <ToolIcon icon={IconLayout} />
-                {props.synchronized && (
-                  <span className="minimal-sync-indicator" aria-hidden="true" />
-                )}
-              </button>
-              {/* Channel tools */}
-              <button
-                type="button"
-                className={openTool === "channels" ? "selected" : ""}
-                disabled={!hasImage}
-                aria-label="Channel controls"
-                aria-pressed={openTool === "channels"}
-                aria-expanded={openTool === "channels"}
-                aria-controls="minimal-channel-tools"
-                title={hasImage
-                  ? "Channels"
-                  : "Open an image to adjust channels"}
-                onClick={(event) => toggleTool("channels", event.currentTarget)}
-              >
-                <ToolIcon icon={IconLayersSubtract} />
-              </button>
-              {/* Annotation tools */}
-              <button
-                type="button"
-                className={openTool === "annotations" ? "selected" : ""}
-                disabled={!hasImage || props.loading}
-                aria-label="Annotations controls"
-                aria-pressed={openTool === "annotations"}
-                aria-expanded={openTool === "annotations"}
-                aria-controls="minimal-annotations-tools"
-                title={
-                  !hasImage
-                    ? "Open an image to annotate"
-                    : props.loading
-                      ? "Annotations are paused while the image changes"
-                      : "Annotations"
-                }
-                onClick={(event) =>
-                  toggleTool("annotations", event.currentTarget)}
-              >
-                {/* TODO: find a better icon for this */}
-                <ToolIcon icon={IconAnnotationBlob} />
-              </button>
-              {/* Hide tools */}
-              <button
-                type="button"
-                className="minimal-dock-collapse"
-                aria-label="Hide pane tools"
-                title="Hide tools"
-                onClick={() => {
-                  // props.onOpenToolChange(null);
-                  props.onToolDockHiddenChange(true);
-                }}
-              >
-                <IconChevronRight aria-hidden="true" size={14} stroke={1.7} />
-              </button>
-            </nav>
-          )}
-      </div>
-      {!props.toolDockHidden &&
-        openTool === "annotations" &&
-        !props.loading &&
-        hasImage && (
-          <AnnotationToolbar
-            activeTool={props.annotationTool}
-            onToolChange={props.onAnnotationToolChange}
-            listOpen={props.annotationListOpen}
-            onListOpenChange={props.onAnnotationListOpenChange}
-            onAnnotateWholeImage={props.onAnnotateWholeImage}
-            channels={props.channels.channels}
-            smartSegmentation={props.smartSegmentation}
-          />
-        )}
+        <button
+          type="button"
+          className={openTool === "info" ? "selected" : ""}
+          disabled={!hasImage}
+          aria-label="Info"
+          aria-pressed={openTool === "info"}
+          aria-expanded={openTool === "info"}
+          aria-controls="minimal-info-tools"
+          title={hasImage ? "Info" : "Open an image to view its info"}
+          onClick={(event) => toggleTool("info", event.currentTarget)}
+        >
+          <ToolIcon icon={IconInfoSquareRounded} />
+        </button>
+        <button
+          type="button"
+          className={openTool === "pane" ? "selected" : ""}
+          aria-label="Pane"
+          aria-pressed={openTool === "pane"}
+          aria-expanded={openTool === "pane"}
+          aria-controls="minimal-pane-tools"
+          title="Pane"
+          onClick={(event) => toggleTool("pane", event.currentTarget)}
+        >
+          <ToolIcon icon={IconLayout} />
+        </button>
+        <button
+          type="button"
+          className={openTool === "channels" ? "selected" : ""}
+          disabled={!hasImage}
+          aria-label="Channels"
+          aria-pressed={openTool === "channels"}
+          aria-expanded={openTool === "channels"}
+          aria-controls="minimal-channel-tools"
+          title={hasImage ? "Channels" : "Open an image to adjust channels"}
+          onClick={(event) => toggleTool("channels", event.currentTarget)}
+        >
+          <ToolIcon icon={IconLayersSubtract} />
+        </button>
+        <button
+          type="button"
+          className={openTool === "annotations" ? "selected" : ""}
+          disabled={!hasImage || props.loading}
+          aria-label="Annotations"
+          aria-pressed={openTool === "annotations"}
+          aria-expanded={openTool === "annotations"}
+          aria-controls="minimal-annotations-tools"
+          title={
+            !hasImage
+              ? "Open an image to annotate"
+              : props.loading
+                ? "Annotations are paused while the image changes"
+                : "Annotations"
+          }
+          onClick={(event) => toggleTool("annotations", event.currentTarget)}
+        >
+          <ToolIcon icon={IconAnnotationBlob} />
+        </button>
+      </nav>
+      {inspector && (
+        <div
+          className={`minimal-floating-chrome${inspectorOnSplit ? " on-split" : ""}`}
+          style={inspectorOnSplit ? splitStyle : undefined}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
+          {inspector}
+        </div>
+      )}
+      {openTool === "annotations" && !props.loading && hasImage && (
+        <AnnotationToolbar
+          activeTool={props.annotationTool}
+          onToolChange={props.onAnnotationToolChange}
+          listOpen={props.annotationListOpen}
+          onListOpenChange={props.onAnnotationListOpenChange}
+          onAnnotateWholeImage={props.onAnnotateWholeImage}
+          channels={props.channels.channels}
+          smartSegmentation={props.smartSegmentation}
+        />
+      )}
     </>,
     document.body,
   );

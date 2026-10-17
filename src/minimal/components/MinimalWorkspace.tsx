@@ -18,8 +18,10 @@ import {
   reportMinimalMenuState,
   subscribeMinimalMenu,
 } from '../nativeMenu'
+import { IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
 import { MinimalPaneLayout } from './MinimalPaneLayout'
 import type { MinimalViewerTool } from './MinimalViewerChrome'
+import { TitleBar } from './TitleBar'
 
 const MAX_VISIBLE_PANES = 4
 const WORKSPACE_NOTICE_DURATION_MS = 3200
@@ -56,7 +58,6 @@ export function MinimalWorkspace() {
   const [activePaneId, setActivePaneId] = useState(panes[0].id)
   const [openTool, setOpenTool] = useState<MinimalViewerTool>(null)
   const [annotationListOpen, setAnnotationListOpen] = useState(false)
-  const [toolDockHidden, setToolDockHidden] = useState(false)
   const [anchorPaneId, setAnchorPaneId] = useState(panes[0].id)
   const [synchronized, setSynchronized] = useState(false)
   const [workspaceNotice, setWorkspaceNotice] = useState<{
@@ -69,6 +70,8 @@ export function MinimalWorkspace() {
   const synchronizedRef = useRef(synchronized)
   synchronizedRef.current = synchronized
   const closingPaneIdsRef = useRef(new Set<string>())
+  // The title bar's Open image picker; it opens into the focused split.
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const commitLayout = useCallback((next: LayoutNode) => {
     layoutRef.current = next
@@ -445,8 +448,34 @@ export function MinimalWorkspace() {
     [recordViewState],
   )
 
+  const activeHasImage = activePane?.session != null && !activePane.closing
+
+  // Fixed chrome (title bar, tool rail) frames the split area; inspectors and
+  // the annotation toolbar float over the slides and never resize them.
   return (
-    <>
+    <div className="minimal-workspace">
+      <TitleBar
+        hasImage={activeHasImage}
+        canLink={canLink}
+        synchronized={synchronized}
+        onSplitRight={() => splitPane(activePaneIdRef.current, 'row')}
+        onSplitBelow={() => splitPane(activePaneIdRef.current, 'column')}
+        onMirror={() => mirrorPane(activePaneIdRef.current)}
+        onToggleSynchronized={() => setSynchronized((current) => !current)}
+        onOpenImage={() => fileInputRef.current?.click()}
+      />
+      <input
+        ref={fileInputRef}
+        className="minimal-file-input"
+        type="file"
+        accept={IMAGE_FILE_ACCEPT}
+        multiple
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? [])
+          if (files.length > 0) openSources(activePaneIdRef.current, files)
+          event.currentTarget.value = ''
+        }}
+      />
       <MinimalPaneLayout
         panes={panes}
         layout={layout}
@@ -457,8 +486,6 @@ export function MinimalWorkspace() {
         onOpenToolChange={setOpenTool}
         annotationListOpen={annotationListOpen}
         onAnnotationListOpenChange={setAnnotationListOpen}
-        toolDockHidden={toolDockHidden}
-        onToolDockHiddenChange={setToolDockHidden}
         anchorPaneId={anchorPaneId}
         canLink={canLink}
         synchronized={synchronized}
@@ -493,6 +520,9 @@ export function MinimalWorkspace() {
           }
         }}
       />
+      {/* The tool rail strip; the focused split's chrome fills it with
+          buttons (MinimalViewerChrome). */}
+      <aside className="minimal-tool-rail-strip" aria-hidden="true" />
       {workspaceNotice && (
         <div
           key={workspaceNotice.id}
@@ -504,6 +534,6 @@ export function MinimalWorkspace() {
           {workspaceNotice.message}
         </div>
       )}
-    </>
+    </div>
   )
 }

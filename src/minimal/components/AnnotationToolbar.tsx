@@ -32,10 +32,18 @@ type AnnotationTool =
 
 type GeometricShape = "rectangle" | "ellipse";
 
+// Matches --popover-width in minimal.css; used to keep the popover on screen.
+const SMART_POPOVER_WIDTH = 240;
+
 type IconComponent = ComponentType<IconProps>;
 
-function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
-  return <Icon aria-hidden="true" size={19} stroke={1.6} />;
+// Slightly under icon-md in the bar so it matches its label text; icon-sm in
+// the shape menu rows.
+function ToolIcon({ icon: Icon, small = false }: {
+  icon: IconComponent;
+  small?: boolean;
+}) {
+  return <Icon aria-hidden="true" size={small ? 14 : 15} stroke={1.6} />;
 }
 
 type AnnotationToolButtonProps = {
@@ -118,12 +126,16 @@ export function AnnotationToolbar(props: {
   useLayoutEffect(() => {
     if (!smartPopoverOpen) return;
     const positionPopover = () => {
-      const bounds = smartTriggerRef.current?.getBoundingClientRect();
-      if (!bounds) return;
-      const width = Math.min(270, window.innerWidth - 16);
+      const trigger = smartTriggerRef.current;
+      const bounds = trigger?.getBoundingClientRect();
+      // Sits a space-8 gap above the bar itself, not above the tool button.
+      const barTop =
+        trigger?.closest("nav")?.getBoundingClientRect().top ?? bounds?.top;
+      if (!bounds || barTop === undefined) return;
+      const width = Math.min(SMART_POPOVER_WIDTH, window.innerWidth - 16);
       setSmartPopoverPosition({
         left: Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8)),
-        bottom: Math.max(8, window.innerHeight - bounds.top + 9),
+        bottom: Math.max(8, window.innerHeight - barTop + 8),
       });
     };
     positionPopover();
@@ -176,7 +188,7 @@ export function AnnotationToolbar(props: {
         label="Select"
         icon={IconPointer2}
         selected={activeTool === "select"}
-        hint="Select and edit — drag inside to move, drag a vertex to reshape, click an edge to add, or Option-click a vertex to delete"
+        hint="Select: drag inside to move, drag a vertex to reshape, click an edge to add a vertex, ⌥ click a vertex to delete it"
         onClick={() => onToolChange("select")}
       />
       <div className="minimal-smart-click-picker">
@@ -185,7 +197,7 @@ export function AnnotationToolbar(props: {
           label="Click"
           icon={IconClick}
           selected={activeTool === "click"}
-          hint="Smart Click — click an object or drag a box; hold Space to pan"
+          hint="Smart Click: click an object or drag a box around it; hold Space to pan"
           menuOpen={activeTool === "click" && smartPopoverOpen}
           menuControls="minimal-smart-click-settings"
           menuKind="dialog"
@@ -212,27 +224,28 @@ export function AnnotationToolbar(props: {
         label="Freehand"
         icon={IconSketching}
         selected={activeTool === "freehand"}
-        hint="Freehand annotation — hold Space to pan"
+        hint="Freehand: drag to draw; hold Space to pan"
         onClick={() => onToolChange("freehand")}
       />
       <AnnotationToolButton
         label="Polygon"
         icon={IconPolygon}
         selected={activeTool === "polygon"}
-        hint="Polygon annotation — click to place points, then double-click or press Enter to finish"
+        hint="Polygon: click to place points, double click or press Enter to finish"
         onClick={() => onToolChange("polygon")}
       />
       <div ref={shapeMenuRef} className="minimal-shape-picker">
         {shapeMenuOpen && (
           <div
             id="minimal-annotation-shape-menu"
-            className="minimal-shape-menu"
+            className="minimal-menu minimal-shape-menu"
             role="menu"
             aria-label="Shape tool"
           >
             <button
               type="button"
               role="menuitemradio"
+              className={`minimal-row${shape === "rectangle" ? " is-on" : ""}`}
               aria-checked={shape === "rectangle"}
               onClick={() => {
                 setShape("rectangle");
@@ -241,13 +254,14 @@ export function AnnotationToolbar(props: {
                 shapeTriggerRef.current?.focus();
               }}
             >
-              <ToolIcon icon={IconRectangle} />
-              <span>Rectangle</span>
+              <ToolIcon icon={IconRectangle} small />
+              <span className="name">Rectangle</span>
             </button>
 
             <button
               type="button"
               role="menuitemradio"
+              className={`minimal-row${shape === "ellipse" ? " is-on" : ""}`}
               aria-checked={shape === "ellipse"}
               onClick={() => {
                 setShape("ellipse");
@@ -256,13 +270,16 @@ export function AnnotationToolbar(props: {
                 shapeTriggerRef.current?.focus();
               }}
             >
-              <ToolIcon icon={IconOvalVertical} />
-              <span>Ellipse</span>
+              <ToolIcon icon={IconOvalVertical} small />
+              <span className="name">Ellipse</span>
             </button>
+
+            <div className="minimal-menu-sep" role="separator" />
 
             <button
               type="button"
               role="menuitem"
+              className="minimal-row"
               onClick={() => {
                 props.onAnnotateWholeImage();
                 onToolChange("select");
@@ -270,8 +287,8 @@ export function AnnotationToolbar(props: {
                 shapeTriggerRef.current?.focus();
               }}
             >
-              <ToolIcon icon={IconFrame} />
-              <span>Whole image</span>
+              <ToolIcon icon={IconFrame} small />
+              <span className="name">Whole image</span>
             </button>
           </div>
         )}
@@ -280,7 +297,7 @@ export function AnnotationToolbar(props: {
           label="Shape"
           icon={ShapeIcon}
           selected={activeTool === "rectangle" || activeTool === "ellipse"}
-          hint={`${shape === "rectangle" ? "Rectangle" : "Ellipse"} annotation — drag to draw; hold Shift to constrain`}
+          hint={`${shape === "rectangle" ? "Rectangle" : "Ellipse"}: drag to draw; hold Shift for a ${shape === "rectangle" ? "square" : "circle"}`}
           menuOpen={shapeMenuOpen}
           menuControls="minimal-annotation-shape-menu"
           onClick={() => {

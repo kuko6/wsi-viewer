@@ -39,7 +39,7 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 2. Rework the Python sidecar — too big, not cross-platform (Mac/Linux/Windows).
 3. ~~Update dependencies~~ **done Aug 2026**: Electron 30→43, React 18→19,
    viv 0.22.1 / deck.gl 9.3 / luma.gl 9.3, Vite 8, electron-builder 26.
-4. Expanded histogram features (the channel drawer has one shared sampled
+4. Expanded histogram features (the Channels inspector has one shared sampled
    contrast editor; the old full histogram views and CSV exports were removed
    with the legacy UI).
 5. User settings — notably user-specified channel colors matched via regex on
@@ -152,12 +152,14 @@ raw paths out of protocol URLs and generic renderer IPC.
 
 ```
 MinimalApp
- └─ MinimalWorkspace (layout, active pane, native-menu coordination, linking)
+ └─ MinimalWorkspace (window grid, active pane, native-menu coordination, linking)
+     ├─ TitleBar (layout actions for the focused split)
      └─ MinimalPaneLayout (recursive split geometry + parked pane rendering)
          └─ MinimalPane (pane-local channels, annotations, file drop, chrome)
+             ├─ TabBar (the split's tab: drag handle, close, +, split menu)
              ├─ MinimalVivViewer (persistent Viv/deck canvas + annotation layers)
-             ├─ MinimalViewerChrome (active-pane floating tools/drawers)
-             └─ MinimalPaneContextMenu (the same pane actions on right click)
+             ├─ MinimalViewerChrome (focused split's rail buttons, inspector, toolbar)
+             └─ MinimalPaneContextMenu (pane actions on right click and in the split menu)
 ```
 
 #### Pane, image-session, and layout ownership
@@ -165,8 +167,10 @@ MinimalApp
 - `MinimalWorkspace.tsx` owns the logical `LayoutNode`, active pane, view
   anchor, delta synchronization, and the one floating tool selection. It reuses
   the pure transforms in `lib/paneLayout.ts` for split, resize, center-swap, and
-  edge docking. The filename chip is the pane drag handle; never make the
-  viewer canvas itself draggable because that would steal Viv pan gestures.
+  edge docking. The split's tab (`TabBar`) is the pane drag handle; never make
+  the viewer canvas itself draggable because that would steal Viv pan gestures.
+  A split holds one image, so its tab bar has at most one tab; real
+  multi-image tabs would change the pane pool and session model.
 - The minimal workspace is capped at **four visible panes**. Multi-file open
   uses the active/origin pane for the first file, creates right-hand panes for
   accepted additional files, and explicitly releases native registrations for
@@ -196,16 +200,20 @@ MinimalApp
 - `useMinimalChannels.ts` owns state per pane, even when mirrored panes share
   an image session. Automatic contrast work is cached per `ImageSession`, while
   each pane keeps independently editable visibility, colors, and limits.
-- The channel drawer uses one expandable histogram editor for the selected
-  channel rather than repeating plots in every row. Its low/high markers are
-  draggable, with numeric inputs retained for precise changes, and bar heights
-  use logarithmic scaling so a large background peak does not hide the tissue
-  distribution. Raw histograms use the lowest-resolution raster and are cached
+- The Channels inspector has one histogram editor at the top for the
+  selected channel (the first visible one by default; clicking that channel
+  again folds the editor away) rather than repeating plots in every row. Its low/high markers are
+  draggable, with numeric inputs retained for precise changes. Bar heights are
+  linear by default; the Log toggle switches to logarithmic counts so a large
+  background peak does not hide the tissue distribution. Auto re-estimates the
+  limits, Reset sets the type's full range. Raw histograms use the lowest-resolution raster and are cached
   per `ImageSession`, so mirrors share the sampling work. In a converted display
   mode the pane instead computes its histogram from the pane-local type wrapper
   so the plot matches the displayed values. Histogram work does not affect Viv
   channel slots or tile selection.
-- **Display type** offers 8-bit, 16-bit, and 32-bit float representations. The
+- **Display type** ("Display as" in the tab bar's `…` split menu, built by
+  `lib/displayTypeOptions.ts`) offers 8-bit, 16-bit, and 32-bit float
+  representations. The
   source representation is labeled in place (for example, `16-bit (source)`),
   not duplicated as a separate Original option; selecting it unwraps any
   preview and restores the exact source windows. Selecting another type
@@ -227,17 +235,31 @@ MinimalApp
 
 #### Chrome and pane interactions
 
-- The interface is intentionally full-bleed: no image axes, permanent sidebars,
-  or always-visible pane borders. The active pane renders the floating dock via
-  `MinimalViewerChrome`; drawers overlay the image and must not resize the Viv
-  stage or cause tile refetches.
-- Channel and annotation drawers are sticky: ordinary clicks on the image do
-  not close them, and switching active panes keeps the surface open while its
-  contents update for the new pane. Hiding the dock does deactivate annotation
+- The UI follows the design system (see "Design system" above). Styling lives
+  in `minimal.css`, which defines every token on `:root`; rules use tokens,
+  never literal colors, and surfaces are solid (no backdrop blur).
+- The window is a fixed frame: a 35px `TitleBar` (on macOS the native title
+  bar is hidden with `titleBarStyle: 'hiddenInset'` and the bar is the drag
+  region), a tab bar per split, and a tool rail on the right. These never
+  change size at runtime. Slides are full bleed below them, with no pane
+  borders; the accent marker on the focused split's tab is the focus signal.
+- The rail strip is a workspace grid column; the active pane's
+  `MinimalViewerChrome` portals the rail buttons over it, plus the one open
+  inspector (Info, Pane, Channels, Annotations) and the annotation toolbar.
+  Inspectors are positioned from the focused split's window rect
+  (`--split-*` CSS variables from `MinimalPaneLayout`) and sit 12px under its
+  tab bar, as tall as their content up to 12px above its bottom; the
+  annotation toolbar always sits at the bottom center of the whole split
+  area. Both overlay the image and must not resize the Viv stage or cause
+  tile refetches. The rail has no hide button.
+- Inspectors are sticky: ordinary clicks on the image do not close them, and
+  switching active panes keeps the surface open while its contents update for
+  the new pane. Closing the Annotations inspector deactivates annotation
   drawing so an invisible tool cannot capture the canvas.
-- Pane operations are available through both the floating Pane surface and a
-  custom right-click context menu. Both use pane-bound callbacks; do not route
-  renderer context actions back through global IPC state.
+- Pane operations are available through the title bar (common layout
+  actions), the Pane inspector, the tab bar's `…` split menu, and a custom
+  right-click context menu. All use pane-bound callbacks; do not route renderer
+  context actions back through global IPC state.
 
 #### Annotations
 
@@ -264,7 +286,7 @@ MinimalApp
   Rectangles preserve orthogonal corners. Ellipses expose four resize handles
   derived from the stored geometry extrema, not assumed vertex indexes.
 - Committed annotations remain canvas-selectable while the annotation surface is
-  closed. A direct annotation hit selects it, reveals the dock, switches to the
+  closed. A direct annotation hit selects it, switches to the
   Annotations surface, and opens the annotation list; an empty-canvas hit only
   clears selection.
 - Space temporarily restores normal Viv panning while drawing/editing. Every
@@ -287,7 +309,18 @@ MinimalApp
   changes only with settings, so layers use it as their style update trigger;
   keep it independent of document edits. Imported groups with classes split
   into class subgroups in the list; a ClassLegend shows for the most recently
-  styled class-colored group.
+  styled class-colored group. The whole image nuclei are a `'model'` group
+  with the same settings (Outline/Filled, opacity, One color or Per nucleus):
+  `useMinimalWholeSlideSegmentationLayers` styles the chunk layers from it,
+  and `modelNucleusColor` keys Per nucleus hues by the run ordinal so
+  chunked and editable nuclei match. Their visibility is that group's
+  per-pane Hide, like any group: mirrors share the nuclei but can each hide
+  them (the segmentation store's own `visible` flag is no longer read).
+- Which groups are expanded in the list is also pane state in
+  `useMinimalAnnotationDisplay` (`groupOpen`), because the list unmounts
+  whenever the inspector closes or focus moves; only a new selection expands
+  a group on its own. Reopening Annotations from the rail keeps the list
+  hidden if the toolbar's list button hid it.
 - Annotation points and exports remain level-0 image-pixel coordinates.
   GeoJSON export is a QuPath-style Polygon FeatureCollection and preserves the
   stable annotation UUID across repeated exports.
@@ -300,7 +333,7 @@ overriding the two readers — the underlying loader is never mutated.
 Re-wrapping changes the loader array identity, which is exactly what makes Viv
 refetch tiles (its cache key is `[loader, selections]`).
 
-`buildDisplayTypeLoader` backs the Channels drawer's Display type: the pane
+`buildDisplayTypeLoader` backs the split menu's Display as: the pane
 snapshots its raw contrast windows and passes a uint8, uint16, or float32
 wrapper to Viv while the session-owned raw loader remains the source for
 measurements and segmentation. Smart and whole-slide segmentation have their

@@ -2,11 +2,13 @@ import {
   DEFAULT_SEGMENTATION_COLOR,
   UNCLASSIFIED_KEY,
   enumerateSegmentationClasses,
+  getUniqueSegmentationColor,
   makeSegmentationColorAccessor,
   segmentationClassKey,
 } from '../../lib/geojson'
-import type {
-  ImageAnnotation,
+import {
+  WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+  type ImageAnnotation,
   SegmentationClass,
   SegmentationColorMode,
   SegmentationFeature,
@@ -94,10 +96,47 @@ const DRAWN_DEFAULT: AnnotationGroupDisplay = Object.freeze({
   color: ANNOTATION_DEFAULT_COLOR,
 })
 
+// Whole image nuclei: One color or Per nucleus. Nuclei the user made editable
+// keep a stored color but still draw with the group, like the chunks.
+const MODEL_DEFAULT: AnnotationGroupDisplay = Object.freeze({
+  ...IMPORTED_DEFAULT,
+  colorBy: 'single',
+  color: ANNOTATION_DEFAULT_COLOR,
+})
+
 export function defaultGroupDisplay(
   kind: AnnotationDisplayGroup['kind'],
 ): AnnotationGroupDisplay {
-  return kind === 'imported' ? IMPORTED_DEFAULT : DRAWN_DEFAULT
+  if (kind === 'imported') return IMPORTED_DEFAULT
+  return kind === 'model' ? MODEL_DEFAULT : DRAWN_DEFAULT
+}
+
+// The run-wide ordinal at the end of a whole image nucleus id
+// (`whole-slide-nuclei:<run>:<ordinal>`), the same number its chunk keeps in
+// `ordinals`, so a nucleus keeps its Per nucleus hue once made editable.
+export function wholeSlideNucleusOrdinal(annotation: ImageAnnotation): number | null {
+  if (annotation.collectionId !== WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return null
+  const ordinal = Number(annotation.id.slice(annotation.id.lastIndexOf(':') + 1))
+  return Number.isSafeInteger(ordinal) ? ordinal : null
+}
+
+// How a model nucleus draws in this split, by its ordinal. Shared by the
+// chunk layers (useMinimalWholeSlideSegmentationLayers) and the style
+// resolver below, so chunked and editable nuclei always match.
+export function modelNucleusColor(display: AnnotationGroupDisplay, ordinal: number): Rgb {
+  if (display.colorBy !== 'unique') return display.color
+  const [r, g, b] = getUniqueSegmentationColor(ordinal)
+  return [r, g, b]
+}
+
+export function lineAlpha(display: AnnotationGroupDisplay): number {
+  return Math.round(LINE_ALPHA * display.opacity)
+}
+
+export function fillAlpha(display: AnnotationGroupDisplay): number | null {
+  return display.style === 'filled'
+    ? Math.round(255 * OPACITY_FILL * display.opacity)
+    : null
 }
 
 export function groupDisplayFor(
@@ -164,6 +203,11 @@ function annotationFeature(annotation: ImageAnnotation): SegmentationFeature {
     featureCache.set(properties, feature)
   }
   return feature
+}
+
+// A class subgroup's key in the annotation list (its open state, focus).
+export function classSubgroupKey(groupKey: string, classKey: string) {
+  return `${groupKey}\u0000class:${classKey}`
 }
 
 export function annotationVisibleInDisplay(
@@ -260,7 +304,10 @@ export function createAnnotationStyleResolver(
     if (cached) return cached
     const display = groupDisplayFor(settings, annotationGroupKey(annotation))
     let color: Rgb
-    if (display.colorBy === 'own') {
+    const ordinal = wholeSlideNucleusOrdinal(annotation)
+    if (ordinal !== null) {
+      color = modelNucleusColor(display, ordinal)
+    } else if (display.colorBy === 'own') {
       color = annotation.color
     } else if (display.colorBy === 'single') {
       color = display.color
@@ -273,12 +320,11 @@ export function createAnnotationStyleResolver(
       const [r, g, b] = accessorFor(display)(annotationFeature(annotation), { index })
       color = [r, g, b]
     }
+    const fill = fillAlpha(display)
     const style: AnnotationRenderStyle = {
       color,
-      line: [color[0], color[1], color[2], Math.round(LINE_ALPHA * display.opacity)],
-      fill: display.style === 'filled'
-        ? [color[0], color[1], color[2], Math.round(255 * OPACITY_FILL * display.opacity)]
-        : null,
+      line: [color[0], color[1], color[2], lineAlpha(display)],
+      fill: fill === null ? null : [color[0], color[1], color[2], fill],
       width: importedSegmentationKind(annotation.collectionId) === 'nucleus'
         ? NUCLEUS_OUTLINE_WIDTH
         : OUTLINE_WIDTH,

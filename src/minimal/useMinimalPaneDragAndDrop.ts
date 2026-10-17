@@ -100,27 +100,27 @@ export function useMinimalPaneDragAndDrop({
     [clearDropTarget, movePane, paneId],
   )
 
-  const onLabelDragStart = useCallback(
+  const onTabDragStart = useCallback(
     (event: DragEvent) => {
       event.dataTransfer.setData(PANE_DRAG_MIME, paneId)
       event.dataTransfer.effectAllowed = 'move'
-      // The fixed dock would otherwise cover part of the right-hand drop zone
-      // while a native drag is in progress.
+      // An open inspector would otherwise cover part of the right-hand drop
+      // zone while a native drag is in progress.
       document.documentElement.classList.add('minimal-pane-dragging')
       setIsDragSource(true)
     },
     [paneId],
   )
 
-  const onLabelDragEnd = useCallback(() => {
+  const onTabDragEnd = useCallback(() => {
     clearDragState()
   }, [clearDragState])
 
   return {
     dropZone,
     isDragSource,
-    onLabelDragEnd,
-    onLabelDragStart,
+    onTabDragEnd,
+    onTabDragStart,
     onPaneDragLeave,
     onPaneDragOver,
     onPaneDrop,

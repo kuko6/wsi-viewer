@@ -36,7 +36,10 @@ function countLabel(count: number, singular: string, plural = `${singular}s`) {
 }
 
 function groupSummary(view: AnnotationGroupView): string {
-  const total = view.group.annotations.length
+  const total = view.memberCount
+  if (view.group.kind === 'model') {
+    return `${countLabel(total, 'nucleus', 'nuclei')} found across the whole image`
+  }
   if (view.group.kind === 'smart') {
     return `${countLabel(total, 'annotation')} from Smart Click`
   }
@@ -57,10 +60,14 @@ export function AnnotationDisplaySettings(props: {
   actions: AnnotationDisplayActions
   onBack: () => void
   onDeleteGroup: () => void
+  deleteDisabled?: boolean
 }) {
   const { actions, onBack, view } = props
   const { display, group } = view
   const imported = group.kind === 'imported'
+  const model = group.kind === 'model'
+  const visible = !display.hidden
+  const setVisible = (next: boolean) => actions.setGroupVisible(group.key, next)
   const backRef = useRef<HTMLButtonElement>(null)
   const [classQuery, setClassQuery] = useState('')
   const [showAllClasses, setShowAllClasses] = useState(false)
@@ -114,6 +121,15 @@ export function AnnotationDisplaySettings(props: {
           title: 'Give touching cells different colors',
         },
       ]
+    : model
+    ? [
+        { value: 'single', label: 'One color' },
+        {
+          value: 'unique',
+          label: 'Per nucleus',
+          title: 'Give neighboring nuclei different colors',
+        },
+      ]
     : [
         { value: 'single', label: 'One color' },
         {
@@ -135,7 +151,7 @@ export function AnnotationDisplaySettings(props: {
   const remainingClasses = filteredClasses.length - shownClasses.length
   const hasEditedClasses = Object.keys(display.classColors).length > 0
   const fileName = imported ? importedCollectionFileName(group.key) : null
-  const total = group.annotations.length
+  const total = view.memberCount
   const pickColor = (color: Rgb) =>
     actions.updateGroup(group.key, { colorBy: 'single', color })
   const customColor = !ANNOTATION_PRESET_COLORS.some((preset) =>
@@ -143,8 +159,8 @@ export function AnnotationDisplaySettings(props: {
   )
 
   return (
-    <div className="minimal-display-settings">
-      <header className="minimal-display-settings-head">
+    <div className="minimal-tool-panel minimal-display-settings">
+      <header className="minimal-tool-heading">
         <button
           ref={backRef}
           type="button"
@@ -152,12 +168,14 @@ export function AnnotationDisplaySettings(props: {
           title="Back to annotations (Escape)"
           onClick={onBack}
         >
-          <IconChevronLeft aria-hidden="true" size={14} stroke={1.7} />
+          <IconChevronLeft aria-hidden="true" size={12} stroke={1.7} />
           Annotations
         </button>
-        <h2 id="minimal-annotation-list-tools-title" title={group.label}>
-          {group.label}
-        </h2>
+        <div className="top">
+          <h2 id="minimal-annotation-list-tools-title" title={group.label}>
+            {group.label}
+          </h2>
+        </div>
         {fileName && <p className="file" title={fileName}>{fileName}</p>}
         <p className="sub">{groupSummary(view)}</p>
       </header>
@@ -229,7 +247,7 @@ export function AnnotationDisplaySettings(props: {
                   title="Custom color…"
                   style={customColor ? { background: rgbToHex(display.color) } : undefined}
                 >
-                  {!customColor && <IconPlus aria-hidden="true" size={12} stroke={1.8} />}
+                  {!customColor && <IconPlus aria-hidden="true" size={10} stroke={1.8} />}
                   <input
                     type="color"
                     value={rgbToHex(display.color)}
@@ -240,7 +258,7 @@ export function AnnotationDisplaySettings(props: {
               </div>
             </div>
           )}
-          {!imported && view.colorBy === 'single' && (
+          {!imported && !model && view.colorBy === 'single' && (
             <p className="minimal-setting-hint">
               Shows all {countLabel(total, 'annotation')} in this color in this
               split. Own colors shows the color each one got from its row.
@@ -271,12 +289,12 @@ export function AnnotationDisplaySettings(props: {
               </span>
             </div>
             {view.classes.length > CLASS_SEARCH_THRESHOLD && (
-              <label className="minimal-class-search">
+              <label className="minimal-search minimal-class-search">
                 <IconSearch aria-hidden="true" size={14} stroke={1.6} />
                 <input
                   type="search"
-                  placeholder="Search classes"
-                  aria-label="Search classes"
+                  placeholder="Find a class…"
+                  aria-label="Find a class"
                   value={classQuery}
                   onChange={(event) => setClassQuery(event.currentTarget.value)}
                   onKeyDown={(event) => {
@@ -333,9 +351,9 @@ export function AnnotationDisplaySettings(props: {
                           : actions.setClassVisible(group.key, entry.key, hidden)}
                     >
                       {hidden ? (
-                        <IconEyeOff aria-hidden="true" size={16} stroke={1.6} />
+                        <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
                       ) : (
-                        <IconEye aria-hidden="true" size={16} stroke={1.6} />
+                        <IconEye aria-hidden="true" size={14} stroke={1.6} />
                       )}
                     </button>
                   </li>
@@ -353,32 +371,36 @@ export function AnnotationDisplaySettings(props: {
                 </li>
               )}
               {filteredClasses.length === 0 && (
-                <li className="minimal-class-empty">No classes match</li>
+                <li className="minimal-list-empty">No classes match</li>
               )}
             </ul>
           </section>
         )}
       </div>
-      <footer className="minimal-display-settings-foot">
-        <button
-          type="button"
-          onClick={() => actions.setGroupVisible(group.key, display.hidden)}
-        >
-          {display.hidden ? (
-            <IconEye aria-hidden="true" size={16} stroke={1.6} />
+      <footer className="minimal-tool-footer">
+        <button type="button" onClick={() => setVisible(!visible)}>
+          {visible ? (
+            <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
           ) : (
-            <IconEyeOff aria-hidden="true" size={16} stroke={1.6} />
+            <IconEye aria-hidden="true" size={14} stroke={1.6} />
           )}
-          <span>{display.hidden ? 'Show group' : 'Hide group'}</span>
+          <span>{visible ? 'Hide group' : 'Show group'}</span>
         </button>
         <button
           type="button"
           className="danger"
-          title="Undo can restore them"
+          title={model ? 'This cannot be undone' : 'Undo can restore them'}
+          disabled={props.deleteDisabled}
           onClick={props.onDeleteGroup}
         >
-          <IconTrash aria-hidden="true" size={16} stroke={1.6} />
-          <span>{imported ? 'Remove group…' : `Delete all ${total.toLocaleString()}…`}</span>
+          <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+          <span>
+            {model
+              ? 'Clear nuclei…'
+              : imported
+              ? 'Remove group…'
+              : `Delete all ${total.toLocaleString()}…`}
+          </span>
         </button>
       </footer>
     </div>

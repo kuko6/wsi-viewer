@@ -23,6 +23,10 @@ import {
 import { MinimalVivViewer } from './MinimalVivViewer'
 import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
 import { ClassLegend } from './ClassLegend'
+import { TabBar } from './TabBar'
+import { displayTypeOptions } from '../lib/displayTypeOptions'
+import { IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
+import type { ScreenRect } from '../model/screenRect'
 import {
   MinimalViewerChrome,
   type MinimalViewerTool,
@@ -37,8 +41,8 @@ export function MinimalPane(props: {
   onOpenToolChange: (tool: MinimalViewerTool) => void
   annotationListOpen: boolean
   onAnnotationListOpenChange: (open: boolean) => void
-  toolDockHidden: boolean
-  onToolDockHiddenChange: (hidden: boolean) => void
+  // Where this split sits in the window, for chrome that floats over it.
+  screenRect: ScreenRect | null
   isAnchor: boolean
   canLink: boolean
   synchronized: boolean
@@ -56,9 +60,7 @@ export function MinimalPane(props: {
     annotationListOpen,
     onAnnotationListOpenChange,
     onOpenToolChange,
-    onToolDockHiddenChange,
     openTool,
-    toolDockHidden,
   } = props
   const paneRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -67,6 +69,12 @@ export function MinimalPane(props: {
     x: number
     y: number
   } | null>(null)
+  // The tab bar's split menu: the same pane actions plus "Display as".
+  const [tabMenu, setTabMenu] = useState<{
+    point: { x: number; y: number }
+    trigger: HTMLElement
+  } | null>(null)
+  const tabMenuTriggerRef = useRef<HTMLElement | null>(null)
   const [annotationsExporting, setAnnotationsExporting] = useState(false)
   const [annotationExportError, setAnnotationExportError] = useState<
     string | null
@@ -120,7 +128,7 @@ export function MinimalPane(props: {
   const annotationDisplay = useMinimalAnnotationDisplay({
     sessionId: pane.session?.id ?? null,
     annotations,
-    wholeSlideNucleiVisible: wholeSlideSegmentation.visible,
+    wholeSlideNucleusCount,
     selectedAnnotationId,
     selectAnnotation,
   })
@@ -160,6 +168,12 @@ export function MinimalPane(props: {
     globallyBusy: smartSegmentationGloballyBusy,
     run: runSmartSegmentationRequest,
   } = smartSegmentation
+  // A new whole image run shows its nuclei even where the previous run's were
+  // hidden, as fresh results should be seen.
+  useEffect(() => {
+    if (!wholeSlideSegmentation.running) return
+    annotationDisplayActions.setGroupVisible(WHOLE_SLIDE_NUCLEI_COLLECTION_ID, true)
+  }, [annotationDisplayActions, wholeSlideSegmentation.running])
   useEffect(() => {
     const wasRunning = wholeSlideRunningRef.current
     wholeSlideRunningRef.current = wholeSlideSegmentation.running
@@ -192,7 +206,6 @@ export function MinimalPane(props: {
       // Committed annotations remain clickable while another tool surface is
       // open. Bring the complete annotation UI back for a direct canvas
       // selection so the selected document entry and its controls are visible.
-      if (toolDockHidden) onToolDockHiddenChange(false)
       if (openTool !== 'annotations') {
         onOpenToolChange('annotations')
       }
@@ -204,10 +217,8 @@ export function MinimalPane(props: {
       annotationListOpen,
       onAnnotationListOpenChange,
       onOpenToolChange,
-      onToolDockHiddenChange,
       openTool,
       selectAnnotation,
-      toolDockHidden,
     ],
   )
   const makeWholeSlideNucleusEditable = useCallback(
@@ -234,25 +245,17 @@ export function MinimalPane(props: {
     },
     [makeWholeSlideNucleusEditable, selectAnnotationFromViewer],
   )
+  // Whole image nuclei are shown or hidden per split, like every other
+  // annotation group (mirrors share the nuclei, not their visibility). Hiding
+  // also deselects a hidden editable nucleus (the display hook's commit).
+  const wholeSlideNucleiVisible = !annotationDisplay.modelGroup.display.hidden
   const setWholeSlideNucleiVisible = useCallback(
-    (visible: boolean) => {
-      wholeSlideSegmentation.setVisible(visible)
-      if (
-        !visible &&
-        selectedAnnotationId &&
-        materializedWholeSlideNuclei.some(
-          (annotation) => annotation.id === selectedAnnotationId,
-        )
-      ) {
-        selectAnnotation(null)
-      }
-    },
-    [
-      materializedWholeSlideNuclei,
-      selectAnnotation,
-      selectedAnnotationId,
-      wholeSlideSegmentation,
-    ],
+    (visible: boolean) =>
+      annotationDisplayActions.setGroupVisible(
+        WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+        visible,
+      ),
+    [annotationDisplayActions],
   )
   const deleteAllVisibleAnnotations = useCallback(() => {
     // The store re-checks its live session-owned run token. This remains safe
@@ -275,18 +278,13 @@ export function MinimalPane(props: {
   )
 
   // Only the active pane may own an annotation gesture. The floating chrome
-  // follows pane activation, and hiding it must never leave an invisible
-  // drawing mode intercepting the canvas.
+  // follows pane activation, and closing the Annotations inspector must never
+  // leave an invisible drawing mode intercepting the canvas.
   useEffect(() => {
-    if (
-      !props.active ||
-      pane.loading ||
-      props.openTool !== 'annotations' ||
-      props.toolDockHidden
-    ) {
+    if (!props.active || pane.loading || props.openTool !== 'annotations') {
       setAnnotationTool(null)
     }
-  }, [pane.loading, props.active, props.openTool, props.toolDockHidden, setAnnotationTool])
+  }, [pane.loading, props.active, props.openTool, setAnnotationTool])
 
   useEffect(() => {
     setAnnotationsExporting(false)
@@ -332,7 +330,6 @@ export function MinimalPane(props: {
     if (dropped.length === 0) return
     const geoJsonFiles = dropped.filter(isGeoJsonFile)
     if (pane.session && !pane.loading && !pane.closing && geoJsonFiles.length > 0) {
-      onToolDockHiddenChange(false)
       onOpenToolChange('annotations')
       onAnnotationListOpenChange(true)
       void importDroppedFiles(dropped)
@@ -349,14 +346,47 @@ export function MinimalPane(props: {
   }, [])
 
   useEffect(() => {
-    if (!props.active || pane.closing) setContextMenuPoint(null)
+    if (!props.active || pane.closing) {
+      setContextMenuPoint(null)
+      setTabMenu(null)
+    }
   }, [pane.closing, props.active])
+
+  const closeTabMenu = useCallback((restoreFocus = false) => {
+    const trigger = tabMenuTriggerRef.current
+    tabMenuTriggerRef.current = null
+    setTabMenu(null)
+    if (restoreFocus && trigger) requestAnimationFrame(() => trigger.focus())
+  }, [])
+
+  const toggleTabMenu = (trigger: HTMLElement) => {
+    if (tabMenu) {
+      setTabMenu(null)
+      return
+    }
+    props.onActivate()
+    setContextMenuPoint(null)
+    // Right-aligned under the button; the menu flips to stay in the window.
+    const bounds = trigger.getBoundingClientRect()
+    tabMenuTriggerRef.current = trigger
+    setTabMenu({
+      point: { x: bounds.right, y: bounds.bottom + 4 },
+      trigger,
+    })
+  }
+
+  const displayTypeChoices = useMemo(
+    () => displayTypeOptions(channels.sourcePixelType),
+    [channels.sourcePixelType],
+  )
+  const { setDisplayType } = channels
 
   const openContextMenu = (x: number, y: number) => {
     props.onActivate()
     // Avoid showing two copies of the same pane options. The sticky Channels
     // drawer is deliberately left open and keeps following the active pane.
     if (props.openTool === 'pane') props.onOpenToolChange(null)
+    setTabMenu(null)
     setContextMenuPoint({ x, y })
   }
 
@@ -379,7 +409,7 @@ export function MinimalPane(props: {
         }
         event.preventDefault()
         const rect = event.currentTarget.getBoundingClientRect()
-        openContextMenu(rect.left + 24, rect.top + 40)
+        openContextMenu(rect.left + 24, rect.top + 48)
       }}
       onDragOver={(event) => {
         if (paneDrag.onPaneDragOver(event)) return
@@ -394,6 +424,19 @@ export function MinimalPane(props: {
         dropFiles(event.dataTransfer.files)
       }}
     >
+      <TabBar
+        fileName={pane.session?.fileName ?? null}
+        loading={pane.loading}
+        focused={props.active}
+        anchor={props.isAnchor && props.canLink}
+        dragging={paneDrag.isDragSource}
+        menuOpen={tabMenu !== null}
+        onTabDragStart={paneDrag.onTabDragStart}
+        onTabDragEnd={paneDrag.onTabDragEnd}
+        onCloseImage={actions.closeImage}
+        onOpenImage={actions.openImage}
+        onOpenMenu={toggleTabMenu}
+      />
       <main className="minimal-stage">
         <MinimalVivViewer
           paneId={pane.id}
@@ -408,8 +451,7 @@ export function MinimalPane(props: {
           annotationEditingEnabled={
             props.active &&
             !pane.loading &&
-            props.openTool === 'annotations' &&
-            !props.toolDockHidden
+            props.openTool === 'annotations'
           }
           smartSegmentationBusy={
             smartSegmentationBusy || smartSegmentationGloballyBusy
@@ -419,7 +461,8 @@ export function MinimalPane(props: {
           annotations={viewerAnnotations}
           annotationStyleResolver={annotationDisplay.styleResolver}
           wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
-          wholeSlideSegmentationVisible={wholeSlideSegmentation.visible}
+          wholeSlideSegmentationVisible={wholeSlideNucleiVisible}
+          wholeSlideSegmentationDisplay={annotationDisplay.modelGroup.display}
           onSelectWholeSlideNucleus={selectWholeSlideNucleus}
           selectedAnnotationId={selectedAnnotationId}
           onCreateAnnotation={addAnnotation}
@@ -433,28 +476,6 @@ export function MinimalPane(props: {
           registerViewportController={props.registerViewportController}
           onViewStateChange={props.onViewStateChange}
         />
-        {(pane.session || pane.loading) && (
-          <div
-            className={[
-              'minimal-image-label',
-              props.active ? 'active' : '',
-              props.isAnchor ? 'anchor' : '',
-              paneDrag.isDragSource ? 'dragging' : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            aria-live="polite"
-            draggable
-            title="Drag to move pane"
-            onDragStart={paneDrag.onLabelDragStart}
-            onDragEnd={paneDrag.onLabelDragEnd}
-          >
-            <span className="minimal-active-dot" aria-hidden="true" />
-            <span className="minimal-image-name">
-              {pane.session?.fileName ?? 'Opening image…'}
-            </span>
-          </div>
-        )}
         {paneDrag.dropZone && (
           <div className="minimal-pane-drop-overlay" aria-hidden="true">
             <div
@@ -466,7 +487,7 @@ export function MinimalPane(props: {
           ref={fileInputRef}
           className="minimal-file-input"
           type="file"
-          accept=".tif,.tiff,.ome.tif,.ome.tiff,.png,.jpg,.jpeg,.svs,.ndpi,.mrxs,.scn,.bif,.czi,.dcm"
+          accept={IMAGE_FILE_ACCEPT}
           multiple
           onChange={(event) => {
             if (event.currentTarget.files) {
@@ -481,9 +502,10 @@ export function MinimalPane(props: {
             className="minimal-empty-state"
             onClick={() => fileInputRef.current?.click()}
           >
-            <IconFolderOpen aria-hidden="true" size={22} stroke={1.5} />
+            <IconFolderOpen aria-hidden="true" size={22} stroke={1.4} />
             <strong>Open a microscopy image</strong>
-            <span>Choose one or more files, or drop them here</span>
+            <span>OME-TIFF, TIFF or a scanner slide. Drop files here or choose them.</span>
+            <span className="minimal-button primary">Choose files…</span>
           </button>
         )}
         {legendGroup && pane.session && !pane.loading && (
@@ -491,11 +513,7 @@ export function MinimalPane(props: {
             groupLabel={legendGroup.group.label}
             display={legendGroup.display}
             classes={legendGroup.classes}
-            raised={
-              props.active &&
-              props.openTool === 'annotations' &&
-              !props.toolDockHidden
-            }
+            raised={props.active && props.openTool === 'annotations'}
             onToggleClass={(classKey, visible, isolate) =>
               isolate
                 ? annotationDisplayActions.isolateClass(legendGroup.group.key, classKey)
@@ -512,9 +530,22 @@ export function MinimalPane(props: {
           <div className="minimal-error" role="alert">
             <strong>Could not open image</strong>
             <span>{pane.error}</span>
-            <button type="button" onClick={props.onDismissError}>
-              Dismiss
-            </button>
+            <div className="actions">
+              <button
+                type="button"
+                className="minimal-button"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Choose another file…
+              </button>
+              <button
+                type="button"
+                className="minimal-button danger"
+                onClick={props.onDismissError}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
         <MinimalViewerChrome
@@ -534,7 +565,7 @@ export function MinimalPane(props: {
           openTool={props.openTool}
           annotationListOpen={props.annotationListOpen}
           onAnnotationListOpenChange={props.onAnnotationListOpenChange}
-          toolDockHidden={props.toolDockHidden}
+          screenRect={props.screenRect}
           annotationTool={
             annotationTool === 'smart'
               ? 'click'
@@ -547,13 +578,16 @@ export function MinimalPane(props: {
           }
           annotations={annotations}
           annotationGroups={annotationDisplay.groups}
+          wholeSlideGroup={annotationDisplay.modelGroup}
+          annotationGroupOpen={annotationDisplay.groupOpen}
+          onAnnotationGroupOpenChange={annotationDisplay.setGroupOpen}
           annotationDisplayActions={annotationDisplayActions}
           annotationStyleResolver={annotationDisplay.styleResolver}
           classLegend={classLegendOption}
           onDeleteAnnotationGroup={deleteAnnotationGroup}
           wholeSlideNucleusCount={wholeSlideNucleusCount}
           onMaterializeWholeSlideNucleus={makeWholeSlideNucleusEditable}
-          wholeSlideNucleiVisible={wholeSlideSegmentation.visible}
+          wholeSlideNucleiVisible={wholeSlideNucleiVisible}
           onWholeSlideNucleiVisibleChange={setWholeSlideNucleiVisible}
           selectedAnnotationId={selectedAnnotationId}
           onSelectAnnotation={selectAnnotation}
@@ -577,7 +611,6 @@ export function MinimalPane(props: {
           synchronized={props.synchronized}
           canClosePane={props.canClosePane}
           onOpenToolChange={props.onOpenToolChange}
-          onToolDockHiddenChange={props.onToolDockHiddenChange}
           actions={actions}
         />
         {contextMenuPoint && (
@@ -591,6 +624,29 @@ export function MinimalPane(props: {
             canClosePane={props.canClosePane}
             classLegend={classLegendOption}
             onClose={closeContextMenu}
+            actions={actions}
+          />
+        )}
+        {tabMenu && (
+          <MinimalPaneContextMenu
+            point={tabMenu.point}
+            trigger={tabMenu.trigger}
+            label="Split menu"
+            loading={pane.loading}
+            hasImage={pane.session !== null}
+            isAnchor={props.isAnchor}
+            canLink={props.canLink}
+            synchronized={props.synchronized}
+            canClosePane={props.canClosePane}
+            classLegend={classLegendOption}
+            displayType={pane.session && !pane.loading
+              ? {
+                  value: channels.displayType,
+                  options: displayTypeChoices,
+                  onChange: setDisplayType,
+                }
+              : null}
+            onClose={closeTabMenu}
             actions={actions}
           />
         )}

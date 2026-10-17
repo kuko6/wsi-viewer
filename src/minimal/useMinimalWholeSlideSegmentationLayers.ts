@@ -3,13 +3,19 @@ import {
   COORDINATE_SYSTEM,
   PathLayer,
   ScatterplotLayer,
+  SolidPolygonLayer,
   type Layer,
 } from 'deck.gl'
 import { DETAIL_VIEW_ID } from '@hms-dbmi/viv'
 import type { WholeSlideSegmentationChunk } from './model/wholeSlideSegmentation'
+import {
+  fillAlpha,
+  lineAlpha,
+  modelNucleusColor,
+  type AnnotationGroupDisplay,
+  type Rgba,
+} from './model/annotationDisplay'
 
-const OUTLINE_COLOR: [number, number, number, number] = [142, 226, 250, 205]
-const CENTROID_COLOR: [number, number, number, number] = [142, 226, 250, 190]
 const OUTLINE_LOD_THRESHOLD_PX = 3
 const OVERLAY_DEPTH_PARAMS = {
   depthCompare: 'always' as const,
@@ -31,8 +37,17 @@ type BinaryPointData = {
   }
 }
 
+type BinaryPolygonData = {
+  length: number
+  startIndices: Uint32Array
+  attributes: {
+    getPolygon: { value: Float32Array; size: 2 }
+  }
+}
+
 type ChunkLayerData = {
   path: BinaryPathData
+  polygon: BinaryPolygonData
   point: BinaryPointData
 }
 
@@ -57,6 +72,15 @@ function layerDataFor(
         getPath: { value: chunk.positions, size: 2 },
       },
     },
+    // Each nucleus path is one exterior ring, so the same buffers describe
+    // its fill polygon.
+    polygon: {
+      length: chunk.instanceCount,
+      startIndices: chunk.pathIndices,
+      attributes: {
+        getPolygon: { value: chunk.positions, size: 2 },
+      },
+    },
     point: {
       length: chunk.instanceCount,
       attributes: {
@@ -68,24 +92,66 @@ function layerDataFor(
   return data
 }
 
+// One color is a constant accessor; Per nucleus looks each instance's run
+// ordinal up in its chunk so hues match the editable copies of the same nuclei
+// (see modelNucleusColor). deck.gl calls accessors on binary data with the
+// instance index.
+function colorAccessor(
+  display: AnnotationGroupDisplay,
+  chunk: WholeSlideSegmentationChunk,
+  alpha: number,
+): Rgba | ((_: unknown, info: { index: number }) => Rgba) {
+  if (display.colorBy !== 'unique') {
+    const [r, g, b] = display.color
+    return [r, g, b, alpha]
+  }
+  return (_, { index }) => {
+    const [r, g, b] = modelNucleusColor(display, chunk.ordinals[index])
+    return [r, g, b, alpha]
+  }
+}
+
 export function useMinimalWholeSlideSegmentationLayers(args: {
   chunks: readonly WholeSlideSegmentationChunk[]
+  // The whole image nuclei group's display settings in this split.
+  display: AnnotationGroupDisplay
   zoom: number
   isNavigating: boolean
   hasImage: boolean
   visible: boolean
 }): Layer[] {
-  const { chunks, hasImage, isNavigating, visible, zoom } = args
+  const { chunks, display, hasImage, isNavigating, visible, zoom } = args
   return useMemo(() => {
-    if (!hasImage || !visible || chunks.length === 0) return []
+    if (!hasImage || !visible || chunks.length === 0 || display.hidden) return []
     const imagePixelsPerScreenPixel = Math.pow(2, zoom)
+    const outlineAlpha = lineAlpha(display)
+    const fill = fillAlpha(display)
+    // Colors change only with these settings; data identity stays stable.
+    const colorTrigger = [display.colorBy, ...display.color, display.opacity]
     return chunks.flatMap((chunk) => {
       const showOutlines =
         !isNavigating &&
         chunk.averageSize * imagePixelsPerScreenPixel >=
         OUTLINE_LOD_THRESHOLD_PX
       const data = layerDataFor(chunk)
-      return [
+      const layers: Layer[] = []
+      if (fill !== null) {
+        layers.push(
+          new SolidPolygonLayer({
+            id: `minimal-whole-slide-nuclei-fill-${chunk.id}-#${DETAIL_VIEW_ID}#`,
+            data: data.polygon,
+            coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+            pickable: false,
+            visible: showOutlines,
+            // Binary rings are used as given: no per-polygon normalization.
+            _normalize: false,
+            getFillColor: colorAccessor(display, chunk, fill),
+            updateTriggers: { getFillColor: colorTrigger },
+            parameters: OVERLAY_DEPTH_PARAMS,
+          }),
+        )
+      }
+      layers.push(
         new PathLayer({
           id: `minimal-whole-slide-nuclei-path-${chunk.id}-#${DETAIL_VIEW_ID}#`,
           data: data.path,
@@ -93,7 +159,8 @@ export function useMinimalWholeSlideSegmentationLayers(args: {
           pickable: false,
           visible: showOutlines,
           _pathType: 'open',
-          getColor: OUTLINE_COLOR,
+          getColor: colorAccessor(display, chunk, outlineAlpha),
+          updateTriggers: { getColor: colorTrigger },
           getWidth: 1,
           widthUnits: 'pixels',
           widthMinPixels: 1,
@@ -110,10 +177,12 @@ export function useMinimalWholeSlideSegmentationLayers(args: {
           radiusUnits: 'pixels',
           getRadius: 1.5,
           radiusMinPixels: 1,
-          getFillColor: CENTROID_COLOR,
+          getFillColor: colorAccessor(display, chunk, outlineAlpha),
+          updateTriggers: { getFillColor: colorTrigger },
           parameters: OVERLAY_DEPTH_PARAMS,
         }),
-      ]
+      )
+      return layers
     })
-  }, [chunks, hasImage, isNavigating, visible, zoom])
+  }, [chunks, display, hasImage, isNavigating, visible, zoom])
 }

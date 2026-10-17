@@ -6,11 +6,15 @@ import {
 import { importedCollectionLabel, importedSegmentationGroupKey } from './importedSegmentationAnnotations'
 
 export const MANUAL_ANNOTATION_GROUP_KEY = 'manual'
+export const WHOLE_SLIDE_NUCLEI_GROUP_LABEL = 'Whole image nuclei'
 
 export type AnnotationDisplayGroup = {
   key: string
   label: string
-  kind: 'smart' | 'manual' | 'imported'
+  // 'model' is the whole image nuclei group: found by the segmentation model,
+  // mostly kept as compact chunks rather than annotations (see
+  // model/wholeSlideSegmentation.ts), so it is never in groupDisplayAnnotations.
+  kind: 'smart' | 'manual' | 'imported' | 'model'
   mode?: SmartSegmentationMode
   channelIndex?: number
   annotations: ImageAnnotation[]
@@ -22,6 +26,7 @@ export type AnnotationDisplayGroup = {
 export function annotationGroupKindForKey(
   key: string,
 ): AnnotationDisplayGroup['kind'] {
+  if (key === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return 'model'
   if (importedCollectionLabel(key)) return 'imported'
   return key.startsWith('smart:') ? 'smart' : 'manual'
 }

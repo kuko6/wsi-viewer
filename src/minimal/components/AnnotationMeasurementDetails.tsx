@@ -10,6 +10,21 @@ import type { MinimalChannel } from '../useMinimalChannels'
 
 type MeasurementRequest = Parameters<typeof quantifyAnnotation>[0]
 
+const PLACEHOLDER = '—'
+
+// Locale separators and tabular figures; unknown values keep their row with
+// a dash so the layout does not jump while measuring.
+function formatNumber(value: number | undefined, maximumFractionDigits: number) {
+  return value !== undefined && Number.isFinite(value)
+    ? value.toLocaleString(undefined, { maximumFractionDigits })
+    : PLACEHOLDER
+}
+
+function unit(value: number | undefined, suffix: string, digits: number) {
+  const text = formatNumber(value, digits)
+  return text === PLACEHOLDER ? text : `${text} ${suffix}`
+}
+
 export function AnnotationMeasurementDetails({
   annotation,
   session,
@@ -72,40 +87,74 @@ export function AnnotationMeasurementDetails({
   const sourceLabel = annotation.sourceProperties?.measurements?.Label
     ?? annotation.sourceProperties?.sourceFeatureId
   const label = typeof sourceLabel === 'number' || typeof sourceLabel === 'string'
-    ? sourceLabel
-    : annotation.name
-  const entries: Array<[string, number | string | undefined]> = [
-    ['Label', label],
-    ['Area', result?.geometry.pixelCount],
-    ['Centroid Y', result?.centroid?.y],
-    ['Centroid X', result?.centroid?.x],
+    ? String(sourceLabel)
+    : null
+  const geometry: Array<[string, string]> = [
+    ...(label !== null && label !== annotation.name
+      ? [['Label', label] as [string, string]]
+      : []),
+    ['Area', unit(result?.geometry.area, 'px²', 1)],
+    ['Perimeter', unit(result?.geometry.perimeter, 'px', 1)],
+    ['Pixels', formatNumber(result?.geometry.pixelCount, 0)],
+    [
+      'Centroid',
+      result?.centroid
+        ? `${formatNumber(result.centroid.x, 1)}, ${formatNumber(result.centroid.y, 1)}`
+        : PLACEHOLDER,
+    ],
   ]
-  for (const index of request.visibleChannels) {
-    const stats = result?.channels.find((channel) => channel.channelIndex === index)
-    entries.push(
-      [`Median ${request.channelNames[index]}`, stats?.median],
-      [`Mean ${request.channelNames[index]}`, stats?.mean],
-    )
-  }
   const classification = annotation.sourceProperties?.classification?.name
 
   return (
-    <section className="minimal-annotation-selection-details" aria-label={`${annotation.name} details`}>
-      <strong>{annotation.name}</strong>
-      {classification && <span>{formatClassificationName(classification)}</span>}
+    <section
+      className="minimal-tool-section minimal-annotation-selection-details"
+      aria-label={`${annotation.name} details`}
+    >
+      <h3 className="minimal-h3" title={annotation.name}>{annotation.name}</h3>
+      {classification && (
+        <p className="minimal-caption">{formatClassificationName(classification)}</p>
+      )}
       {current?.error
-        ? <span role="alert">{current.error}</span>
-        : !result && <span role="status">Measuring…</span>}
-      <dl>
-        {entries.map(([name, value]) => (
+        ? <p className="minimal-caption error" role="alert">{current.error}</p>
+        : !result && <p className="minimal-caption" role="status">Measuring…</p>}
+      <dl className="minimal-kv compact">
+        {geometry.map(([name, value]) => (
           <div key={name}>
-            <dt title={name}>{name}</dt>
-            <dd title={value == null ? undefined : String(value)}>{typeof value === 'number'
-              ? Number.isFinite(value) ? Number(value.toFixed(4)).toLocaleString() : '—'
-              : value ?? '—'}</dd>
+            <dt>{name}</dt>
+            <dd title={value}>{value}</dd>
           </div>
         ))}
       </dl>
+      {request.visibleChannels.length > 0 && (
+        <>
+          <h3 className="minimal-h3 spaced">Channel statistics</h3>
+          {request.visibleChannels.map((index) => {
+            const stats = result?.channels.find(
+              (channel) => channel.channelIndex === index,
+            )
+            return (
+              <div key={index} className="minimal-channel-stats">
+                <p className="minimal-caption" title={request.channelNames[index]}>
+                  {request.channelNames[index]}
+                </p>
+                <div className="minimal-stats">
+                  {([
+                    ['Min', stats?.min],
+                    ['Max', stats?.max],
+                    ['Mean', stats?.mean],
+                    ['Median', stats?.median],
+                  ] as const).map(([name, value]) => (
+                    <div key={name}>
+                      <span>{name}</span>
+                      <strong>{formatNumber(value, 2)}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+        </>
+      )}
     </section>
   )
 }

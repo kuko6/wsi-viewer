@@ -14,7 +14,7 @@ function pixelSize(value: number | null): string {
 
 function InfoRow(props: { label: string; value: string }) {
   return (
-    <div className="minimal-info-row">
+    <div>
       <dt>{props.label}</dt>
       <dd>{props.value}</dd>
     </div>
@@ -33,14 +33,12 @@ export function InfoPanel(props: {
   const type = typeof pixels?.Type === "string" ? pixels.Type : "—";
 
   return (
-    <aside className="minimal-info-panel">
+    <aside className="minimal-tool-panel">
       <header className="minimal-tool-heading">
-        <div>
-          <h2 id="minimal-info-tools-title">Info</h2>
-          <p>{props.fileName ?? "Image"}</p>
-        </div>
+        <h2 id="minimal-info-tools-title">Info</h2>
+        <p className="file">{props.fileName ?? "Image"}</p>
       </header>
-      <dl className="minimal-info-list">
+      <dl className="minimal-kv minimal-info-list">
         <InfoRow label="Dimensions" value={`${sizeX} × ${sizeY}`} />
         <InfoRow
           label="Pixel size"

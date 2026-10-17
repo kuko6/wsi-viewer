@@ -35,7 +35,10 @@ import { hexToRgb, rgbToHex } from '../../lib/color'
 import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
-import type { AnnotationStyleResolver } from '../model/annotationDisplay'
+import type {
+  AnnotationGroupDisplay,
+  AnnotationStyleResolver,
+} from '../model/annotationDisplay'
 import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
 import { ReadyColorPaletteExtension } from '../ReadyColorPaletteExtension'
 
@@ -161,6 +164,8 @@ export function MinimalVivViewer(props: {
   annotationStyleResolver: AnnotationStyleResolver
   wholeSlideSegmentationChunks: readonly WholeSlideSegmentationChunk[]
   wholeSlideSegmentationVisible: boolean
+  // The whole image nuclei group's display settings (style, opacity, color).
+  wholeSlideSegmentationDisplay: AnnotationGroupDisplay
   onSelectWholeSlideNucleus: (
     chunkId: string,
     instanceIndex: number,
@@ -378,6 +383,7 @@ export function MinimalVivViewer(props: {
   const wholeSlideSegmentationLayers =
     useMinimalWholeSlideSegmentationLayers({
       chunks: props.wholeSlideSegmentationChunks,
+      display: props.wholeSlideSegmentationDisplay,
       zoom,
       isNavigating,
       hasImage: session !== null,
@@ -524,7 +530,7 @@ export function MinimalVivViewer(props: {
               props.onDeleteAnnotation(interaction.selectedAnnotation!.id)
             }
           >
-            <IconTrash aria-hidden="true" size={16} stroke={1.6} />
+            <IconTrash aria-hidden="true" size={14} stroke={1.6} />
           </button>
         </div>
       )}

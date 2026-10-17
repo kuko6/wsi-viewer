@@ -1,27 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { IconSearch } from '@tabler/icons-react'
+import { MAX_VIV_CHANNELS } from '../../constants'
 import { rgbToHex } from '../../lib/color'
-import type {
-  MinimalChannelControls,
-  MinimalDisplayType,
-} from '../useMinimalChannels'
+import type { MinimalChannelControls } from '../useMinimalChannels'
 import { ChannelHistogram } from './ChannelHistogram'
+import { Checkbox } from './Checkbox'
 
-const DISPLAY_TYPE_LABELS = {
-  uint8: '8-bit',
-  uint16: '16-bit',
-  float32: '32-bit (float)',
-} as const
-
-function sourceDisplayType(
-  sourcePixelType: string,
-): Exclude<MinimalDisplayType, 'source'> | null {
-  if (sourcePixelType === 'uint8') return 'uint8'
-  if (sourcePixelType === 'uint16') return 'uint16'
-  if (sourcePixelType === 'float' || sourcePixelType === 'float32') {
-    return 'float32'
-  }
-  return null
-}
+// Files with more channels than this get a "Find a channel" field.
+const CHANNEL_SEARCH_THRESHOLD = 8
 
 function formatNumericValue(value: number): string {
   if (Number.isInteger(value)) return String(value)
@@ -57,6 +43,7 @@ function NumericInput(props: {
 
   return (
     <input
+      className="minimal-input"
       type="text"
       inputMode="decimal"
       pattern="[0-9]+([.][0-9]+)?"
@@ -92,15 +79,26 @@ export function ChannelPanel({
   const [selectedChannelIndex, setSelectedChannelIndex] = useState<
     number | null
   >(null)
-  const selectedChannel = controls.channels.find(
-    (channel) => channel.index === selectedChannelIndex,
-  )
+  const [query, setQuery] = useState('')
+  // Clicking the edited channel again folds the editor away; picking any
+  // channel opens it again.
+  const [editorOpen, setEditorOpen] = useState(true)
+  // Kept while switching channels: it is how someone likes to read the plot.
+  const [logScale, setLogScale] = useState(false)
+  // The editor always shows one channel (design system ChannelInspector):
+  // the one picked in the list, else the first visible one, else the first.
+  const selectedChannel =
+    controls.channels.find((channel) => channel.index === selectedChannelIndex) ??
+    controls.channels.find((channel) => controls.channelsVisible[channel.index]) ??
+    controls.channels[0]
+  const selectedIndex = selectedChannel?.index ?? null
+  const { requestChannelAnalysis } = controls
 
+  // Hidden channels have no histogram until asked for; the editor asks for
+  // whichever channel it shows.
   useEffect(() => {
-    if (selectedChannelIndex !== null && !selectedChannel) {
-      setSelectedChannelIndex(controls.channels[0]?.index ?? null)
-    }
-  }, [controls.channels, selectedChannel, selectedChannelIndex])
+    if (selectedIndex !== null) requestChannelAnalysis(selectedIndex)
+  }, [requestChannelAnalysis, selectedIndex])
 
   const selectedContrast = selectedChannel
     ? (controls.contrastLimits[selectedChannel.index] ?? [0, 1])
@@ -108,82 +106,90 @@ export function ChannelPanel({
   const selectedColor = selectedChannel
     ? (controls.colors[selectedChannel.index] ?? [255, 255, 255])
     : null
-  const sourceType = sourceDisplayType(controls.sourcePixelType)
+  const visibleCount = controls.channels.filter(
+    (channel) => controls.channelsVisible[channel.index],
+  ).length
+  const shownChannels = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return needle
+      ? controls.channels.filter((channel) =>
+          channel.name.toLowerCase().includes(needle) ||
+          String(channel.index + 1).padStart(2, '0').includes(needle))
+      : controls.channels
+  }, [controls.channels, query])
+  const atChannelLimit = controls.channels.some(
+    (channel) => !controls.canEnable(channel.index),
+  )
 
   return (
-    <aside className="minimal-channel-panel">
-      <div className="minimal-channel-heading">
-        <div>
-          <h2 id="minimal-channel-tools-title">Channels</h2>
-          <p>{fileName ?? "Image"}</p>
-          <p>
-            {controls.channels.length} available · {controls.loadedCount} loaded
-          </p>
-          <label className="minimal-display-type">
-            <span>
-              Display type
-              <small>
-                View only · source stays {controls.sourcePixelType}
-              </small>
-            </span>
-            <select
-              aria-label="Display pixel type"
-              value={controls.displayType}
-              onChange={(event) =>
-                controls.setDisplayType(
-                  event.currentTarget.value as MinimalDisplayType,
-                )
-              }
-            >
-              <option value="source">
-                {sourceType
-                  ? `${DISPLAY_TYPE_LABELS[sourceType]} (source)`
-                  : `Original (${controls.sourcePixelType})`}
-              </option>
-              {(
-                ['uint8', 'uint16', 'float32'] as const
-              ).map((type) =>
-                type === sourceType ? null : (
-                  <option value={type} key={type}>
-                    {DISPLAY_TYPE_LABELS[type]}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
-        </div>
-      </div>
-      {selectedChannel && selectedContrast && selectedColor && (
-        <section className="minimal-contrast-editor">
+    <aside className="minimal-tool-panel minimal-channel-panel">
+      <header className="minimal-tool-heading">
+        <h2 id="minimal-channel-tools-title">Channels</h2>
+        <p className="file">{fileName ?? 'Image'}</p>
+        <p className="sub">
+          {controls.channels.length.toLocaleString()}{' '}
+          {controls.channels.length === 1 ? 'channel' : 'channels'} ·{' '}
+          {visibleCount.toLocaleString()} visible
+        </p>
+      </header>
+      {editorOpen && selectedChannel && selectedContrast && selectedColor && (
+        <section
+          className="minimal-tool-section minimal-contrast-editor"
+          aria-label={`Display range of ${selectedChannel.name}`}
+        >
           <header>
-            <div>
-              <span
-                className="minimal-contrast-swatch"
-                style={{ backgroundColor: rgbToHex(selectedColor) }}
-              />
-              <span title={selectedChannel.name}>{selectedChannel.name}</span>
-            </div>
+            <span
+              className="minimal-swatch"
+              style={{ backgroundColor: rgbToHex(selectedColor) }}
+              aria-hidden="true"
+            />
+            <span className="name" title={selectedChannel.name}>
+              {selectedChannel.name}
+            </span>
             <button
               type="button"
-              aria-label="Close contrast editor"
-              title="Close contrast editor"
-              onClick={() => setSelectedChannelIndex(null)}
+              className="minimal-link"
+              aria-pressed={logScale}
+              title={logScale
+                ? 'Show pixel counts on a linear scale'
+                : 'Show pixel counts on a log scale, so faint signal shows'}
+              onClick={() => setLogScale((current) => !current)}
             >
-              ×
+              Log
+            </button>
+            <button
+              type="button"
+              className="minimal-link accent"
+              title="Pick the display range from the image"
+              onClick={() =>
+                controls.resetChannelContrast(selectedChannel.index)
+              }
+            >
+              Auto
+            </button>
+            <button
+              type="button"
+              className="minimal-link"
+              title="Show the full value range, from 0 to the pixel type's maximum"
+              onClick={() =>
+                controls.setChannelContrastFullRange(selectedChannel.index)
+              }
+            >
+              Reset
             </button>
           </header>
           <ChannelHistogram
             histogram={controls.histograms?.[selectedChannel.index]}
             color={selectedColor}
             contrast={selectedContrast}
-            height={86}
+            log={logScale}
             onContrastChange={(edge, value) =>
               controls.setChannelContrast(selectedChannel.index, edge, value)
             }
           />
-          <div className="minimal-contrast-row">
-            <label>
-              Low
+          <div className="fields">
+            <label className="minimal-field">
+              <span>Low</span>
               <NumericInput
                 label={`${selectedChannel.name} low contrast`}
                 value={selectedContrast[0]}
@@ -196,8 +202,8 @@ export function ChannelPanel({
                 }
               />
             </label>
-            <label>
-              High
+            <label className="minimal-field">
+              <span>High</span>
               <NumericInput
                 label={`${selectedChannel.name} high contrast`}
                 value={selectedContrast[1]}
@@ -210,73 +216,106 @@ export function ChannelPanel({
                 }
               />
             </label>
-            <button
-              type="button"
-              className="minimal-reset-button"
-              onClick={() =>
-                controls.resetChannelContrast(selectedChannel.index)
-              }
-            >
-              Auto
-            </button>
           </div>
-          <p>Drag either white marker to adjust the display range.</p>
+          <span className="source">
+            Drag a marker on the histogram, or type a value.
+          </span>
         </section>
       )}
-      <div className="minimal-channel-list">
-        {controls.channels.map((channel) => {
-          const visible = controls.channelsVisible[channel.index] ?? false
-          const enabled = controls.canEnable(channel.index)
-          const contrast = controls.contrastLimits[channel.index] ?? [0, 1]
-          const color = controls.colors[channel.index] ?? [255, 255, 255]
-          return (
-            <section
-              className={`minimal-channel-row${visible ? ' visible' : ''}${
-                selectedChannelIndex === channel.index ? ' editing' : ''
-              }`}
-              key={channel.index}
-            >
-              <label className="minimal-channel-toggle">
-                <input
-                  type="checkbox"
+      {/* Outside the scrolling list, so it stays put while the list scrolls. */}
+      {controls.channels.length > CHANNEL_SEARCH_THRESHOLD && (
+        <div className="minimal-channel-search">
+          <label className="minimal-search">
+            <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+            <input
+              type="search"
+              placeholder="Find a channel…"
+              aria-label="Find a channel"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || !query) return
+                // First Escape clears the query; the next closes the inspector.
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery('')
+              }}
+            />
+          </label>
+        </div>
+      )}
+      <div className="minimal-tool-body minimal-channel-list">
+        {atChannelLimit && (
+          <p className="minimal-channel-warning">
+            Hide one of the {MAX_VIV_CHANNELS} visible channels to show another.
+          </p>
+        )}
+        <ul className="minimal-channel-rows">
+          {shownChannels.map((channel) => {
+            const visible = controls.channelsVisible[channel.index] ?? false
+            const enabled = controls.canEnable(channel.index)
+            const color = controls.colors[channel.index] ?? [255, 255, 255]
+            const selected = editorOpen && channel.index === selectedIndex
+            const number = String(channel.index + 1).padStart(2, '0')
+            return (
+              <li
+                key={channel.index}
+                className={[
+                  'minimal-row',
+                  'minimal-channel-row',
+                  selected ? 'is-selected' : '',
+                  visible ? '' : 'is-dim',
+                ].filter(Boolean).join(' ')}
+              >
+                <Checkbox
                   checked={visible}
                   disabled={!enabled}
+                  label={`Show ${channel.name}`}
+                  title={enabled
+                    ? undefined
+                    : `Hide one of the ${MAX_VIV_CHANNELS} visible channels to show this one`}
                   onChange={() => controls.toggleChannel(channel.index)}
                 />
-                <span title={channel.name}>{channel.name}</span>
-              </label>
-              <input
-                className="minimal-color-input"
-                type="color"
-                aria-label={`${channel.name} color`}
-                value={rgbToHex(color)}
-                onChange={(event) =>
-                  controls.setChannelColor(channel.index, event.target.value)
-                }
-              />
-              <button
-                type="button"
-                className="minimal-channel-contrast-button"
-                aria-pressed={selectedChannelIndex === channel.index}
-                title={`Adjust contrast (${contrast[0].toLocaleString()}–${contrast[1].toLocaleString()})`}
-                onClick={() => {
-                  controls.requestChannelAnalysis(channel.index)
-                  setSelectedChannelIndex(channel.index)
-                }}
-              >
-                <span>Contrast</span>
-                <span>
-                  {contrast[0].toLocaleString()}–{contrast[1].toLocaleString()}
-                </span>
-              </button>
-              {!enabled && (
-                <p className="minimal-channel-warning">
-                  Hide one of the 10 visible channels to load this one.
-                </p>
-              )}
-            </section>
-          )
-        })}
+                <span className="num" aria-hidden="true">{number}</span>
+                <button
+                  type="button"
+                  className="name"
+                  aria-pressed={selected}
+                  title={selected
+                    ? `${channel.name}: click again to hide its display range`
+                    : `${channel.name}: adjust its display range above`}
+                  onClick={() => {
+                    if (selected) {
+                      setEditorOpen(false)
+                      return
+                    }
+                    setSelectedChannelIndex(channel.index)
+                    setEditorOpen(true)
+                  }}
+                >
+                  {channel.name}
+                </button>
+                <label
+                  className="minimal-swatch"
+                  title={`Color of ${channel.name}`}
+                  style={{ backgroundColor: rgbToHex(color) }}
+                >
+                  <input
+                    type="color"
+                    aria-label={`${channel.name} color`}
+                    value={rgbToHex(color)}
+                    onChange={(event) =>
+                      controls.setChannelColor(channel.index, event.target.value)
+                    }
+                  />
+                </label>
+              </li>
+            )
+          })}
+          {shownChannels.length === 0 && (
+            <li className="minimal-list-empty">No channels match</li>
+          )}
+        </ul>
       </div>
     </aside>
   )

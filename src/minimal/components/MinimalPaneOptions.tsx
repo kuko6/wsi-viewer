@@ -1,6 +1,9 @@
 import type { ComponentType } from 'react'
 import type { MinimalPaneActions } from '../../types'
+import type { DisplayTypeOption } from '../lib/displayTypeOptions'
+import type { MinimalDisplayType } from '../useMinimalChannels'
 import {
+  IconCheck,
   IconFolderOpen,
   IconLayoutColumns,
   IconLayoutRows,
@@ -16,6 +19,11 @@ import {
 
 type IconComponent = ComponentType<IconProps>
 
+// Keeps unchecked radio rows aligned with the checked one.
+function IconBlank(props: IconProps) {
+  return <span className="minimal-icon-blank" aria-hidden={props['aria-hidden']} />
+}
+
 function PaneOption(props: {
   icon: IconComponent
   label: string
@@ -24,6 +32,7 @@ function PaneOption(props: {
   destructive?: boolean
   active?: boolean
   checked?: boolean
+  radio?: boolean
   title?: string
   onClick: () => void
 }) {
@@ -41,9 +50,11 @@ function PaneOption(props: {
       disabled={props.disabled}
       role={
         props.contextMenu
-          ? checkable
-            ? 'menuitemcheckbox'
-            : 'menuitem'
+          ? props.radio
+            ? 'menuitemradio'
+            : checkable
+              ? 'menuitemcheckbox'
+              : 'menuitem'
           : undefined
       }
       aria-checked={
@@ -56,8 +67,8 @@ function PaneOption(props: {
       title={props.title}
       onClick={props.onClick}
     >
-      <props.icon aria-hidden="true" size={18} stroke={1.6} />
-      <span>{props.label}</span>
+      <props.icon aria-hidden="true" size={14} stroke={1.6} />
+      <span className="name">{props.label}</span>
     </button>
   )
 }
@@ -72,11 +83,18 @@ export function MinimalPaneOptions(props: {
   canClosePane: boolean
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
+  // The split's view-only pixel type; only the tab bar's split menu passes it.
+  displayType?: {
+    value: MinimalDisplayType
+    options: readonly DisplayTypeOption[]
+    onChange: (value: MinimalDisplayType) => void
+  } | null
   onRequestClose: () => void
   actions: MinimalPaneActions
 }) {
   const contextMenu = props.variant === 'context'
   const classLegend = props.classLegend
+  const displayType = props.displayType
   const runAction = (action: () => void) => {
     props.onRequestClose()
     action()
@@ -105,7 +123,7 @@ export function MinimalPaneOptions(props: {
         disabled={!props.hasImage}
         onClick={() => runAction(props.actions.closeImage)}
       />
-      <div className="minimal-action-separator" role="separator" />
+      <div className="minimal-menu-sep" role="separator" />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconLayoutColumns}
@@ -125,7 +143,7 @@ export function MinimalPaneOptions(props: {
         disabled={!props.hasImage}
         onClick={() => runAction(props.actions.mirror)}
       />
-      <div className="minimal-action-separator" role="separator" />
+      <div className="minimal-menu-sep" role="separator" />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconTarget}
@@ -160,7 +178,7 @@ export function MinimalPaneOptions(props: {
       />
       {classLegend && (
         <>
-          <div className="minimal-action-separator" role="separator" />
+          <div className="minimal-menu-sep" role="separator" />
           <PaneOption
             contextMenu={contextMenu}
             icon={IconListDetails}
@@ -176,7 +194,30 @@ export function MinimalPaneOptions(props: {
           />
         </>
       )}
-      <div className="minimal-action-separator" role="separator" />
+      {displayType && (
+        <>
+          <div className="minimal-menu-sep" role="separator" />
+          <div className="minimal-menu-heading" role="presentation">
+            Display as
+          </div>
+          {displayType.options.map((option) => (
+            <PaneOption
+              key={option.value}
+              contextMenu={contextMenu}
+              icon={option.value === displayType.value ? IconCheck : IconBlank}
+              label={option.label}
+              radio
+              active={option.value === displayType.value}
+              checked={option.value === displayType.value}
+              title="View only: measurements and segmentation keep the source values"
+              onClick={() =>
+                runAction(() => displayType.onChange(option.value))
+              }
+            />
+          ))}
+        </>
+      )}
+      <div className="minimal-menu-sep" role="separator" />
       <PaneOption
         contextMenu={contextMenu}
         icon={IconSquareX}

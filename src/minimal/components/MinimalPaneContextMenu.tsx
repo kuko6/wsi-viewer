@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,12 +21,17 @@ export function MinimalPaneContextMenu(props: {
   synchronized: boolean
   canClosePane: boolean
   classLegend: { visible: boolean; onToggle: () => void } | null
+  displayType?: ComponentProps<typeof MinimalPaneOptions>['displayType']
+  label?: string
+  // The button that opened the menu: pressing it again toggles the menu
+  // closed through its own click instead of reopening it here.
+  trigger?: HTMLElement | null
   onClose: (restoreFocus?: boolean) => void
   actions: MinimalPaneActions
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState(props.point)
-  const { onClose } = props
+  const { onClose, trigger } = props
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -63,7 +69,8 @@ export function MinimalPaneContextMenu(props: {
     const onDocumentPointerDown = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
-        menuRef.current?.contains(event.target)
+        (menuRef.current?.contains(event.target) ||
+          trigger?.contains(event.target))
       ) {
         return
       }
@@ -89,7 +96,7 @@ export function MinimalPaneContextMenu(props: {
       window.removeEventListener('blur', onWindowChange)
       window.removeEventListener('resize', onWindowChange)
     }
-  }, [onClose])
+  }, [onClose, trigger])
 
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Tab') {
@@ -130,7 +137,7 @@ export function MinimalPaneContextMenu(props: {
       ref={menuRef}
       className="minimal-pane-context-menu"
       role="menu"
-      aria-label="Pane options"
+      aria-label={props.label ?? 'Pane options'}
       style={{ left: position.x, top: position.y }}
       onKeyDown={onMenuKeyDown}
       onContextMenu={(event) => {
@@ -147,6 +154,7 @@ export function MinimalPaneContextMenu(props: {
         synchronized={props.synchronized}
         canClosePane={props.canClosePane}
         classLegend={props.classLegend}
+        displayType={props.displayType}
         onRequestClose={() => props.onClose()}
         actions={props.actions}
       />

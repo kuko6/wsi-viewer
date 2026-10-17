@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { UNCLASSIFIED_KEY } from '../lib/geojson'
 import { WHOLE_SLIDE_NUCLEI_COLLECTION_ID, type ImageAnnotation } from '../types'
 import {
+  WHOLE_SLIDE_NUCLEI_GROUP_LABEL,
   groupDisplayAnnotations,
   type AnnotationDisplayGroup,
 } from './lib/annotationGroups'
@@ -9,6 +10,7 @@ import { importedSegmentationKind } from './lib/importedSegmentationAnnotations'
 import {
   annotationClassKey,
   annotationGroupKey,
+  classSubgroupKey,
   annotationVisibleInDisplay,
   createAnnotationStyleResolver,
   effectiveColorMode,
@@ -35,6 +37,9 @@ export type AnnotationGroupView = {
   hasClasses: boolean
   cellCount: number
   nucleusCount: number
+  // Everything the group holds. Equals `group.annotations.length` except for
+  // the whole image nuclei, which are mostly chunks, not annotations.
+  memberCount: number
 }
 
 export type AnnotationDisplayActions = {
@@ -67,7 +72,7 @@ function sameItems<T>(left: readonly T[], right: readonly T[]) {
 export function useMinimalAnnotationDisplay(args: {
   sessionId: string | null
   annotations: ImageAnnotation[]
-  wholeSlideNucleiVisible: boolean
+  wholeSlideNucleusCount: number
   selectedAnnotationId: string | null
   selectAnnotation: (id: string | null) => void
 }) {
@@ -75,6 +80,13 @@ export function useMinimalAnnotationDisplay(args: {
   const [settings, setSettings] = useState<AnnotationDisplaySettings>(() => new Map())
   const [legendGroupKey, setLegendGroupKey] = useState<string | null>(null)
   const [legendHidden, setLegendHidden] = useState(false)
+  // Which groups and class subgroups are expanded in the annotation list.
+  // Kept here, per pane, rather than in the list itself, which unmounts
+  // whenever the inspector closes or another pane takes focus: a collapsed
+  // group stays collapsed when you come back.
+  const [groupOpen, setGroupOpenState] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  )
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const annotationsRef = useRef(annotations)
@@ -87,6 +99,7 @@ export function useMinimalAnnotationDisplay(args: {
     setSettings(new Map())
     setLegendGroupKey(null)
     setLegendHidden(false)
+    setGroupOpenState(new Map())
     classCacheRef.current = new Map()
   }, [sessionId])
 
@@ -135,27 +148,81 @@ export function useMinimalAnnotationDisplay(args: {
         hasClasses,
         cellCount,
         nucleusCount,
+        memberCount: group.annotations.length,
       }
     })
     classCacheRef.current = nextCache
     return views
   }, [displayGroups, settings])
 
+  // The whole image nuclei group is listed by WholeSlideAnnotationCollection,
+  // not with the others, but takes display settings the same way.
+  const wholeSlideAnnotations = useMemo(
+    () => annotations.filter(
+      (annotation) => annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+    ),
+    [annotations],
+  )
+  const modelDisplay = groupDisplayFor(settings, WHOLE_SLIDE_NUCLEI_COLLECTION_ID)
+  const modelGroup = useMemo<AnnotationGroupView>(() => ({
+    group: {
+      key: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
+      label: WHOLE_SLIDE_NUCLEI_GROUP_LABEL,
+      kind: 'model',
+      annotations: wholeSlideAnnotations,
+    },
+    display: modelDisplay,
+    colorBy: modelDisplay.colorBy,
+    listed: wholeSlideAnnotations,
+    classes: [],
+    hasClasses: false,
+    cellCount: 0,
+    nucleusCount: args.wholeSlideNucleusCount,
+    memberCount: args.wholeSlideNucleusCount,
+  }), [args.wholeSlideNucleusCount, modelDisplay, wholeSlideAnnotations])
+
   const groupsRef = useRef(groups)
   groupsRef.current = groups
 
+  const setGroupOpen = useCallback((key: string, open: boolean) => {
+    setGroupOpenState((current) => {
+      if (current.get(key) === open) return current
+      return new Map(current).set(key, open)
+    })
+  }, [])
+
+  // A newly selected annotation (on the canvas, or in a mirror) expands its
+  // group and class subgroup so its row is in the list. Only on selection
+  // changes: reopening the inspector must not undo a collapse.
+  useEffect(() => {
+    if (!selectedAnnotationId) return
+    const selected = annotationsRef.current.find(
+      (annotation) => annotation.id === selectedAnnotationId,
+    )
+    if (!selected) return
+    const groupKey = annotationGroupKey(selected)
+    const keys = [groupKey]
+    if (groupsRef.current.find((view) => view.group.key === groupKey)?.hasClasses) {
+      keys.push(classSubgroupKey(groupKey, annotationClassKey(selected)))
+    }
+    setGroupOpenState((current) => {
+      if (keys.every((key) => current.get(key) === true)) return current
+      const next = new Map(current)
+      for (const key of keys) next.set(key, true)
+      return next
+    })
+  }, [selectedAnnotationId])
+
   const viewerAnnotations = useMemo(
     () =>
-      annotations.filter((annotation) => {
-        if (annotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) {
-          return args.wholeSlideNucleiVisible
-        }
-        return annotationVisibleInDisplay(
+      annotations.filter((annotation) =>
+        // Whole image nuclei included: their group's Hide is per split too.
+        annotationVisibleInDisplay(
           annotation,
           groupDisplayFor(settings, annotationGroupKey(annotation)),
-        )
-      }),
-    [annotations, args.wholeSlideNucleiVisible, settings],
+        ),
+      ),
+    [annotations, settings],
   )
 
   const styleResolver = useMemo(
@@ -176,7 +243,6 @@ export function useMinimalAnnotationDisplay(args: {
       )
       if (
         selected &&
-        selected.collectionId !== WHOLE_SLIDE_NUCLEI_COLLECTION_ID &&
         !annotationVisibleInDisplay(
           selected,
           groupDisplayFor(next, annotationGroupKey(selected)),
@@ -212,7 +278,7 @@ export function useMinimalAnnotationDisplay(args: {
     const selected = annotations.find(
       (annotation) => annotation.id === selectedAnnotationId,
     )
-    if (!selected || selected.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return
+    if (!selected) return
     const groupKey = annotationGroupKey(selected)
     const display = groupDisplayFor(settingsRef.current, groupKey)
     const classKey = annotationClassKey(selected)
@@ -268,6 +334,9 @@ export function useMinimalAnnotationDisplay(args: {
 
   return {
     groups,
+    modelGroup,
+    groupOpen,
+    setGroupOpen,
     viewerAnnotations,
     styleResolver,
     actions,

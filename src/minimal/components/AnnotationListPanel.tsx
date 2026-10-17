@@ -1,21 +1,15 @@
 import { AnnotationRow, type AnnotationRowActions } from "./AnnotationRow";
 import { VirtualAnnotationList } from "./VirtualAnnotationList";
 import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
+import { confirmClearWholeSlideNuclei } from "../lib/confirmClearWholeSlideNuclei";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  IconFileExport,
-  IconFileImport,
-  IconSparkles,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconSparkles, IconTrash } from "@tabler/icons-react";
 import { AnnotationMeasurementDetails } from "./AnnotationMeasurementDetails";
 import { AnnotationDisplaySettings } from "./AnnotationDisplaySettings";
 import { AnnotationGroup, type AnnotationGroupChips } from "./AnnotationGroup";
+import { SelectField } from "./SelectField";
 import { getUniqueSegmentationColor } from "../../lib/geojson";
-import {
-  WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
-  type ImageAnnotation,
-} from "../../types";
+import type { ImageAnnotation } from "../../types";
 import type { MinimalChannel } from "../useMinimalChannels";
 import type { ImageSession } from "../model/imageSession";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
@@ -23,9 +17,8 @@ import type { MinimalWholeSlideSegmentationController } from "../useMinimalWhole
 import type { AnnotationDisplayGroup } from "../lib/annotationGroups";
 import {
   ANNOTATION_DEFAULT_COLOR,
-  annotationClassKey,
-  annotationGroupKey,
   classColorFor,
+  classSubgroupKey,
   type AnnotationStyleResolver,
 } from "../model/annotationDisplay";
 import type {
@@ -36,10 +29,6 @@ import type {
 // Matches the class cap in the display settings: never cut a list silently.
 const CLASS_SUBGROUP_LIMIT = 64;
 const VIRTUAL_ROW_THRESHOLD = 100;
-
-function classSubgroupKey(groupKey: string, classKey: string) {
-  return `${groupKey}\u0000class:${classKey}`;
-}
 
 function groupChips(view: AnnotationGroupView): AnnotationGroupChips {
   if (view.colorBy === "class") {
@@ -118,6 +107,12 @@ export function AnnotationListPanel(props: {
   measurementPixelType: string;
   annotations: ImageAnnotation[];
   groups: AnnotationGroupView[];
+  // The whole image nuclei group; listed separately, same display settings.
+  wholeSlideGroup: AnnotationGroupView;
+  // Expanded groups, kept per pane by useMinimalAnnotationDisplay so they
+  // survive this list unmounting.
+  groupOpen: ReadonlyMap<string, boolean>;
+  onGroupOpenChange: (key: string, open: boolean) => void;
   displayActions: AnnotationDisplayActions;
   styleResolver: AnnotationStyleResolver;
   onDeleteAnnotationGroup: (
@@ -160,9 +155,7 @@ export function AnnotationListPanel(props: {
   const [expandedClassLists, setExpandedClassLists] = useState<
     ReadonlySet<string>
   >(() => new Set());
-  const [groupOpenOverrides, setGroupOpenOverrides] = useState<
-    ReadonlyMap<string, boolean>
-  >(() => new Map());
+  const groupOpenOverrides = props.groupOpen;
   const rowActionCallbacksRef = useRef({
     select: props.onSelectAnnotation,
     delete: props.onDeleteAnnotation,
@@ -232,36 +225,11 @@ export function AnnotationListPanel(props: {
         (annotation) => annotation.id === props.selectedAnnotationId,
       )
     : null;
-  // The selection's group, plus its class subgroup when the group has classes,
-  // open so the selected row is in the list and scrolls into view.
-  const selectedOpenKeys = useMemo(() => {
-    if (
-      !selectedAnnotation ||
-      selectedAnnotation.collectionId === WHOLE_SLIDE_NUCLEI_COLLECTION_ID
-    ) {
-      return null;
-    }
-    const groupKey = annotationGroupKey(selectedAnnotation);
-    const view = groupViews.find((entry) => entry.group.key === groupKey);
-    return view?.hasClasses
-      ? [groupKey, classSubgroupKey(groupKey, annotationClassKey(selectedAnnotation))]
-      : [groupKey];
-  }, [groupViews, selectedAnnotation]);
-  const selectedOpenSignature = selectedOpenKeys?.join("\u0001") ?? null;
-  useEffect(() => {
-    if (!selectedOpenSignature) return;
-    const keys = selectedOpenSignature.split("\u0001");
-    setGroupOpenOverrides((current) => {
-      if (keys.every((key) => current.get(key) === true)) return current;
-      const next = new Map(current);
-      for (const key of keys) next.set(key, true);
-      return next;
-    });
-  }, [selectedOpenSignature]);
-
-  const settingsView = settingsGroupKey
-    ? groupViews.find((view) => view.group.key === settingsGroupKey) ?? null
-    : null;
+  const settingsView = settingsGroupKey === null
+    ? null
+    : settingsGroupKey === props.wholeSlideGroup.group.key
+    ? (hasWholeSlideNuclei ? props.wholeSlideGroup : null)
+    : groupViews.find((view) => view.group.key === settingsGroupKey) ?? null;
   // A group can vanish under open settings (deleted here, undone in a mirror).
   useEffect(() => {
     if (settingsGroupKey && !settingsView) setSettingsGroupKey(null);
@@ -316,14 +284,7 @@ export function AnnotationListPanel(props: {
   const displayGroupOpen = (group: AnnotationDisplayGroup) =>
     groupOpenOverrides.get(group.key) ?? (group.kind === 'imported' || group.annotations.length <= 8);
 
-  const setOpen = (key: string, open: boolean) => {
-    setGroupOpenOverrides((current) => {
-      if (current.get(key) === open) return current;
-      const next = new Map(current);
-      next.set(key, open);
-      return next;
-    });
-  };
+  const setOpen = props.onGroupOpenChange;
 
   const renderClassSubgroups = (view: AnnotationGroupView) => {
     const { display, group } = view;
@@ -394,85 +355,76 @@ export function AnnotationListPanel(props: {
 
   const wholeSlideSetup = wholeSlideSetupOpen && (
     <section
-      className="minimal-whole-slide-setup"
-      aria-label="Whole-image nuclei segmentation setup"
+      className="minimal-task minimal-whole-slide-setup"
+      aria-label="Whole image nuclei segmentation setup"
     >
-      <header>
-        <div>
-          <strong>Segment nuclei</strong>
-          <span>Across the whole image</span>
-        </div>
+      <div className="line">
+        <strong>Segment nuclei across the whole image</strong>
         <button
           type="button"
-          aria-label="Close whole-image segmentation setup"
+          className="minimal-link"
+          aria-label="Close whole image segmentation setup"
           onClick={() => setWholeSlideSetupOpen(false)}
         >
           Close
         </button>
-      </header>
-      <div className="minimal-whole-slide-setup-fields">
-        <label>
-          <span>Model</span>
-          <select
-            value={props.smartSegmentation.modelId}
-            disabled={
-              wholeSlideControlsDisabled ||
-              props.smartSegmentation.models.length === 0
-            }
-            onChange={(event) =>
-              props.smartSegmentation.setModel(event.currentTarget.value)
-            }
-          >
-            {props.smartSegmentation.models.length === 0 && (
-              <option value={props.smartSegmentation.modelId}>Loading…</option>
-            )}
-            {props.smartSegmentation.models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name}
-                {model.available ? "" : " (download on first use)"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Channel</span>
-          <select
-            value={props.smartSegmentation.channel}
-            disabled={wholeSlideControlsDisabled || props.channels.length === 0}
-            onChange={(event) =>
-              props.smartSegmentation.setChannel(
-                Number(event.currentTarget.value),
-              )
-            }
-          >
-            {props.channels.map((channel) => (
-              <option key={channel.index} value={channel.index}>
-                {channel.index + 1} · {channel.name}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
-      <div className="minimal-whole-slide-setup-summary">
-        <span>
-          {wholeSlidePlan
-            ? `${wholeSlidePlan.totalFields.toLocaleString()} sequential fields`
-            : props.wholeSlideSegmentation.planError ??
-              "Could not prepare whole-image segmentation"}
-        </span>
-        <span>You can stop after the current field and keep partial results.</span>
+      <div className="minimal-fields">
+        <SelectField
+          label="Model"
+          value={props.smartSegmentation.modelId}
+          disabled={
+            wholeSlideControlsDisabled ||
+            props.smartSegmentation.models.length === 0
+          }
+          onChange={(event) =>
+            props.smartSegmentation.setModel(event.currentTarget.value)
+          }
+        >
+          {props.smartSegmentation.models.length === 0 && (
+            <option value={props.smartSegmentation.modelId}>Loading…</option>
+          )}
+          {props.smartSegmentation.models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name}
+              {model.available ? "" : " (download on first use)"}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Channel"
+          value={props.smartSegmentation.channel}
+          disabled={wholeSlideControlsDisabled || props.channels.length === 0}
+          onChange={(event) =>
+            props.smartSegmentation.setChannel(
+              Number(event.currentTarget.value),
+            )
+          }
+        >
+          {props.channels.map((channel) => (
+            <option key={channel.index} value={channel.index}>
+              {channel.index + 1} · {channel.name}
+            </option>
+          ))}
+        </SelectField>
       </div>
+      <p className="minimal-caption">
+        {wholeSlidePlan
+          ? `${wholeSlidePlan.totalFields.toLocaleString()} fields, one after another. Stop keeps what was found.`
+          : props.wholeSlideSegmentation.planError ??
+            "Could not prepare whole image segmentation"}
+      </p>
       <button
         type="button"
-        className="minimal-whole-slide-start"
+        className="minimal-button primary"
         disabled={wholeSlideControlsDisabled || wholeSlidePlan === null}
         onClick={runWholeSlide}
       >
-        <IconSparkles aria-hidden="true" size={15} stroke={1.7} />
+        <IconSparkles aria-hidden="true" size={14} stroke={1.6} />
         <span>
           {props.wholeSlideNucleusCount > 0
             ? "Replace and run again"
-            : "Start segmentation"}
+            : "Start"}
         </span>
       </button>
     </section>
@@ -480,145 +432,115 @@ export function AnnotationListPanel(props: {
 
   if (settingsView) {
     return (
-      <aside ref={panelRef} className="minimal-annotation-panel">
+      <aside ref={panelRef} className="minimal-tool-panel minimal-annotation-panel">
         <AnnotationDisplaySettings
           key={settingsView.group.key}
           view={settingsView}
           actions={props.displayActions}
           onBack={closeSettings}
+          // Clearing the whole image nuclei cannot be undone.
+          deleteDisabled={settingsView.group.kind === "model" &&
+            props.wholeSlideSegmentation.running}
           onDeleteGroup={() => {
-            if (confirmDeleteGroup(settingsView.group)) setSettingsGroupKey(null);
+            const deleted = settingsView.group.kind === "model"
+              ? confirmClearWholeSlideNuclei(
+                  props.wholeSlideSegmentation,
+                  props.wholeSlideNucleusCount,
+                )
+              : confirmDeleteGroup(settingsView.group);
+            if (deleted) setSettingsGroupKey(null);
           }}
         />
       </aside>
     );
   }
 
+  const importDisabled =
+    !props.fileName ||
+    props.importing ||
+    props.exporting ||
+    props.wholeSlideSegmentation.running;
+  const exportDisabled =
+    props.importing ||
+    props.exporting ||
+    props.wholeSlideSegmentation.running ||
+    totalAnnotationCount === 0;
+  const listEmpty =
+    totalAnnotationCount === 0 && !hasWholeSlideNuclei && !wholeSlideSetupOpen;
+
   return (
-    <aside ref={panelRef} className="minimal-annotation-panel">
-      <header className="minimal-annotation-list-heading">
-        <div className="minimal-annotation-list-heading-copy">
+    <aside ref={panelRef} className="minimal-tool-panel minimal-annotation-panel">
+      <header className="minimal-tool-heading">
+        <div className="top">
           <h2 id="minimal-annotation-list-tools-title">Annotations</h2>
-          <p>{props.fileName ?? "Image"}</p>
-          <div className="minimal-annotation-list-meta" aria-live="polite">
-            <span>
-              {annotationSummary || "No annotations yet"}
-            </span>
-          </div>
+          <span className="links">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".geojson,.json,application/geo+json,application/json"
+              className="minimal-file-input"
+              aria-label="Choose GeoJSON"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) props.onImport(file);
+                event.currentTarget.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="minimal-link"
+              aria-label="Import GeoJSON"
+              title="Import annotations or a segmentation from GeoJSON"
+              disabled={importDisabled}
+              onClick={() => importInputRef.current?.click()}
+            >
+              {props.importing ? "Importing…" : "Import"}
+            </button>
+            <button
+              type="button"
+              className="minimal-link"
+              aria-label="Export GeoJSON"
+              title={
+                props.exporting
+                  ? "Saving annotations"
+                  : props.wholeSlideSegmentation.running
+                  ? "Wait for whole image segmentation to finish before exporting"
+                  : totalAnnotationCount > 0
+                  ? "Export annotations as GeoJSON"
+                  : "Draw an annotation before exporting"
+              }
+              disabled={exportDisabled}
+              onClick={props.onExport}
+            >
+              {props.exporting ? "Saving…" : "Export"}
+            </button>
+          </span>
         </div>
-        <div className="minimal-annotation-list-heading-actions">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".geojson,.json,application/geo+json,application/json"
-            className="minimal-file-input"
-            aria-label="Choose GeoJSON"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (file) props.onImport(file);
-              event.currentTarget.value = "";
-            }}
-          />
-          <button
-            type="button"
-            className="minimal-annotation-export"
-            aria-label="Import GeoJSON"
-            title="Import annotations or segmentation from GeoJSON"
-            disabled={
-              !props.fileName ||
-              props.importing ||
-              props.exporting ||
-              props.wholeSlideSegmentation.running
-            }
-            onClick={() => importInputRef.current?.click()}
-          >
-            <IconFileImport aria-hidden="true" size={16} stroke={1.6} />
-            <span>{props.importing ? "Loading…" : "Import"}</span>
-          </button>
-          <button
-            type="button"
-            className="minimal-annotation-export"
-            aria-label="Export annotations"
-            title={
-              props.exporting
-                ? "Saving annotations"
-                : props.wholeSlideSegmentation.running
-                ? "Wait for whole-slide segmentation to finish before exporting"
-                : totalAnnotationCount > 0
-                ? "Export annotations"
-                : "Draw an annotation before exporting"
-            }
-            disabled={
-              props.importing ||
-              props.exporting ||
-              props.wholeSlideSegmentation.running ||
-              totalAnnotationCount === 0
-            }
-            onClick={props.onExport}
-          >
-            <IconFileExport aria-hidden="true" size={16} stroke={1.6} />
-            <span>{props.exporting ? "Saving…" : "Export"}</span>
-          </button>
-        </div>
+        <p className="file">{props.fileName ?? "Image"}</p>
+        <p className="sub" aria-live="polite">
+          {annotationSummary || "No annotations yet"}
+        </p>
       </header>
-      <div className="minimal-annotation-list-content">
-        {props.importError && (
-          <p className="minimal-annotation-export-error" role="alert">
-            {props.importError}
-          </p>
-        )}
-        {props.exportError && (
-          <p className="minimal-annotation-export-error" role="alert">
-            {props.exportError}
-          </p>
-        )}
-        {wholeSlideRunError && (
-          <p className="minimal-whole-slide-error" role="alert">
-            Whole-image segmentation failed: {wholeSlideRunError}
-          </p>
-        )}
-        {selectedAnnotation && props.measurementSession && (
-          <AnnotationMeasurementDetails
-            key={`${props.measurementSession.id}:${selectedAnnotation.id}`}
-            annotation={selectedAnnotation}
-            session={props.measurementSession}
-            channels={props.channels}
-            channelsVisible={props.channelsVisible}
-            pixelType={props.measurementPixelType}
-          />
-        )}
-        {!hasWholeSlideNuclei && !wholeSlideSetupOpen && (
-          <button
-            type="button"
-            className="minimal-whole-slide-launch"
-            disabled={wholeSlideControlsDisabled}
-            onClick={() => setWholeSlideSetupOpen(true)}
-          >
-            <IconSparkles aria-hidden="true" size={16} stroke={1.7} />
-            <span>
-              <strong>Segment whole image</strong>
-              <small>Create an editable nuclei collection</small>
-            </span>
-          </button>
-        )}
+      {props.importError && (
+        <p className="minimal-inline-error" role="alert">
+          {props.importError}
+        </p>
+      )}
+      {props.exportError && (
+        <p className="minimal-inline-error" role="alert">
+          {props.exportError}
+        </p>
+      )}
+      {wholeSlideRunError && (
+        <p className="minimal-inline-error" role="alert">
+          Whole image segmentation failed: {wholeSlideRunError}
+        </p>
+      )}
+      <div className="minimal-tool-body minimal-annotation-list-content">
         {wholeSlideSetup}
-        <WholeSlideAnnotationCollection
-          annotations={props.annotations}
-          wholeSlideSegmentation={props.wholeSlideSegmentation}
-          wholeSlideNucleusCount={props.wholeSlideNucleusCount}
-          wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
-          selectedAnnotationId={props.selectedAnnotationId}
-          rowActions={rowActions}
-          onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
-          onWholeSlideNucleiVisibleChange={props.onWholeSlideNucleiVisibleChange}
-          onRunAgain={() => setWholeSlideSetupOpen(true)}
-          controlsDisabled={wholeSlideControlsDisabled}
-        />
-        {totalAnnotationCount === 0 &&
-        !hasWholeSlideNuclei &&
-        !wholeSlideSetupOpen ? (
-          <p className="minimal-annotation-list-empty">
-            Pick Freehand and draw on the image.
+        {listEmpty ? (
+          <p className="minimal-list-empty">
+            Draw with the tools below, or import a GeoJSON file.
           </p>
         ) : (
           groupViews.map((view) => {
@@ -643,6 +565,17 @@ export function AnnotationListPanel(props: {
                     props.displayActions.setGroupVisible(group.key, nextVisible)
                   }
                   onOpenSettings={() => setSettingsGroupKey(group.key)}
+                  extraActions={group.kind === "imported" && (
+                    <button
+                      type="button"
+                      className="minimal-icon-button reveal"
+                      aria-label={`Remove ${group.label}`}
+                      title="Remove group (Undo can restore it)"
+                      onClick={() => confirmDeleteGroup(group)}
+                    >
+                      <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+                    </button>
+                  )}
                 />
                 {open &&
                   (view.hasClasses ? (
@@ -661,25 +594,66 @@ export function AnnotationListPanel(props: {
             );
           })
         )}
+        <WholeSlideAnnotationCollection
+          view={props.wholeSlideGroup}
+          open={props.groupOpen.get(props.wholeSlideGroup.group.key) ?? true}
+          onOpenChange={(open) => setOpen(props.wholeSlideGroup.group.key, open)}
+          chips={groupChips(props.wholeSlideGroup)}
+          settingsOpen={settingsGroupKey === props.wholeSlideGroup.group.key}
+          onOpenSettings={() => setSettingsGroupKey(props.wholeSlideGroup.group.key)}
+          annotations={props.annotations}
+          wholeSlideSegmentation={props.wholeSlideSegmentation}
+          wholeSlideNucleusCount={props.wholeSlideNucleusCount}
+          wholeSlideNucleiVisible={props.wholeSlideNucleiVisible}
+          selectedAnnotationId={props.selectedAnnotationId}
+          rowActions={rowActions}
+          onMaterializeWholeSlideNucleus={props.onMaterializeWholeSlideNucleus}
+          onWholeSlideNucleiVisibleChange={props.onWholeSlideNucleiVisibleChange}
+          onRunAgain={() => setWholeSlideSetupOpen(true)}
+          controlsDisabled={wholeSlideControlsDisabled}
+        />
       </div>
-      {totalAnnotationCount > 0 && (
-        <footer className="minimal-annotation-list-footer">
-          <button
-            type="button"
-            className="minimal-annotation-delete-all"
-            title={
-              props.wholeSlideSegmentation.running
-                ? "Wait for whole-slide segmentation to stop before deleting annotations"
-                : props.wholeSlideNucleusCount > 0
-                ? "Delete all annotations — whole-slide nuclei cannot be restored with Undo"
-                : "Delete all annotations — Undo can restore them"
-            }
-            disabled={props.wholeSlideSegmentation.running}
-            onClick={confirmDeleteAll}
-          >
-            <IconTrash aria-hidden="true" size={15} stroke={1.6} />
-            <span>Delete all</span>
-          </button>
+      {selectedAnnotation && props.measurementSession && (
+        <AnnotationMeasurementDetails
+          key={`${props.measurementSession.id}:${selectedAnnotation.id}`}
+          annotation={selectedAnnotation}
+          session={props.measurementSession}
+          channels={props.channels}
+          channelsVisible={props.channelsVisible}
+          pixelType={props.measurementPixelType}
+        />
+      )}
+      {(!hasWholeSlideNuclei || totalAnnotationCount > 0) && (
+        <footer className="minimal-tool-footer">
+          {!hasWholeSlideNuclei && (
+            <button
+              type="button"
+              disabled={wholeSlideControlsDisabled || wholeSlideSetupOpen}
+              title="Find every nucleus in the image as an editable group"
+              onClick={() => setWholeSlideSetupOpen(true)}
+            >
+              <IconSparkles aria-hidden="true" size={14} stroke={1.6} />
+              <span>Segment whole image…</span>
+            </button>
+          )}
+          {totalAnnotationCount > 0 && (
+            <button
+              type="button"
+              className="danger"
+              title={
+                props.wholeSlideSegmentation.running
+                  ? "Wait for whole image segmentation to stop before deleting annotations"
+                  : props.wholeSlideNucleusCount > 0
+                  ? "Delete every annotation; the whole image nuclei cannot be restored with Undo"
+                  : "Delete every annotation; Undo can restore them"
+              }
+              disabled={props.wholeSlideSegmentation.running}
+              onClick={confirmDeleteAll}
+            >
+              <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+              <span>Delete all…</span>
+            </button>
+          )}
         </footer>
       )}
     </aside>

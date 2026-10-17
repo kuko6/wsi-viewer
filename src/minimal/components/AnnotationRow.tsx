@@ -11,9 +11,11 @@ export type AnnotationRowActions = {
   rename: (id: string, name: string) => void;
 };
 
-const ANNOTATION_PREVIEW_WIDTH = 26;
-const ANNOTATION_PREVIEW_HEIGHT = 18;
-const ANNOTATION_PREVIEW_PADDING = 2;
+// The row's icon is the annotation's own outline, scaled into the icon-sm
+// (14px) slot and drawn in the color it currently has on the slide.
+const ANNOTATION_PREVIEW_WIDTH = 14;
+const ANNOTATION_PREVIEW_HEIGHT = 14;
+const ANNOTATION_PREVIEW_PADDING = 1;
 const ANNOTATION_PREVIEW_MAX_POINTS = 192;
 
 function annotationPreviewPath(points: ImageAnnotation["points"]): string {
@@ -86,7 +88,7 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
     () => annotationPreviewPath(annotation.points),
     [annotation.points],
   );
-  const previewColor = `rgb(${(props.displayColor ?? annotation.color).join(" ")})`;
+  const shapeColor = `rgb(${(props.displayColor ?? annotation.color).join(" ")})`;
   const deleteLabel = importedSegmentationKind(annotation.collectionId)
     ? `Delete ${annotation.name} and its paired region; Undo restores both`
     : `Delete ${annotation.name}; Undo can restore it`;
@@ -128,13 +130,14 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
     <li ref={rowRef} className={selected ? "selected" : ""}>
       <label
         className="minimal-annotation-swatch"
-        title={`Shape and color for ${annotation.name} — click to change color`}
+        style={{ color: shapeColor }}
+        title={`Color of ${annotation.name}: click to change it`}
       >
         <svg
           aria-hidden="true"
           viewBox={`0 0 ${ANNOTATION_PREVIEW_WIDTH} ${ANNOTATION_PREVIEW_HEIGHT}`}
         >
-          <path d={previewPath} stroke={previewColor} />
+          <path d={previewPath} />
         </svg>
         <input
           type="color"
@@ -170,7 +173,7 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
           ref={nameButtonRef}
           type="button"
           className="minimal-annotation-name"
-          title={`${annotation.name} — double-click or press F2 to rename`}
+          title={`${annotation.name}: double click or press F2 to rename`}
           aria-label={`${annotation.name}; press F2 to rename`}
           aria-pressed={selected}
           onDoubleClick={() => setEditing(true)}
@@ -192,7 +195,7 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
         title={deleteLabel}
         onClick={() => actions.delete(annotation.id)}
       >
-        <IconTrash aria-hidden="true" size={15} stroke={1.6} />
+        <IconTrash aria-hidden="true" size={14} stroke={1.6} />
       </button>
     </li>
   );

@@ -2,19 +2,40 @@ import { memo, useEffect, useRef } from 'react'
 import type { ChannelHistogram as Histogram } from '../../lib/histogram'
 
 const HORIZONTAL_INSET = 2
-const AXIS_HEIGHT = 15
+// A 64px well with 2px markers (design system ChannelInspector).
+const DEFAULT_HEIGHT = 64
+const MARKER_WIDTH = 2
+// The part of the range outside the display window is dimmed by drawing the
+// stage color over it at this strength.
+const OUTSIDE_WINDOW_ALPHA = 0.58
+
+// The canvas cannot use CSS variables, so the design tokens are read from the
+// element's computed style each draw (they are constant, the read is cheap).
+function canvasTokens(element: HTMLElement) {
+  const style = getComputedStyle(element)
+  const token = (name: string) => style.getPropertyValue(name).trim()
+  return {
+    stage: token('--surface-stage'),
+    marker: token('--accent'),
+    caption: token('--text-muted'),
+    font: `${token('--type-caption-size')} ${style.fontFamily}`,
+  }
+}
 
 export const ChannelHistogram = memo(function ChannelHistogram(props: {
   histogram: Histogram | null | undefined
   color: [number, number, number]
   contrast: [number, number]
+  // Counts on a log scale, so faint signal stays visible next to the
+  // background's peak; linear otherwise.
+  log: boolean
   height?: number
   onContrastChange?: (edge: 'low' | 'high', value: number) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const draggingRef = useRef<'low' | 'high' | null>(null)
-  const height = props.height ?? 38
+  const height = props.height ?? DEFAULT_HEIGHT
 
   useEffect(() => {
     const container = containerRef.current
@@ -32,30 +53,29 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
 
       const context = canvas.getContext('2d')
       if (!context) return
+      const tokens = canvasTokens(container)
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
       context.clearRect(0, 0, width, height)
-      context.fillStyle = 'rgba(0, 0, 0, 0.34)'
+      context.fillStyle = tokens.stage
       context.fillRect(0, 0, width, height)
 
-      if (props.histogram === undefined) {
-        context.fillStyle = '#77777d'
-        context.font = '10px system-ui, sans-serif'
-        context.textBaseline = 'middle'
-        context.fillText('Sampling histogram…', 7, height / 2)
-        return
-      }
       if (!props.histogram || props.histogram.total === 0) {
-        context.fillStyle = '#77777d'
-        context.font = '10px system-ui, sans-serif'
+        context.fillStyle = tokens.caption
+        context.font = tokens.font
         context.textBaseline = 'middle'
-        context.fillText('No histogram data', 7, height / 2)
+        context.fillText(
+          props.histogram === undefined
+            ? 'Sampling histogram…'
+            : 'No histogram data',
+          8,
+          height / 2,
+        )
         return
       }
 
       const { bins, binCount, domainMax } = props.histogram
       const innerWidth = Math.max(1, width - HORIZONTAL_INSET * 2)
-      const showAxis = height >= 60
-      const plotBottom = height - (showAxis ? AXIS_HEIGHT : 1)
+      const plotBottom = height - 1
       const innerHeight = plotBottom - 1
       let maximum = 0
       for (let index = 0; index < binCount; index++) {
@@ -69,8 +89,9 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
       for (let index = 0; index < binCount; index++) {
         const count = bins[index]
         if (count === 0) continue
-        const barHeight =
-          (Math.log1p(count) / Math.log1p(maximum)) * innerHeight
+        const barHeight = props.log
+          ? (Math.log1p(count) / Math.log1p(maximum)) * innerHeight
+          : (count / maximum) * innerHeight
         context.fillRect(
           HORIZONTAL_INSET + index * barWidth,
           plotBottom - barHeight,
@@ -85,7 +106,8 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
       const lowX = xForValue(props.contrast[0])
       const highX = xForValue(props.contrast[1])
 
-      context.fillStyle = 'rgba(0, 0, 0, 0.58)'
+      context.fillStyle = tokens.stage
+      context.globalAlpha = OUTSIDE_WINDOW_ALPHA
       if (lowX > HORIZONTAL_INSET) {
         context.fillRect(
           HORIZONTAL_INSET,
@@ -103,28 +125,14 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
         )
       }
 
-      context.strokeStyle = 'rgba(255, 255, 255, 0.92)'
-      context.lineWidth = 1
-      context.beginPath()
-      for (const markerX of [lowX, highX]) {
-        const crispX = Math.round(markerX) + 0.5
-        context.moveTo(crispX, 1)
-        context.lineTo(crispX, plotBottom)
-      }
-      context.stroke()
+      context.globalAlpha = 1
 
-      if (showAxis) {
-        context.fillStyle = '#86868c'
-        context.font = '9px system-ui, sans-serif'
-        context.textBaseline = 'bottom'
-        context.textAlign = 'left'
-        context.fillText('0', HORIZONTAL_INSET + 2, height - 2)
-        context.textAlign = 'right'
-        context.fillText(
-          domainMax.toLocaleString(),
-          width - HORIZONTAL_INSET - 2,
-          height - 2,
+      context.fillStyle = tokens.marker
+      for (const markerX of [lowX, highX]) {
+        const left = Math.round(
+          Math.max(0, Math.min(width - MARKER_WIDTH, markerX - MARKER_WIDTH / 2)),
         )
+        context.fillRect(left, 0, MARKER_WIDTH, height)
       }
     }
 
@@ -132,7 +140,7 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
     const observer = new ResizeObserver(draw)
     observer.observe(container)
     return () => observer.disconnect()
-  }, [height, props.color, props.contrast, props.histogram])
+  }, [height, props.color, props.contrast, props.histogram, props.log])
 
   const updateFromPointer = (
     event: React.PointerEvent<HTMLCanvasElement>,
@@ -173,7 +181,7 @@ export const ChannelHistogram = memo(function ChannelHistogram(props: {
   }
 
   const description = props.histogram
-    ? `Sampled intensity histogram with ${props.histogram.total.toLocaleString()} pixels`
+    ? `Sampled intensity histogram with ${props.histogram.total.toLocaleString()} pixels, 0 to ${props.histogram.domainMax.toLocaleString()}`
     : props.histogram === undefined
       ? 'Sampling intensity histogram'
       : 'Histogram unavailable'

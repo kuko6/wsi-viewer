@@ -31,7 +31,7 @@ export function ClassLegend(props: {
           title="Hide legend (Show class legend in the pane menu brings it back)"
           onClick={props.onClose}
         >
-          <IconX aria-hidden="true" size={12} stroke={1.8} />
+          <IconX aria-hidden="true" size={10} stroke={1.8} />
         </button>
       </header>
       <ul>

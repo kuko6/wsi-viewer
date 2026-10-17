@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react'
 import type { MinimalChannel } from '../useMinimalChannels'
 import type { MinimalSmartSegmentationController } from '../useMinimalSmartSegmentation'
+import { ProgressBar } from './ProgressBar'
+import { SelectField } from './SelectField'
 
 export function SmartClickPopover(props: {
   channels: MinimalChannel[]
@@ -13,7 +15,7 @@ export function SmartClickPopover(props: {
   return (
     <section
       id="minimal-smart-click-settings"
-      className="minimal-smart-click-popover"
+      className="minimal-popover minimal-smart-click-popover"
       style={props.style}
       role="dialog"
       aria-modal="false"
@@ -21,69 +23,62 @@ export function SmartClickPopover(props: {
     >
       <header>
         <strong id="minimal-smart-click-title">Smart Click</strong>
-        <span>Uses the original raw channel</span>
+        <span>Click an object, or drag a box around it. Hold Space to pan.</span>
       </header>
-      <div className="minimal-smart-click-fields">
-        <label>
-          <span>Target</span>
-          <select
-            autoFocus
-            value={controller.mode}
-            disabled={controller.busy}
-            onChange={(event) =>
-              controller.setMode(
-                event.currentTarget.value as 'nucleus' | 'cluster',
-              )
-            }
-          >
-            <option value="nucleus">Nucleus</option>
-            <option value="cluster">Clump / organoid</option>
-          </select>
-        </label>
-        <label>
-          <span>Model</span>
-          <select
-            value={controller.modelId}
-            disabled={controller.busy || controller.models.length === 0}
-            onChange={(event) => controller.setModel(event.currentTarget.value)}
-          >
-            {controller.models.length === 0 && (
-              <option value={controller.modelId}>Loading…</option>
-            )}
-            {controller.models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name}
-                {model.available ? '' : ' (download on first use)'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Channel</span>
-          <select
-            value={controller.channel}
-            disabled={controller.busy || channels.length === 0}
-            onChange={(event) =>
-              controller.setChannel(Number(event.currentTarget.value))
-            }
-          >
-            {channels.map((channel) => (
-              <option key={channel.index} value={channel.index}>
-                {channel.index + 1} · {channel.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="minimal-fields">
+        <SelectField
+          label="Target"
+          autoFocus
+          value={controller.mode}
+          disabled={controller.busy}
+          onChange={(event) =>
+            controller.setMode(
+              event.currentTarget.value as 'nucleus' | 'cluster',
+            )
+          }
+        >
+          <option value="nucleus">Nucleus</option>
+          <option value="cluster">Clump / organoid</option>
+        </SelectField>
+        <SelectField
+          label="Channel"
+          value={controller.channel}
+          disabled={controller.busy || channels.length === 0}
+          onChange={(event) =>
+            controller.setChannel(Number(event.currentTarget.value))
+          }
+        >
+          {channels.map((channel) => (
+            <option key={channel.index} value={channel.index}>
+              {channel.index + 1} · {channel.name}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Model"
+          wide
+          value={controller.modelId}
+          disabled={controller.busy || controller.models.length === 0}
+          onChange={(event) => controller.setModel(event.currentTarget.value)}
+        >
+          {controller.models.length === 0 && (
+            <option value={controller.modelId}>Loading…</option>
+          )}
+          {controller.models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name}
+              {model.available ? '' : ' (download on first use)'}
+            </option>
+          ))}
+        </SelectField>
       </div>
-      <p className="minimal-smart-click-hint">
-        Click an object, or drag a box around it. Hold Space to pan.
-      </p>
+      <p className="minimal-caption">Uses the original channel values.</p>
       {controller.busy && (
         <div className="minimal-smart-click-status" aria-live="polite">
           <span>{controller.message ?? 'Finding outline…'}</span>
-          <progress
-            value={controller.progress ?? undefined}
-            max={controller.progress === null ? undefined : 1}
+          <ProgressBar
+            value={controller.progress}
+            label={controller.message ?? 'Finding outline'}
           />
         </div>
       )}
@@ -93,18 +88,22 @@ export function SmartClickPopover(props: {
         </p>
       )}
       {!controller.busy && !anotherPaneBusy && controller.error && (
-        <div className="minimal-smart-click-error" role="alert">
-          <span>{controller.error}</span>
+        <p className="minimal-smart-click-error" role="alert">
+          {controller.error}
           {controller.prompt && (
-            <button
-              type="button"
-              onClick={controller.retry}
-              disabled={controller.globallyBusy}
-            >
-              Retry
-            </button>
+            <>
+              {' '}
+              <button
+                type="button"
+                className="minimal-link accent"
+                onClick={controller.retry}
+                disabled={controller.globallyBusy}
+              >
+                Retry
+              </button>
+            </>
           )}
-        </div>
+        </p>
       )}
       {!controller.busy &&
         !anotherPaneBusy &&

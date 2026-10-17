@@ -67,8 +67,6 @@ export function MinimalPaneLayout(props: {
   onOpenToolChange: (tool: MinimalViewerTool) => void
   annotationListOpen: boolean
   onAnnotationListOpenChange: (open: boolean) => void
-  toolDockHidden: boolean
-  onToolDockHiddenChange: (hidden: boolean) => void
   anchorPaneId: string
   canLink: boolean
   synchronized: boolean
@@ -104,6 +102,9 @@ export function MinimalPaneLayout(props: {
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
+  // The container's window offset (below the title bar), so pane rects can
+  // be handed to chrome that is portalled to <body>.
+  const [containerOrigin, setContainerOrigin] = useState({ left: 0, top: 0 })
 
   useLayoutEffect(() => {
     const element = containerRef.current
@@ -117,6 +118,12 @@ export function MinimalPaneLayout(props: {
         current.width === next.width && current.height === next.height
           ? current
           : next,
+      )
+      const bounds = element.getBoundingClientRect()
+      setContainerOrigin((current) =>
+        current.left === bounds.left && current.top === bounds.top
+          ? current
+          : { left: bounds.left, top: bounds.top },
       )
     }
     measure()
@@ -189,8 +196,14 @@ export function MinimalPaneLayout(props: {
               onOpenToolChange={props.onOpenToolChange}
               annotationListOpen={props.annotationListOpen}
               onAnnotationListOpenChange={props.onAnnotationListOpenChange}
-              toolDockHidden={props.toolDockHidden}
-              onToolDockHiddenChange={props.onToolDockHiddenChange}
+              screenRect={rect
+                ? {
+                    left: containerOrigin.left + rect.x,
+                    top: containerOrigin.top + rect.y,
+                    width: rect.width,
+                    height: rect.height,
+                  }
+                : null}
               isAnchor={pane.id === props.anchorPaneId}
               canLink={props.canLink}
               synchronized={props.synchronized}

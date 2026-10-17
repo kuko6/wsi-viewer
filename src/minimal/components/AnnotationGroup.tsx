@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   IconAdjustmentsHorizontal,
   IconChevronDown,
@@ -44,6 +44,9 @@ export function AnnotationGroup(props: {
   visibilityHint?: string
   settingsOpen?: boolean
   onOpenSettings?: () => void
+  // Group specific buttons shown before the eye (the whole image nuclei
+  // group's Clear button).
+  extraActions?: ReactNode
 }) {
   const { label, onOpenChange, onOpenSettings, onVisibleChange, open, visible } = props
   const visibilityLabel = `${visible ? 'Hide' : 'Show'} ${label}`
@@ -97,9 +100,9 @@ export function AnnotationGroup(props: {
         onKeyDown={onToggleKeyDown}
       >
         {open ? (
-          <IconChevronDown aria-hidden="true" size={14} stroke={1.7} />
+          <IconChevronDown aria-hidden="true" size={12} stroke={1.7} />
         ) : (
-          <IconChevronRight aria-hidden="true" size={14} stroke={1.7} />
+          <IconChevronRight aria-hidden="true" size={12} stroke={1.7} />
         )}
         <span className="minimal-group-chips" aria-hidden="true">
           {'ring' in props.chips ? (
@@ -114,6 +117,7 @@ export function AnnotationGroup(props: {
         <span className="count">{props.count.toLocaleString()}</span>
       </button>
       <span className="actions">
+        {props.extraActions}
         <button
           type="button"
           className={`minimal-icon-button${visible ? ' reveal' : ''}`}
@@ -124,9 +128,9 @@ export function AnnotationGroup(props: {
           onClick={(event: MouseEvent) => onVisibleChange(!visible, event.altKey)}
         >
           {visible ? (
-            <IconEye aria-hidden="true" size={16} stroke={1.6} />
+            <IconEye aria-hidden="true" size={14} stroke={1.6} />
           ) : (
-            <IconEyeOff aria-hidden="true" size={16} stroke={1.6} />
+            <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
           )}
         </button>
         {onOpenSettings && (
@@ -137,7 +141,7 @@ export function AnnotationGroup(props: {
             title="Display settings"
             onClick={onOpenSettings}
           >
-            <IconAdjustmentsHorizontal aria-hidden="true" size={16} stroke={1.6} />
+            <IconAdjustmentsHorizontal aria-hidden="true" size={14} stroke={1.6} />
           </button>
         )}
       </span>

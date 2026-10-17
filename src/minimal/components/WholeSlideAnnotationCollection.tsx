@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { IconChevronDown, IconChevronRight, IconEye, IconEyeOff, IconPlayerStop, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { useEffect, useMemo, useRef } from "react";
+import { IconPlayerStop, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { WHOLE_SLIDE_NUCLEI_COLLECTION_ID, type ImageAnnotation } from "../../types";
+import {
+  ANNOTATION_DEFAULT_COLOR,
+  modelNucleusColor,
+} from "../model/annotationDisplay";
+import type { AnnotationGroupView } from "../useMinimalAnnotationDisplay";
+import { AnnotationGroup, type AnnotationGroupChips } from "./AnnotationGroup";
+import { ProgressBar } from "./ProgressBar";
+import { confirmClearWholeSlideNuclei } from "../lib/confirmClearWholeSlideNuclei";
 import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
 import { wholeSlideInstancePoints, type WholeSlideSegmentationChunk } from "../model/wholeSlideSegmentationChunk";
 import { AnnotationRow, type AnnotationRowActions } from "./AnnotationRow";
@@ -25,11 +33,13 @@ function wholeSlideRowId(entry: WholeSlideListEntry) {
   return entry.id;
 }
 
-function annotationCountLabel(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? "annotation" : "annotations"}`;
-}
-
 export function WholeSlideAnnotationCollection(props: {
+  view: AnnotationGroupView;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  settingsOpen: boolean;
+  onOpenSettings: () => void;
+  chips: AnnotationGroupChips;
   annotations: ImageAnnotation[];
   wholeSlideSegmentation: MinimalWholeSlideSegmentationController;
   wholeSlideNucleusCount: number;
@@ -41,23 +51,15 @@ export function WholeSlideAnnotationCollection(props: {
   onRunAgain: () => void;
   controlsDisabled: boolean;
 }) {
-  const [wholeSlideCollectionOpen, setWholeSlideCollectionOpen] =
-    useState(true);
+  const wholeSlideCollectionOpen = props.open;
+  const { onOpenChange: setWholeSlideCollectionOpen } = props;
   const wasWholeSlideRunningRef = useRef(false);
   useEffect(() => {
     if (wasWholeSlideRunningRef.current && !props.wholeSlideSegmentation.running) {
       setWholeSlideCollectionOpen(true);
     }
     wasWholeSlideRunningRef.current = props.wholeSlideSegmentation.running;
-  }, [props.wholeSlideSegmentation.running]);
-  const confirmClearWholeSlideNuclei = () => {
-    const count = props.wholeSlideNucleusCount;
-    if (count === 0 || props.wholeSlideSegmentation.running) return;
-    const confirmed = window.confirm(
-      `Clear the whole-slide segmentation containing ${count.toLocaleString()} nuclei? This cannot be undone.`,
-    );
-    if (confirmed) props.wholeSlideSegmentation.clear();
-  };
+  }, [props.wholeSlideSegmentation.running, setWholeSlideCollectionOpen]);
 
   const wholeSlidePlan = props.wholeSlideSegmentation.plan;
   const wholeSlideTotalFields = wholeSlidePlan?.totalFields ?? 0;
@@ -112,6 +114,7 @@ export function WholeSlideAnnotationCollection(props: {
         <AnnotationRow
           key={entry.id}
           annotation={entry.annotation}
+          displayColor={modelNucleusColor(props.view.display, entry.ordinal)}
           selected={entry.id === props.selectedAnnotationId}
           actions={{ ...props.rowActions, select: selectWholeSlideAnnotation }}
         />
@@ -123,7 +126,8 @@ export function WholeSlideAnnotationCollection(props: {
       collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
       tool: 'polygon',
       points: wholeSlideInstancePoints(entry.chunk, entry.instanceIndex) ?? [],
-      color: [142, 226, 250],
+      // Rows show the color the group draws this nucleus in (displayColor).
+      color: ANNOTATION_DEFAULT_COLOR,
       createdAt: 0,
       quantification: { status: 'pending', visibleChannels: [] },
     };
@@ -154,163 +158,112 @@ export function WholeSlideAnnotationCollection(props: {
       <AnnotationRow
         key={entry.id}
         annotation={annotation}
+        displayColor={modelNucleusColor(props.view.display, entry.ordinal)}
         selected={false}
         actions={actions}
       />
     );
   };
-  const selectedWholeSlideAnnotation = wholeSlideAnnotations.some(
-    (annotation) => annotation.id === props.selectedAnnotationId,
-  );
-  useEffect(() => {
-    if (selectedWholeSlideAnnotation) setWholeSlideCollectionOpen(true);
-  }, [selectedWholeSlideAnnotation]);
-
+  // Selecting a nucleus expands the group via useMinimalAnnotationDisplay.
   useEffect(() => {
     if (props.wholeSlideSegmentation.running) setWholeSlideCollectionOpen(true);
-  }, [props.wholeSlideSegmentation.running]);
+  }, [props.wholeSlideSegmentation.running, setWholeSlideCollectionOpen]);
 
   if (props.wholeSlideNucleusCount === 0 && !props.wholeSlideSegmentation.running) return null;
+  const running = props.wholeSlideSegmentation.running;
   return (
     <section
-      className={`minimal-annotation-collection minimal-whole-slide-collection${props.wholeSlideNucleiVisible ? "" : " hidden"}`}
-      aria-label="Whole-image nuclei annotation collection"
+      className={`minimal-annotation-group minimal-whole-slide-collection${props.wholeSlideNucleiVisible ? "" : " hidden"}`}
+      aria-label="Whole image nuclei annotation group"
     >
-    <div className="minimal-annotation-collection-heading">
-      <button
-        type="button"
-        className="minimal-annotation-collection-toggle"
-        aria-label={`${wholeSlideCollectionOpen ? "Collapse" : "Expand"} whole-image nuclei`}
-        aria-expanded={wholeSlideCollectionOpen}
-        onClick={() =>
-          setWholeSlideCollectionOpen((current) => !current)
-        }
-      >
-        {wholeSlideCollectionOpen ? (
-          <IconChevronDown aria-hidden="true" size={15} stroke={1.7} />
-        ) : (
-          <IconChevronRight aria-hidden="true" size={15} stroke={1.7} />
-        )}
-      </button>
-      <span
-        className="minimal-whole-slide-annotation-swatch"
-        aria-hidden="true"
-      />
-      <button
-        type="button"
-        className="minimal-annotation-collection-summary"
-        onClick={() =>
-          setWholeSlideCollectionOpen((current) => !current)
-        }
-      >
-        <strong>Whole-image nuclei</strong>
-        <span>
-          {props.wholeSlideSegmentation.running
-            ? `${annotationCountLabel(props.wholeSlideNucleusCount)} · processing…`
-            : annotationCountLabel(props.wholeSlideNucleusCount)}
-        </span>
-      </button>
-      <button
-        type="button"
-        className="minimal-annotation-collection-visibility"
-        aria-label={`${props.wholeSlideNucleiVisible ? "Hide" : "Show"} whole-image nuclei`}
-        title={`${props.wholeSlideNucleiVisible ? "Hide" : "Show"} whole-image nuclei`}
-        aria-pressed={props.wholeSlideNucleiVisible}
-        onClick={() =>
-          props.onWholeSlideNucleiVisibleChange(
-            !props.wholeSlideNucleiVisible,
-          )
-        }
-      >
-        {props.wholeSlideNucleiVisible ? (
-          <IconEye aria-hidden="true" size={15} stroke={1.6} />
-        ) : (
-          <IconEyeOff aria-hidden="true" size={15} stroke={1.6} />
-        )}
-      </button>
-      <button
-        type="button"
-        className="minimal-annotation-delete"
-        aria-label="Delete whole-image nuclei collection"
-        title="Delete whole-image nuclei collection"
-        disabled={props.wholeSlideSegmentation.running}
-        onClick={confirmClearWholeSlideNuclei}
-      >
-        <IconTrash aria-hidden="true" size={15} stroke={1.6} />
-      </button>
-    </div>
-    {wholeSlideCollectionOpen && (
-      <div className="minimal-annotation-collection-body">
-        {props.wholeSlideSegmentation.running ? (
-          <div
-            className="minimal-whole-slide-progress"
-            aria-live="polite"
-          >
-            <div className="minimal-whole-slide-progress-count">
-              {wholeSlideTotalFields > 0 ? (
-                <>
-                  <strong>
-                    {wholeSlideCompletedFields.toLocaleString()} of{" "}
-                    {wholeSlideTotalFields.toLocaleString()} tiles processed
-                  </strong>
-                </>
-              ) : (
-                <strong>Segmenting the whole image…</strong>
+      <AnnotationGroup
+        groupKey={WHOLE_SLIDE_NUCLEI_COLLECTION_ID}
+        label={props.view.group.label}
+        count={props.wholeSlideNucleusCount}
+        chips={props.chips}
+        settingsOpen={props.settingsOpen}
+        onOpenSettings={props.onOpenSettings}
+        open={wholeSlideCollectionOpen}
+        onOpenChange={setWholeSlideCollectionOpen}
+        visible={props.wholeSlideNucleiVisible}
+        onVisibleChange={props.onWholeSlideNucleiVisibleChange}
+        extraActions={
+          <button
+            type="button"
+            className="minimal-icon-button reveal"
+            aria-label="Clear whole image nuclei"
+            title={running
+              ? "Stop the segmentation before clearing its nuclei"
+              : "Clear whole image nuclei (cannot be undone)"}
+            disabled={running}
+            onClick={() =>
+              confirmClearWholeSlideNuclei(
+                props.wholeSlideSegmentation,
+                props.wholeSlideNucleusCount,
               )}
-            </div>
-            <progress
-              value={props.wholeSlideSegmentation.progress ?? undefined}
-              max={
-                props.wholeSlideSegmentation.progress === null
-                  ? undefined
-                  : 1
-              }
-            />
+          >
+            <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+          </button>
+        }
+      />
+      {running && (
+        <div className="minimal-task" aria-live="polite">
+          <div className="line">
+            <strong>Segmenting whole image</strong>
+            {wholeSlideTotalFields > 0 && (
+              <span>
+                {wholeSlideCompletedFields.toLocaleString()} of{" "}
+                {wholeSlideTotalFields.toLocaleString()} fields
+              </span>
+            )}
+          </div>
+          <ProgressBar
+            value={props.wholeSlideSegmentation.progress}
+            label="Whole image segmentation progress"
+          />
+          <div className="line">
+            <span>
+              {props.wholeSlideNucleusCount.toLocaleString()}{" "}
+              {props.wholeSlideNucleusCount === 1 ? "nucleus" : "nuclei"} found
+            </span>
             <button
               type="button"
+              className="minimal-button danger compact"
+              title="Stop after the current field and keep the nuclei found so far"
               onClick={props.wholeSlideSegmentation.cancel}
             >
-              <IconPlayerStop
-                aria-hidden="true"
-                size={14}
-                stroke={1.7}
-              />
-              <span>Stop after current field</span>
+              <IconPlayerStop aria-hidden="true" size={12} stroke={1.7} />
+              <span>Stop</span>
             </button>
           </div>
-        ) : null}
-        {!props.wholeSlideSegmentation.running && wholeSlideEntries.length > 0 && (
-          wholeSlideEntries.length > 100 ? (
-            <VirtualAnnotationList
-              items={wholeSlideEntries}
-              selectedAnnotationId={props.selectedAnnotationId}
-              getId={wholeSlideRowId}
-              renderRow={renderWholeSlideRow}
-              label="Whole-image nuclei list"
-            />
-          ) : (
-            <ul className="minimal-annotation-list-rows collection-members">
-              {wholeSlideEntries.map(renderWholeSlideRow)}
-            </ul>
-          )
-        )}
-        {!props.wholeSlideSegmentation.running && (
-          <div className="minimal-annotation-collection-actions">
-            <button
-              type="button"
-              disabled={props.controlsDisabled}
-              onClick={() => {
-                setWholeSlideCollectionOpen(true);
-                props.onRunAgain();
-              }}
-            >
-              <IconRefresh aria-hidden="true" size={14} stroke={1.7} />
-              <span>Run again…</span>
-            </button>
-          </div>
-        )}
-      </div>
-    )}
+        </div>
+      )}
+      {wholeSlideCollectionOpen && !running && wholeSlideEntries.length > 0 && (
+        wholeSlideEntries.length > 100 ? (
+          <VirtualAnnotationList
+            items={wholeSlideEntries}
+            selectedAnnotationId={props.selectedAnnotationId}
+            getId={wholeSlideRowId}
+            renderRow={renderWholeSlideRow}
+            label="Whole image nuclei list"
+          />
+        ) : (
+          <ul className="minimal-annotation-list-rows">
+            {wholeSlideEntries.map(renderWholeSlideRow)}
+          </ul>
+        )
+      )}
+      {wholeSlideCollectionOpen && !running && (
+        <button
+          type="button"
+          className="minimal-class-more"
+          disabled={props.controlsDisabled}
+          onClick={props.onRunAgain}
+        >
+          <IconRefresh aria-hidden="true" size={12} stroke={1.7} />
+          <span>Run again…</span>
+        </button>
+      )}
     </section>
   );
 }

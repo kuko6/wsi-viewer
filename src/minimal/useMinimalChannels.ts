@@ -61,6 +61,9 @@ export type MinimalChannelControls = {
     value: number,
   ) => void
   resetChannelContrast: (index: number) => void
+  // The whole representable range: 0 to the displayed type's maximum (255 for
+  // RGB-named channels in the source type).
+  setChannelContrastFullRange: (index: number) => void
   requestChannelAnalysis: (index: number) => void
   setDisplayType: (type: MinimalDisplayType) => void
 }
@@ -492,6 +495,26 @@ export function useMinimalChannels(
     [displayConversionEnabled, displayDomainMax, displayMinimumStep],
   )
 
+  const setChannelContrastFullRange = useCallback(
+    (index: number) => {
+      // A manual choice, like typing the limits: automatic estimates that
+      // arrive later must not overwrite it.
+      if (!displayConversionEnabled) {
+        manuallyEditedContrastRef.current.add(index)
+      }
+      const high = !displayConversionEnabled &&
+        session && isRgbChannel(metadataFor(session), index)
+        ? 255
+        : displayDomainMax
+      setContrastLimits((current) => {
+        const next = [...current]
+        next[index] = [0, high]
+        return next
+      })
+    },
+    [displayConversionEnabled, displayDomainMax, session],
+  )
+
   const resetChannelContrast = useCallback(
     (index: number) => {
       // A reset opts the channel back into automatic initialization if its
@@ -602,6 +625,7 @@ export function useMinimalChannels(
     setChannelColor,
     setChannelContrast,
     resetChannelContrast,
+    setChannelContrastFullRange,
     requestChannelAnalysis,
     setDisplayType,
   }

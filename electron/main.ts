@@ -526,6 +526,18 @@ function createWindow() {
     width: 1200,
     height: 800,
     icon: path.join(process.env.VITE_PUBLIC, "electron-vite.svg"),
+    // macOS: the renderer draws its own 35px title bar (src/minimal TitleBar,
+    // --titlebar-height) with the traffic lights inset into it, centered
+    // vertically. Windows and Linux keep the native frame; the renderer's bar
+    // then only carries the layout actions.
+    ...(process.platform === "darwin"
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          // Centers the lights in the 35px bar. Tuned on macOS 26, whose
+          // larger lights sit about 9px below this y.
+          trafficLightPosition: { x: 12, y: 9 },
+        }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.mjs"),
       contextIsolation: true,
