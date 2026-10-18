@@ -23,6 +23,7 @@ import {
 import { MinimalVivViewer } from './MinimalVivViewer'
 import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
 import { ClassLegend } from './ClassLegend'
+import { AnnotationMeasurementDetails } from './AnnotationMeasurementDetails'
 import { TabBar, type TabBarTab } from './TabBar'
 import { displayTypeOptions } from '../lib/displayTypeOptions'
 import { IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
@@ -69,6 +70,7 @@ export function MinimalPane(props: {
   } = props
   const paneRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const geoJsonInputRef = useRef<HTMLInputElement>(null)
   const wholeSlideRunningRef = useRef(false)
   const [contextMenuPoint, setContextMenuPoint] = useState<{
     x: number
@@ -380,6 +382,49 @@ export function MinimalPane(props: {
     })
   }
 
+  const importAnnotationsOption = useMemo(
+    () =>
+      pane.session
+        ? {
+            disabled:
+              pane.loading ||
+              annotationsImporting ||
+              annotationsExporting ||
+              wholeSlideSegmentation.running,
+            onImport: () => geoJsonInputRef.current?.click(),
+          }
+        : null,
+    [
+      annotationsExporting,
+      annotationsImporting,
+      pane.loading,
+      pane.session,
+      wholeSlideSegmentation.running,
+    ],
+  )
+
+  // The focused split's selected annotation, measured in the bottom-left
+  // corner. Closing the card hides it for that selection only.
+  const [measurementsClosedFor, setMeasurementsClosedFor] = useState<
+    string | null
+  >(null)
+  const selectedAnnotation = useMemo(
+    () =>
+      selectedAnnotationId === null
+        ? null
+        : annotations.find((annotation) => annotation.id === selectedAnnotationId) ??
+          null,
+    [annotations, selectedAnnotationId],
+  )
+  const showMeasurements = Boolean(
+    props.active &&
+      pane.session &&
+      !pane.loading &&
+      selectedAnnotation &&
+      measurementsClosedFor !== selectedAnnotation.id,
+  )
+  const showLegend = Boolean(legendGroup && pane.session && !pane.loading)
+
   const displayTypeChoices = useMemo(
     () => displayTypeOptions(channels.sourcePixelType),
     [channels.sourcePixelType],
@@ -491,6 +536,22 @@ export function MinimalPane(props: {
             />
           </div>
         )}
+        {/* The pane menus' Import segmentation… picker. */}
+        <input
+          ref={geoJsonInputRef}
+          className="minimal-file-input"
+          type="file"
+          accept=".geojson,.json,application/geo+json,application/json"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (!file) return
+            // Show where the result lands, as a dropped GeoJSON file does.
+            onOpenToolChange('annotations')
+            onAnnotationListOpenChange(true)
+            void importAnnotationDocument(file)
+          }}
+        />
         <input
           ref={fileInputRef}
           className="minimal-file-input"
@@ -516,23 +577,40 @@ export function MinimalPane(props: {
             <span className="minimal-button primary">Choose files…</span>
           </button>
         )}
-        {legendGroup && pane.session && !pane.loading && (
-          <ClassLegend
-            groupLabel={legendGroup.group.label}
-            display={legendGroup.display}
-            classes={legendGroup.classes}
-            raised={props.active && props.openTool === 'annotations'}
-            onToggleClass={(classKey, visible, isolate) =>
-              isolate
-                ? annotationDisplayActions.isolateClass(legendGroup.group.key, classKey)
-                : annotationDisplayActions.setClassVisible(
-                    legendGroup.group.key,
-                    classKey,
-                    visible,
-                  )
-            }
-            onClose={() => setLegendHidden(true)}
-          />
+        {(showMeasurements || showLegend) && (
+          // Bottom-left corner: the measurements card stacked above the
+          // class legend.
+          <div className="minimal-stage-corner">
+            {showMeasurements && selectedAnnotation && pane.session && (
+              <AnnotationMeasurementDetails
+                key={`${pane.session.id}:${selectedAnnotation.id}`}
+                annotation={selectedAnnotation}
+                color={annotationDisplay.styleResolver(selectedAnnotation).color}
+                session={pane.session}
+                channels={channels.channels}
+                channelsVisible={channels.channelsVisible}
+                pixelType={channels.sourcePixelType}
+                onClose={() => setMeasurementsClosedFor(selectedAnnotation.id)}
+              />
+            )}
+            {showLegend && legendGroup && (
+              <ClassLegend
+                groupLabel={legendGroup.group.label}
+                display={legendGroup.display}
+                classes={legendGroup.classes}
+                onToggleClass={(classKey, visible, isolate) =>
+                  isolate
+                    ? annotationDisplayActions.isolateClass(legendGroup.group.key, classKey)
+                    : annotationDisplayActions.setClassVisible(
+                        legendGroup.group.key,
+                        classKey,
+                        visible,
+                      )
+                }
+                onClose={() => setLegendHidden(true)}
+              />
+            )}
+          </div>
         )}
         {pane.error && (
           <div className="minimal-error" role="alert">
@@ -559,7 +637,6 @@ export function MinimalPane(props: {
         <MinimalViewerChrome
           active={props.active && !pane.closing}
           sessionId={pane.session?.id ?? null}
-          measurementSession={pane.session}
           fileName={pane.session?.fileName ?? null}
           loading={pane.loading}
           channels={channels}
@@ -631,6 +708,7 @@ export function MinimalPane(props: {
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
             classLegend={classLegendOption}
+            importAnnotations={importAnnotationsOption}
             onClose={closeContextMenu}
             actions={actions}
           />
@@ -654,6 +732,7 @@ export function MinimalPane(props: {
                   onChange: setDisplayType,
                 }
               : null}
+            importAnnotations={importAnnotationsOption}
             onClose={closeTabMenu}
             actions={actions}
           />

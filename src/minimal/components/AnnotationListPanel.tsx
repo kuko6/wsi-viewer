@@ -3,15 +3,18 @@ import { VirtualAnnotationList } from "./VirtualAnnotationList";
 import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
 import { confirmClearWholeSlideNuclei } from "../lib/confirmClearWholeSlideNuclei";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconSparkles, IconTrash } from "@tabler/icons-react";
-import { AnnotationMeasurementDetails } from "./AnnotationMeasurementDetails";
+import { IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
+import {
+  annotationNameMatches,
+  annotationSearchNeedle,
+  wholeSlideNucleiMatch,
+} from "../lib/annotationSearch";
 import { AnnotationDisplaySettings } from "./AnnotationDisplaySettings";
 import { AnnotationGroup, type AnnotationGroupChips } from "./AnnotationGroup";
 import { SelectField } from "./SelectField";
 import { getUniqueSegmentationColor } from "../../lib/geojson";
 import type { ImageAnnotation } from "../../types";
 import type { MinimalChannel } from "../useMinimalChannels";
-import type { ImageSession } from "../model/imageSession";
 import type { MinimalSmartSegmentationController } from "../useMinimalSmartSegmentation";
 import type { MinimalWholeSlideSegmentationController } from "../useMinimalWholeSlideSegmentation";
 import type { AnnotationDisplayGroup } from "../lib/annotationGroups";
@@ -21,14 +24,17 @@ import {
   classSubgroupKey,
   type AnnotationStyleResolver,
 } from "../model/annotationDisplay";
-import type {
-  AnnotationDisplayActions,
-  AnnotationGroupView,
+import {
+  cellRowOpenKey,
+  type AnnotationDisplayActions,
+  type AnnotationGroupView,
 } from "../useMinimalAnnotationDisplay";
 
 // Matches the class cap in the display settings: never cut a list silently.
 const CLASS_SUBGROUP_LIMIT = 64;
 const VIRTUAL_ROW_THRESHOLD = 100;
+// Lists longer than this get a "Find an annotation" field.
+const ANNOTATION_SEARCH_THRESHOLD = 8;
 
 function groupChips(view: AnnotationGroupView): AnnotationGroupChips {
   if (view.colorBy === "class") {
@@ -56,46 +62,87 @@ function annotationCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "annotation" : "annotations"}`;
 }
 
-function annotationRowId(annotation: ImageAnnotation) {
-  return annotation.id;
+// A list entry: an annotation's own row, or a nucleus shown under its cell.
+type ListedRow = { annotation: ImageAnnotation; nested: boolean };
+
+function listedRowId(row: ListedRow) {
+  return row.annotation.id;
 }
 
 function AnnotationRows(props: {
   annotations: ImageAnnotation[];
+  // Folded imported nuclei (AnnotationGroupView). A cell row draws its
+  // nucleus in its icon and, expanded, shows it as a nested row below.
+  nucleusOfRow: ReadonlyMap<string, ImageAnnotation>;
+  rowOf: ReadonlyMap<string, string>;
+  groupOpen: ReadonlyMap<string, boolean>;
+  // Cell rows a search found by their nucleus: shown expanded meanwhile.
+  expandedRows?: ReadonlySet<string>;
+  onToggleCellRow: (cellId: string, expanded: boolean) => void;
   selectedAnnotationId: string | null;
   actions: AnnotationRowActions;
   styleResolver: AnnotationStyleResolver;
   label: string;
 }) {
-  if (props.annotations.length <= VIRTUAL_ROW_THRESHOLD) {
+  const { annotations, expandedRows, groupOpen, nucleusOfRow } = props;
+  const folded = nucleusOfRow.size > 0;
+  const isExpanded = useCallback(
+    (cellId: string) =>
+      expandedRows?.has(cellId) === true ||
+      groupOpen.get(cellRowOpenKey(cellId)) === true,
+    [expandedRows, groupOpen],
+  );
+  const rows = useMemo<ListedRow[]>(() => {
+    const flat: ListedRow[] = [];
+    for (const annotation of annotations) {
+      flat.push({ annotation, nested: false });
+      const nucleus = nucleusOfRow.get(annotation.id);
+      if (nucleus && isExpanded(annotation.id)) {
+        flat.push({ annotation: nucleus, nested: true });
+      }
+    }
+    return flat;
+  }, [annotations, isExpanded, nucleusOfRow]);
+  // A selected nucleus is highlighted on its own row when its cell is
+  // expanded, otherwise on the cell's row.
+  const selectedId = props.selectedAnnotationId;
+  const cellRowId = selectedId === null ? undefined : props.rowOf.get(selectedId);
+  const selectedRowId =
+    cellRowId !== undefined && !isExpanded(cellRowId)
+      ? cellRowId
+      : selectedId;
+  const renderRow = ({ annotation, nested }: ListedRow) => {
+    const nucleus = nested ? undefined : nucleusOfRow.get(annotation.id);
+    const style = props.styleResolver(annotation);
+    return (
+      <AnnotationRow
+        key={annotation.id}
+        annotation={annotation}
+        displayColor={style.color}
+        colorEditable={style.ownColor}
+        nucleus={nucleus}
+        nucleusColor={nucleus && props.styleResolver(nucleus).color}
+        layout={!folded ? undefined : nested ? "nested" : "toggle"}
+        expanded={nucleus ? isExpanded(annotation.id) : undefined}
+        onToggleExpanded={props.onToggleCellRow}
+        selected={annotation.id === selectedRowId}
+        actions={props.actions}
+      />
+    );
+  };
+  if (rows.length <= VIRTUAL_ROW_THRESHOLD) {
     return (
       <ul className="minimal-annotation-list-rows">
-        {props.annotations.map((annotation) => (
-          <AnnotationRow
-            key={annotation.id}
-            annotation={annotation}
-            displayColor={props.styleResolver(annotation).color}
-            selected={annotation.id === props.selectedAnnotationId}
-            actions={props.actions}
-          />
-        ))}
+        {rows.map(renderRow)}
       </ul>
     );
   }
   return (
     <VirtualAnnotationList
-      items={props.annotations}
-      selectedAnnotationId={props.selectedAnnotationId}
-      getId={annotationRowId}
-      renderRow={(annotation) => (
-        <AnnotationRow
-          key={annotation.id}
-          annotation={annotation}
-          displayColor={props.styleResolver(annotation).color}
-          selected={annotation.id === props.selectedAnnotationId}
-          actions={props.actions}
-        />
-      )}
+      items={rows}
+      selectedAnnotationId={selectedRowId}
+      getId={listedRowId}
+      renderRow={renderRow}
       label={props.label}
     />
   );
@@ -103,8 +150,6 @@ function AnnotationRows(props: {
 
 export function AnnotationListPanel(props: {
   fileName: string | null;
-  measurementSession: ImageSession | null;
-  measurementPixelType: string;
   annotations: ImageAnnotation[];
   groups: AnnotationGroupView[];
   // The whole image nuclei group; listed separately, same display settings.
@@ -120,7 +165,6 @@ export function AnnotationListPanel(props: {
     ids: readonly string[],
   ) => void;
   channels: MinimalChannel[];
-  channelsVisible: boolean[];
   smartSegmentation: MinimalSmartSegmentationController;
   wholeSlideSegmentation: MinimalWholeSlideSegmentationController;
   wholeSlideNucleusCount: number;
@@ -220,11 +264,12 @@ export function AnnotationListPanel(props: {
   );
   const totalAnnotationCount =
     ordinaryAnnotationCount + props.wholeSlideNucleusCount;
-  const selectedAnnotation = props.selectedAnnotationId
-    ? props.annotations.find(
-        (annotation) => annotation.id === props.selectedAnnotationId,
-      )
-    : null;
+  const { onGroupOpenChange } = props;
+  const toggleCellRow = useCallback(
+    (cellId: string, expanded: boolean) =>
+      onGroupOpenChange(cellRowOpenKey(cellId), expanded),
+    [onGroupOpenChange],
+  );
   const settingsView = settingsGroupKey === null
     ? null
     : settingsGroupKey === props.wholeSlideGroup.group.key
@@ -256,14 +301,19 @@ export function AnnotationListPanel(props: {
     setWholeSlideSetupOpen(false);
   }, [props.wholeSlideSegmentation.running]);
 
+  // Counted as listed, so a cell and its folded nucleus count once, as in
+  // their group's count.
+  const listedAnnotationCount =
+    groupViews.reduce((count, view) => count + view.listed.length, 0) +
+    props.wholeSlideNucleusCount;
   const annotationSummary = [
-    totalAnnotationCount > 0
-      ? annotationCountLabel(totalAnnotationCount)
+    listedAnnotationCount > 0
+      ? annotationCountLabel(listedAnnotationCount)
       : null,
     props.wholeSlideSegmentation.running ? "processing" : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
 
   const runWholeSlide = () => {
     if (!wholeSlidePlan || wholeSlideControlsDisabled) return;
@@ -286,18 +336,85 @@ export function AnnotationListPanel(props: {
 
   const setOpen = props.onGroupOpenChange;
 
+  // Search by name across every group. A cell row also matches by its folded
+  // nucleus's name, and is shown expanded so that nucleus is visible. While
+  // searching, matching groups and classes show open without changing their
+  // stored expansion.
+  const [query, setQuery] = useState("");
+  const searchNeedle = annotationSearchNeedle(query);
+  const searching = searchNeedle.length > 0;
+  const search = useMemo(() => {
+    if (!searching) return null;
+    const byGroup = new Map<
+      string,
+      {
+        rows: ImageAnnotation[];
+        ids: ReadonlySet<string>;
+        expanded: ReadonlySet<string>;
+      }
+    >();
+    for (const view of groupViews) {
+      const rows: ImageAnnotation[] = [];
+      const ids = new Set<string>();
+      const expanded = new Set<string>();
+      for (const annotation of view.listed) {
+        let match = annotationNameMatches(annotation.name, searchNeedle);
+        const nucleus = view.nucleusOfRow.get(annotation.id);
+        if (nucleus && annotationNameMatches(nucleus.name, searchNeedle)) {
+          expanded.add(annotation.id);
+          match = true;
+        }
+        if (!match) continue;
+        rows.push(annotation);
+        ids.add(annotation.id);
+      }
+      byGroup.set(view.group.key, { rows, ids, expanded });
+    }
+    return byGroup;
+  }, [groupViews, searchNeedle, searching]);
+  const wholeSlideHasMatch = useMemo(
+    () =>
+      searching &&
+      wholeSlideNucleiMatch(
+        props.wholeSlideSegmentation.chunks,
+        props.wholeSlideGroup.group.annotations,
+        searchNeedle,
+      ),
+    [
+      props.wholeSlideGroup.group.annotations,
+      props.wholeSlideSegmentation.chunks,
+      searchNeedle,
+      searching,
+    ],
+  );
+  const noMatches =
+    search !== null &&
+    !wholeSlideHasMatch &&
+    [...search.values()].every((result) => result.rows.length === 0);
+
   const renderClassSubgroups = (view: AnnotationGroupView) => {
     const { display, group } = view;
+    const result = search?.get(group.key);
     const expanded = expandedClassLists.has(group.key);
-    const shown = expanded
+    // A search lists every class with a match, and only its matches.
+    const shown = result
+      ? view.classes
+          .map((entry) => ({
+            ...entry,
+            annotations: entry.annotations.filter((annotation) =>
+              result.ids.has(annotation.id),
+            ),
+          }))
+          .filter((entry) => entry.annotations.length > 0)
+      : expanded
       ? view.classes
       : view.classes.slice(0, CLASS_SUBGROUP_LIMIT);
-    const remaining = view.classes.length - shown.length;
+    const remaining = result ? 0 : view.classes.length - shown.length;
     return (
       <div className="minimal-group-sub-rows">
         {shown.map((entry) => {
           const key = classSubgroupKey(group.key, entry.key);
-          const open = groupOpenOverrides.get(key) ?? false;
+          const open = result ? true : groupOpenOverrides.get(key) ?? false;
           const visible = !display.hiddenClasses.has(entry.key);
           return (
             <section
@@ -308,7 +425,7 @@ export function AnnotationListPanel(props: {
               <AnnotationGroup
                 groupKey={key}
                 label={entry.name}
-                count={entry.count}
+                count={result ? entry.annotations.length : entry.count}
                 chips={{ dots: [classColorFor(display, entry)] }}
                 open={open}
                 onOpenChange={(next) => setOpen(key, next)}
@@ -329,6 +446,11 @@ export function AnnotationListPanel(props: {
                 <AnnotationRows
                   key={`${key}:${display.show}`}
                   annotations={entry.annotations}
+                  nucleusOfRow={view.nucleusOfRow}
+                  rowOf={view.rowOf}
+                  groupOpen={props.groupOpen}
+                  expandedRows={result?.expanded}
+                  onToggleCellRow={toggleCellRow}
                   selectedAnnotationId={props.selectedAnnotationId}
                   actions={rowActions}
                   styleResolver={props.styleResolver}
@@ -370,8 +492,11 @@ export function AnnotationListPanel(props: {
         </button>
       </div>
       <div className="minimal-fields">
+        {/* Full width each: model and channel names are long, and a closed
+            select cuts its value. */}
         <SelectField
           label="Model"
+          wide
           value={props.smartSegmentation.modelId}
           disabled={
             wholeSlideControlsDisabled ||
@@ -393,6 +518,7 @@ export function AnnotationListPanel(props: {
         </SelectField>
         <SelectField
           label="Channel"
+          wide
           value={props.smartSegmentation.channel}
           disabled={wholeSlideControlsDisabled || props.channels.length === 0}
           onChange={(event) =>
@@ -403,7 +529,7 @@ export function AnnotationListPanel(props: {
         >
           {props.channels.map((channel) => (
             <option key={channel.index} value={channel.index}>
-              {channel.index + 1} · {channel.name}
+              {channel.index + 1} - {channel.name}
             </option>
           ))}
         </SelectField>
@@ -494,7 +620,7 @@ export function AnnotationListPanel(props: {
               disabled={importDisabled}
               onClick={() => importInputRef.current?.click()}
             >
-              {props.importing ? "Importing…" : "Import"}
+              {props.importing ? "Importing…" : "Import…"}
             </button>
             <button
               type="button"
@@ -512,7 +638,7 @@ export function AnnotationListPanel(props: {
               disabled={exportDisabled}
               onClick={props.onExport}
             >
-              {props.exporting ? "Saving…" : "Export"}
+              {props.exporting ? "Saving…" : "Export…"}
             </button>
           </span>
         </div>
@@ -536,6 +662,28 @@ export function AnnotationListPanel(props: {
           Whole image segmentation failed: {wholeSlideRunError}
         </p>
       )}
+      {/* Outside the scrolling list, so it stays put while the list scrolls. */}
+      {listedAnnotationCount > ANNOTATION_SEARCH_THRESHOLD && (
+        <div className="minimal-annotation-search">
+          <label className="minimal-search">
+            <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+            <input
+              type="search"
+              placeholder="Find an annotation…"
+              aria-label="Find an annotation"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !query) return;
+                // First Escape clears the query; the next closes the inspector.
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery("");
+              }}
+            />
+          </label>
+        </div>
+      )}
       <div className="minimal-tool-body minimal-annotation-list-content">
         {wholeSlideSetup}
         {listEmpty ? (
@@ -545,7 +693,9 @@ export function AnnotationListPanel(props: {
         ) : (
           groupViews.map((view) => {
             const { display, group } = view;
-            const open = displayGroupOpen(group);
+            const result = search?.get(group.key);
+            if (result && result.rows.length === 0) return null;
+            const open = result ? true : displayGroupOpen(group);
             const visible = !display.hidden;
             return (
               <section
@@ -556,7 +706,7 @@ export function AnnotationListPanel(props: {
                 <AnnotationGroup
                   groupKey={group.key}
                   label={group.label}
-                  count={view.listed.length}
+                  count={result ? result.rows.length : view.listed.length}
                   chips={groupChips(view)}
                   open={open}
                   onOpenChange={(next) => setOpen(group.key, next)}
@@ -565,7 +715,7 @@ export function AnnotationListPanel(props: {
                     props.displayActions.setGroupVisible(group.key, nextVisible)
                   }
                   onOpenSettings={() => setSettingsGroupKey(group.key)}
-                  extraActions={group.kind === "imported" && (
+                  extraActions={(
                     <button
                       type="button"
                       className="minimal-icon-button reveal"
@@ -583,7 +733,12 @@ export function AnnotationListPanel(props: {
                   ) : (
                     <AnnotationRows
                       key={`${group.key}:${display.show}`}
-                      annotations={view.listed}
+                      annotations={result ? result.rows : view.listed}
+                      nucleusOfRow={view.nucleusOfRow}
+                      rowOf={view.rowOf}
+                      groupOpen={props.groupOpen}
+                      expandedRows={result?.expanded}
+                      onToggleCellRow={toggleCellRow}
                       selectedAnnotationId={props.selectedAnnotationId}
                       actions={rowActions}
                       styleResolver={props.styleResolver}
@@ -594,7 +749,13 @@ export function AnnotationListPanel(props: {
             );
           })
         )}
+        {noMatches && (
+          <p className="minimal-list-empty">
+            No annotations match “{query.trim()}”.
+          </p>
+        )}
         <WholeSlideAnnotationCollection
+          searchNeedle={searchNeedle}
           view={props.wholeSlideGroup}
           open={props.groupOpen.get(props.wholeSlideGroup.group.key) ?? true}
           onOpenChange={(open) => setOpen(props.wholeSlideGroup.group.key, open)}
@@ -613,16 +774,6 @@ export function AnnotationListPanel(props: {
           controlsDisabled={wholeSlideControlsDisabled}
         />
       </div>
-      {selectedAnnotation && props.measurementSession && (
-        <AnnotationMeasurementDetails
-          key={`${props.measurementSession.id}:${selectedAnnotation.id}`}
-          annotation={selectedAnnotation}
-          session={props.measurementSession}
-          channels={props.channels}
-          channelsVisible={props.channelsVisible}
-          pixelType={props.measurementPixelType}
-        />
-      )}
       {(!hasWholeSlideNuclei || totalAnnotationCount > 0) && (
         <footer className="minimal-tool-footer">
           {!hasWholeSlideNuclei && (
@@ -651,7 +802,7 @@ export function AnnotationListPanel(props: {
               onClick={confirmDeleteAll}
             >
               <IconTrash aria-hidden="true" size={14} stroke={1.6} />
-              <span>Delete all…</span>
+              <span>Delete all</span>
             </button>
           )}
         </footer>

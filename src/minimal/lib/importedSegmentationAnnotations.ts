@@ -55,9 +55,11 @@ export function importedCollectionFileName(id: string): string | null {
   }
 }
 
+// Null for anything but an imported segmentation group: callers use it to
+// tell imported groups from Smart Click and hand-drawn ones. The file name
+// shows in the group's display settings rather than in the list.
 export function importedCollectionLabel(id: string): string | null {
-  const fileName = importedCollectionFileName(id)
-  return fileName === null ? null : `Imported segmentation · ${fileName}`
+  return importedCollectionFileName(id) === null ? null : 'Imported segmentation'
 }
 
 export function importedSegmentationPairKey(annotation: ImageAnnotation): string | null {
@@ -131,7 +133,7 @@ export function importedSegmentationItems(
       tool: 'polygon',
       options: {
         id: `${IMPORTED_SEGMENTATION_PREFIX}${sourceKey}:cell:${index}:part${part}`,
-        name: cellParts.length === 1 ? cellName : `${cellName} · part ${part + 1}`,
+        name: cellParts.length === 1 ? cellName : `${cellName} - part ${part + 1}`,
         collectionId: cellCollectionId,
         color: CELL_COLOR,
         sourceProperties: {
@@ -158,7 +160,7 @@ export function importedSegmentationItems(
         id: `${IMPORTED_SEGMENTATION_PREFIX}${sourceKey}:nucleus:${index}:part${part}`,
         name: nucleusParts.length === 1
           ? nucleusName
-          : `${nucleusName} · part ${part + 1}`,
+          : `${nucleusName} - part ${part + 1}`,
         collectionId: nucleusCollectionId,
         color: NUCLEUS_COLOR,
         sourceProperties: nucleusProperties,
@@ -166,4 +168,49 @@ export function importedSegmentationItems(
     }))
   }
   return items
+}
+
+export type ImportedRowFold = {
+  // What the list shows: every cell, plus any nucleus whose cell is gone.
+  rows: ImageAnnotation[]
+  // A cell row's nucleus (its first part): drawn inside the row's icon and
+  // measured under the cell in the details.
+  nucleusOfRow: ReadonlyMap<string, ImageAnnotation>
+  // Every folded nucleus part, to the cell row that stands for it, so a
+  // nucleus selected on the slide highlights and scrolls to its cell.
+  rowOf: ReadonlyMap<string, string>
+}
+
+// One list row per imported object rather than a cell row and a nucleus row
+// each: a cell and its nucleus are one thing to the user, and deleting a cell
+// already deletes its nucleus. Pairing uses the shared source feature index
+// (importedSegmentationPairKey). A cell split into parts keeps a row per
+// part, and its nucleus folds into the first one.
+export function foldImportedRows(
+  annotations: readonly ImageAnnotation[],
+): ImportedRowFold {
+  const cellRowByObject = new Map<string, string>()
+  for (const annotation of annotations) {
+    if (importedSegmentationKind(annotation.collectionId) !== 'cell') continue
+    const key = importedSegmentationPairKey(annotation)
+    if (key && !cellRowByObject.has(key)) cellRowByObject.set(key, annotation.id)
+  }
+  const rows: ImageAnnotation[] = []
+  const nucleusOfRow = new Map<string, ImageAnnotation>()
+  const rowOf = new Map<string, string>()
+  for (const annotation of annotations) {
+    if (importedSegmentationKind(annotation.collectionId) !== 'nucleus') {
+      rows.push(annotation)
+      continue
+    }
+    const key = importedSegmentationPairKey(annotation)
+    const cellRowId = key ? cellRowByObject.get(key) : undefined
+    if (!cellRowId) {
+      rows.push(annotation)
+      continue
+    }
+    rowOf.set(annotation.id, cellRowId)
+    if (!nucleusOfRow.has(cellRowId)) nucleusOfRow.set(cellRowId, annotation)
+  }
+  return { rows, nucleusOfRow, rowOf }
 }

@@ -28,6 +28,7 @@ export function SmartClickPopover(props: {
       <div className="minimal-fields">
         <SelectField
           label="Target"
+          wide
           autoFocus
           value={controller.mode}
           disabled={controller.busy}
@@ -42,6 +43,9 @@ export function SmartClickPopover(props: {
         </SelectField>
         <SelectField
           label="Channel"
+          // Full width: channel names are long, and a closed select cuts its
+          // value with no way to read the rest.
+          wide
           value={controller.channel}
           disabled={controller.busy || channels.length === 0}
           onChange={(event) =>
@@ -50,7 +54,7 @@ export function SmartClickPopover(props: {
         >
           {channels.map((channel) => (
             <option key={channel.index} value={channel.index}>
-              {channel.index + 1} · {channel.name}
+              {channel.index + 1} - {channel.name}
             </option>
           ))}
         </SelectField>

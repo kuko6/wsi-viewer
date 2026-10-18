@@ -49,7 +49,7 @@ function groupSummary(view: AnnotationGroupView): string {
     view.cellCount > 0 ? countLabel(view.cellCount, 'cell') : null,
     view.nucleusCount > 0 ? countLabel(view.nucleusCount, 'nucleus', 'nuclei') : null,
     view.hasClasses ? countLabel(classCount, 'class', 'classes') : null,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 // How one annotation group looks in this split (design system
@@ -399,7 +399,7 @@ export function AnnotationDisplaySettings(props: {
               ? 'Clear nuclei…'
               : imported
               ? 'Remove group…'
-              : `Delete all ${total.toLocaleString()}…`}
+              : `Delete all ${total.toLocaleString()}`}
           </span>
         </button>
       </footer>

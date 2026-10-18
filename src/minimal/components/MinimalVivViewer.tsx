@@ -35,9 +35,10 @@ import { hexToRgb, rgbToHex } from '../../lib/color'
 import { normalizeOrthoViewState } from '../../lib/orthoViewState'
 import { useMinimalAnnotationInteraction } from '../useMinimalAnnotationInteraction'
 import { useMinimalAnnotationLayers } from '../useMinimalAnnotationLayers'
-import type {
-  AnnotationGroupDisplay,
-  AnnotationStyleResolver,
+import {
+  GROUP_COLOR_HINT,
+  type AnnotationGroupDisplay,
+  type AnnotationStyleResolver,
 } from '../model/annotationDisplay'
 import { useMinimalWholeSlideSegmentationLayers } from '../useMinimalWholeSlideSegmentationLayers'
 import { ReadyColorPaletteExtension } from '../ReadyColorPaletteExtension'
@@ -404,6 +405,9 @@ export function MinimalVivViewer(props: {
         : null,
     [dimensions, interaction.selectedAnnotation, viewState],
   )
+  const selectedStyle = interaction.selectedAnnotation
+    ? props.annotationStyleResolver(interaction.selectedAnnotation)
+    : null
   const quickDeleteLabel = interaction.selectedAnnotation
     ? importedSegmentationKind(interaction.selectedAnnotation.collectionId)
       ? `Delete ${interaction.selectedAnnotation.name} and its paired region; Undo restores both`
@@ -488,7 +492,7 @@ export function MinimalVivViewer(props: {
         // @ts-expect-error VivViewer accepts useDevicePixels but omits it from its .d.ts
         useDevicePixels={false}
       />
-      {interaction.selectedAnnotation && quickActionPosition && (
+      {interaction.selectedAnnotation && quickActionPosition && selectedStyle && (
         <div
           className="minimal-annotation-quick-actions"
           style={quickActionPosition}
@@ -500,19 +504,19 @@ export function MinimalVivViewer(props: {
         >
           <label
             className="minimal-annotation-quick-color"
-            title={`Color for ${interaction.selectedAnnotation.name}`}
+            title={selectedStyle.ownColor
+              ? `Color for ${interaction.selectedAnnotation.name}`
+              : GROUP_COLOR_HINT}
           >
+            {/* The color it draws in, which its group may set. */}
             <span
               aria-hidden="true"
-              style={{
-                backgroundColor: rgbToHex(
-                  interaction.selectedAnnotation.color,
-                ),
-              }}
+              style={{ backgroundColor: rgbToHex(selectedStyle.color) }}
             />
             <input
               type="color"
-              value={rgbToHex(interaction.selectedAnnotation.color)}
+              disabled={!selectedStyle.ownColor}
+              value={rgbToHex(selectedStyle.color)}
               aria-label={`Color for ${interaction.selectedAnnotation.name}`}
               onChange={(event) =>
                 props.onSetAnnotationColor(

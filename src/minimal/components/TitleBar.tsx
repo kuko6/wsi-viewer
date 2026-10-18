@@ -55,7 +55,7 @@ export function TitleBar(props: {
   return (
     <header className={`minimal-titlebar${IS_MAC ? ' inset' : ''}`}>
       <div className="minimal-titlebar-main">
-        {IS_MAC && <span className="minimal-titlebar-title">WSI Viewer</span>}
+        {/* {IS_MAC && <span className="minimal-titlebar-title">WSI Viewer</span>} */}
         <nav className="minimal-titlebar-actions" aria-label="Layout">
           <TitleBarButton
             icon={IconLayoutColumns}

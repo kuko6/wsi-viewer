@@ -4,6 +4,7 @@ import type { DisplayTypeOption } from '../lib/displayTypeOptions'
 import type { MinimalDisplayType } from '../useMinimalChannels'
 import {
   IconCheck,
+  IconFileImport,
   IconFolderOpen,
   IconLayoutColumns,
   IconLayoutRows,
@@ -83,6 +84,9 @@ export function MinimalPaneOptions(props: {
   canClosePane: boolean
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
+  // GeoJSON annotations or a segmentation for this split's image; the
+  // annotation list's Import does the same.
+  importAnnotations?: { disabled: boolean; onImport: () => void } | null
   // The split's view-only pixel type; only the tab bar's split menu passes it.
   displayType?: {
     value: MinimalDisplayType
@@ -95,6 +99,7 @@ export function MinimalPaneOptions(props: {
   const contextMenu = props.variant === 'context'
   const classLegend = props.classLegend
   const displayType = props.displayType
+  const importAnnotations = props.importAnnotations
   const runAction = (action: () => void) => {
     props.onRequestClose()
     action()
@@ -112,7 +117,7 @@ export function MinimalPaneOptions(props: {
       <PaneOption
         contextMenu={contextMenu}
         icon={IconFolderOpen}
-        label="Open image"
+        label="Open image…"
         disabled={props.loading}
         onClick={() => runAction(props.actions.openImage)}
       />
@@ -123,6 +128,19 @@ export function MinimalPaneOptions(props: {
         disabled={!props.hasImage}
         onClick={() => runAction(props.actions.closeImage)}
       />
+      {importAnnotations && (
+        <>
+          <div className="minimal-menu-sep" role="separator" />
+          <PaneOption
+            contextMenu={contextMenu}
+            icon={IconFileImport}
+            label="Import segmentation…"
+            disabled={importAnnotations.disabled}
+            title="Import a segmentation or annotations from a GeoJSON file"
+            onClick={() => runAction(importAnnotations.onImport)}
+          />
+        </>
+      )}
       <div className="minimal-menu-sep" role="separator" />
       <PaneOption
         contextMenu={contextMenu}

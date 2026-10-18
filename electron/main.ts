@@ -475,6 +475,12 @@ function buildMenu() {
       isMac ? { role: "close" } : { role: "quit" },
     ],
   });
+  // macOS routes Cmd+A/C/V/X/Z in text fields through the Edit menu's items:
+  // without it, select all, copy and paste do nothing in the search fields
+  // and inputs. The renderer sees each key first, so the annotation undo and
+  // redo shortcuts (which call preventDefault outside text fields) still win
+  // on the slide.
+  template.push({ role: "editMenu" });
   template.push({
     label: "Pane",
     submenu: [

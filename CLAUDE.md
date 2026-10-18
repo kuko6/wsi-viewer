@@ -125,6 +125,8 @@ renderer state (is an image loaded? can panes link? is this pane the anchor?).
   this when adding fields (extend `minimalMenuStatesEqual`): effects re-run
   with fresh objects, and rebuilding the macOS menu every frame makes the
   menubar visibly blink.
+- Keep the standard Edit menu (`role: "editMenu"`): on macOS, Cmd+A/C/V/X/Z
+  in text fields only work through its items.
 - The preload allowlists (`electron/preload.ts`) list exactly the channels the
   renderer uses. Add a channel there and in main together; remove both when a
   feature goes away.
@@ -269,8 +271,12 @@ MinimalApp
   (`--split-*` CSS variables from `MinimalPaneLayout`) and sit 12px under its
   tab bar, as tall as their content up to 12px above its bottom; the
   annotation toolbar always sits at the bottom center of the whole split
-  area. Both overlay the image and must not resize the Viv stage or cause
-  tile refetches. The rail has no hide button.
+  area. The selected annotation's measurements are a separate card in the
+  focused split's bottom-left corner (`AnnotationMeasurementDetails`),
+  stacked above the class legend in `.minimal-stage-corner`, shown whenever
+  something is selected and closable per selection. All of these overlay the
+  image and must not resize the Viv stage or cause tile refetches. The rail
+  has no hide button.
 - Inspectors are sticky: ordinary clicks on the image do not close them, and
   switching active panes keeps the surface open while its contents update for
   the new pane. Closing the Annotations inspector deactivates annotation
@@ -335,6 +341,11 @@ MinimalApp
   chunked and editable nuclei match. Their visibility is that group's
   per-pane Hide, like any group: mirrors share the nuclei but can each hide
   them (the segmentation store's own `visible` flag is no longer read).
+- The list's search (`lib/annotationSearch.ts`, shown past 8 rows) matches
+  names case-insensitively across every group, class subgroup and the whole
+  image nuclei (chunked nuclei by the "Nucleus N" name their rows show). A
+  cell row also matches by its folded nucleus and is shown expanded. While
+  searching, matching groups show open without touching `groupOpen`.
 - Which groups are expanded in the list is also pane state in
   `useMinimalAnnotationDisplay` (`groupOpen`), because the list unmounts
   whenever the inspector closes or focus moves; only a new selection expands
@@ -499,7 +510,13 @@ polygon annotations** via `importedSegmentationItems`
 that keep the source properties (including `classification`), so class
 display, deletion of a cell with its nucleus, and re-export all work on the
 normal annotation document. Polygons with holes are rejected because the
-editor supports one exterior ring.
+editor supports one exterior ring. In the annotation list a cell and its
+nucleus are one row (`foldImportedRows`): the cell's row draws the nucleus
+inside its icon, and its chevron shows the nucleus as a nested row below.
+Which cell rows are expanded is pane state with the open groups
+(`cellRowOpenKey` in `groupOpen`); a nucleus selected on the slide expands
+its cell's row. This applies while the group shows both; showing only cells
+or only nuclei lists those, unnested.
 
 ### Memory/lifecycle management (`lib/imageLifecycle.ts`)
 
@@ -606,3 +623,6 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
 - `loader` / `viewState` are intentionally typed `any[]` / `any` (Viv exposes no
   stable public types for these); follow the existing pattern rather than
   inventing partial types.
+- **UI text never uses the middle dot (`·`).** Join facts with ` / `
+  ("Smart nuclei / DAPI", "2,383 cells / 3 classes") and a channel number and
+  its name with ` - ` ("1 - DAPI").

@@ -13,6 +13,10 @@ import type { MinimalWholeSlideSegmentationController } from "../useMinimalWhole
 import { wholeSlideInstancePoints, type WholeSlideSegmentationChunk } from "../model/wholeSlideSegmentationChunk";
 import { AnnotationRow, type AnnotationRowActions } from "./AnnotationRow";
 import { VirtualAnnotationList } from "./VirtualAnnotationList";
+import {
+  annotationNameMatches,
+  wholeSlideNucleusName,
+} from "../lib/annotationSearch";
 
 type WholeSlideListEntry =
   | {
@@ -50,6 +54,8 @@ export function WholeSlideAnnotationCollection(props: {
   onWholeSlideNucleiVisibleChange: (visible: boolean) => void;
   onRunAgain: () => void;
   controlsDisabled: boolean;
+  // The inspector's search (annotationSearchNeedle); empty lists everything.
+  searchNeedle: string;
 }) {
   const wholeSlideCollectionOpen = props.open;
   const { onOpenChange: setWholeSlideCollectionOpen } = props;
@@ -104,6 +110,22 @@ export function WholeSlideAnnotationCollection(props: {
     }
     return entries.sort((left, right) => left.ordinal - right.ordinal);
   }, [props.wholeSlideSegmentation.chunks, wholeSlideAnnotations]);
+  const { searchNeedle } = props;
+  const searching = searchNeedle.length > 0;
+  const listedEntries = useMemo(
+    () =>
+      searching
+        ? wholeSlideEntries.filter((entry) =>
+            annotationNameMatches(
+              entry.kind === "annotation"
+                ? entry.annotation.name
+                : wholeSlideNucleusName(entry.ordinal),
+              searchNeedle,
+            ),
+          )
+        : wholeSlideEntries,
+    [searchNeedle, searching, wholeSlideEntries],
+  );
   const selectWholeSlideAnnotation = (id: string) => {
     if (!props.wholeSlideNucleiVisible) props.onWholeSlideNucleiVisibleChange(true);
     props.rowActions.select(id);
@@ -115,6 +137,7 @@ export function WholeSlideAnnotationCollection(props: {
           key={entry.id}
           annotation={entry.annotation}
           displayColor={modelNucleusColor(props.view.display, entry.ordinal)}
+          colorEditable={false}
           selected={entry.id === props.selectedAnnotationId}
           actions={{ ...props.rowActions, select: selectWholeSlideAnnotation }}
         />
@@ -122,7 +145,7 @@ export function WholeSlideAnnotationCollection(props: {
     }
     const annotation: ImageAnnotation = {
       id: entry.id,
-      name: `Nucleus ${entry.ordinal + 1}`,
+      name: wholeSlideNucleusName(entry.ordinal),
       collectionId: WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
       tool: 'polygon',
       points: wholeSlideInstancePoints(entry.chunk, entry.instanceIndex) ?? [],
@@ -159,6 +182,7 @@ export function WholeSlideAnnotationCollection(props: {
         key={entry.id}
         annotation={annotation}
         displayColor={modelNucleusColor(props.view.display, entry.ordinal)}
+        colorEditable={false}
         selected={false}
         actions={actions}
       />
@@ -171,6 +195,9 @@ export function WholeSlideAnnotationCollection(props: {
 
   if (props.wholeSlideNucleusCount === 0 && !props.wholeSlideSegmentation.running) return null;
   const running = props.wholeSlideSegmentation.running;
+  if (searching && (running || listedEntries.length === 0)) return null;
+  // A search shows its matches without changing the stored expansion.
+  const listOpen = searching || wholeSlideCollectionOpen;
   return (
     <section
       className={`minimal-annotation-group minimal-whole-slide-collection${props.wholeSlideNucleiVisible ? "" : " hidden"}`}
@@ -179,11 +206,11 @@ export function WholeSlideAnnotationCollection(props: {
       <AnnotationGroup
         groupKey={WHOLE_SLIDE_NUCLEI_COLLECTION_ID}
         label={props.view.group.label}
-        count={props.wholeSlideNucleusCount}
+        count={searching ? listedEntries.length : props.wholeSlideNucleusCount}
         chips={props.chips}
         settingsOpen={props.settingsOpen}
         onOpenSettings={props.onOpenSettings}
-        open={wholeSlideCollectionOpen}
+        open={listOpen}
         onOpenChange={setWholeSlideCollectionOpen}
         visible={props.wholeSlideNucleiVisible}
         onVisibleChange={props.onWholeSlideNucleiVisibleChange}
@@ -238,10 +265,10 @@ export function WholeSlideAnnotationCollection(props: {
           </div>
         </div>
       )}
-      {wholeSlideCollectionOpen && !running && wholeSlideEntries.length > 0 && (
-        wholeSlideEntries.length > 100 ? (
+      {listOpen && !running && listedEntries.length > 0 && (
+        listedEntries.length > 100 ? (
           <VirtualAnnotationList
-            items={wholeSlideEntries}
+            items={listedEntries}
             selectedAnnotationId={props.selectedAnnotationId}
             getId={wholeSlideRowId}
             renderRow={renderWholeSlideRow}
@@ -249,11 +276,11 @@ export function WholeSlideAnnotationCollection(props: {
           />
         ) : (
           <ul className="minimal-annotation-list-rows">
-            {wholeSlideEntries.map(renderWholeSlideRow)}
+            {listedEntries.map(renderWholeSlideRow)}
           </ul>
         )
       )}
-      {wholeSlideCollectionOpen && !running && (
+      {wholeSlideCollectionOpen && !running && !searching && (
         <button
           type="button"
           className="minimal-class-more"

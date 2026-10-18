@@ -22,6 +22,7 @@ export function MinimalPaneContextMenu(props: {
   canClosePane: boolean
   classLegend: { visible: boolean; onToggle: () => void } | null
   displayType?: ComponentProps<typeof MinimalPaneOptions>['displayType']
+  importAnnotations?: ComponentProps<typeof MinimalPaneOptions>['importAnnotations']
   label?: string
   // The button that opened the menu: pressing it again toggles the menu
   // closed through its own click instead of reopening it here.
@@ -155,6 +156,7 @@ export function MinimalPaneContextMenu(props: {
         canClosePane={props.canClosePane}
         classLegend={props.classLegend}
         displayType={props.displayType}
+        importAnnotations={props.importAnnotations}
         onRequestClose={() => props.onClose()}
         actions={props.actions}
       />

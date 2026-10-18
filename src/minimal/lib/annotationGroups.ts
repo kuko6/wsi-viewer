@@ -73,7 +73,7 @@ export function groupDisplayAnnotations(
             key,
             label:
               `${provenance.mode === 'nucleus' ? 'Smart nuclei' : 'Smart clusters'}` +
-              ` · ${provenance.channelName}`,
+              ` / ${provenance.channelName}`,
             kind: 'smart',
             mode: provenance.mode,
             channelIndex: provenance.channelIndex,

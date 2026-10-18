@@ -29,7 +29,6 @@ import type {
   AnnotationGroupView,
 } from "../useMinimalAnnotationDisplay";
 import { AnnotationListPanel } from "./AnnotationListPanel";
-import type { ImageSession } from "../model/imageSession";
 import type { ScreenRect } from "../model/screenRect";
 import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
@@ -76,7 +75,6 @@ function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
 export function MinimalViewerChrome(props: {
   active: boolean;
   sessionId: string | null;
-  measurementSession: ImageSession | null;
   fileName: string | null;
   loading: boolean;
   channels: MinimalChannelControls;
@@ -286,8 +284,6 @@ export function MinimalViewerChrome(props: {
       >
         <AnnotationListPanel
           fileName={props.fileName}
-          measurementSession={props.measurementSession}
-          measurementPixelType={props.channels.sourcePixelType}
           annotations={props.annotations}
           groups={props.annotationGroups}
           wholeSlideGroup={props.wholeSlideGroup}
@@ -297,7 +293,6 @@ export function MinimalViewerChrome(props: {
           styleResolver={props.annotationStyleResolver}
           onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}
           channels={props.channels.channels}
-          channelsVisible={props.channels.channelsVisible}
           smartSegmentation={props.smartSegmentation}
           wholeSlideSegmentation={props.wholeSlideSegmentation}
           wholeSlideNucleusCount={props.wholeSlideNucleusCount}

@@ -26,7 +26,7 @@ function insertionIndex(event: DragEvent<HTMLElement>): number {
   return index < 0 ? tabs.length : index
 }
 
-// How long the pointer rests on a cut-off tab before its full name shows.
+// How long the pointer rests on a tab before its full name shows.
 const NAME_TOOLTIP_DELAY_MS = 350
 
 // The bar above one split (design system TabBar): one tab per image in the
@@ -58,30 +58,39 @@ export function TabBar(props: {
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
-  // The full name of a hovered tab whose name is cut off, placed under it.
+  // The hovered tab's full name, placed under it after a short rest. Shown
+  // for every tab, not only cut-off ones, so it is predictable.
   const [nameTooltip, setNameTooltip] = useState<{
+    paneId: string
     name: string
     left: number
     maxWidth: number
   } | null>(null)
   const tooltipTimerRef = useRef<number | null>(null)
+  // The tab the pending timer or the shown tooltip belongs to.
+  const tooltipTabRef = useRef<string | null>(null)
   const hideNameTooltip = () => {
     if (tooltipTimerRef.current !== null) {
       window.clearTimeout(tooltipTimerRef.current)
       tooltipTimerRef.current = null
     }
+    tooltipTabRef.current = null
     setNameTooltip(null)
   }
-  const scheduleNameTooltip = (tab: HTMLElement, name: string) => {
+  // Runs on enter and on every move: a click hides the tooltip, and
+  // switching tabs swaps which pane's bar is under a pointer that has not
+  // left, so a later move must start it again without a new mouseenter.
+  const scheduleNameTooltip = (tab: HTMLElement, paneId: string, name: string) => {
+    if (tooltipTabRef.current === paneId) return
     hideNameTooltip()
+    tooltipTabRef.current = paneId
     tooltipTimerRef.current = window.setTimeout(() => {
       tooltipTimerRef.current = null
-      const label = tab.querySelector<HTMLElement>('.name')
       const bar = barRef.current
-      if (!label || !bar || label.scrollWidth <= label.clientWidth) return
+      if (!bar || !tab.isConnected) return
       const barBounds = bar.getBoundingClientRect()
       const left = Math.max(0, tab.getBoundingClientRect().left - barBounds.left)
-      setNameTooltip({ name, left, maxWidth: barBounds.width - left })
+      setNameTooltip({ paneId, name, left, maxWidth: barBounds.width - left })
     }, NAME_TOOLTIP_DELAY_MS)
   }
   useEffect(
@@ -181,7 +190,10 @@ export function TabBar(props: {
               tabIndex={0}
               draggable
               onMouseEnter={(event) =>
-                scheduleNameTooltip(event.currentTarget, tab.name)
+                scheduleNameTooltip(event.currentTarget, tab.paneId, tab.name)
+              }
+              onMouseMove={(event) =>
+                scheduleNameTooltip(event.currentTarget, tab.paneId, tab.name)
               }
               onMouseLeave={hideNameTooltip}
               onMouseDown={hideNameTooltip}
@@ -247,7 +259,7 @@ export function TabBar(props: {
         type="button"
         className="minimal-icon-button minimal-tabbar-add"
         aria-label="Open images in this split"
-        title={withShortcut('Open images in new tabs', 'CmdOrCtrl+O')}
+        title={withShortcut('Open images in new tabs…', 'CmdOrCtrl+O')}
         onClick={props.onOpenImage}
       >
         <IconPlus aria-hidden="true" size={14} stroke={1.6} />

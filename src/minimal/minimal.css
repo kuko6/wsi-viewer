@@ -97,6 +97,8 @@
   --rail-width: 40px;
   --rail-button: 30px;
   --inspector-width: 288px;
+  /* Measurements card and class legend (.minimal-corner-card). */
+  --corner-card-width: 280px;
   --row-height: 26px;
   --toolbar-height: 36px;
   --toolbar-item: 28px;
@@ -127,8 +129,6 @@
   --menu-min-width: 180px;
   --error-max-width: 320px;
   --notice-max-width: 440px;
-  --legend-min-width: 160px;
-  --legend-max-width: 240px;
   --legend-max-height: 300px;
   --icon-button: 24px;
   --icon-button-sm: 20px;
@@ -1588,7 +1588,9 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   touch-action: none;
 }
 
-.minimal-channel-search {
+/* The Channels and Annotations inspectors' search fields. */
+.minimal-channel-search,
+.minimal-annotation-search {
   flex: none;
   padding: var(--space-8) var(--space-8) var(--space-4);
 }
@@ -1791,6 +1793,35 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   background: var(--surface-raised);
 }
 
+/* Imported cells: a chevron column to show the nucleus row under the cell.
+   The nucleus row leaves that column empty, so its icon sits under the
+   cell's icon. */
+.minimal-annotation-list-rows li.has-toggle {
+  grid-template-columns:
+    var(--control-sm) var(--icon-sm) minmax(0, 1fr) var(--icon-button-sm);
+  padding-left: var(--space-2);
+}
+
+.minimal-annotation-list-rows li.nested {
+  padding-left: calc(var(--space-2) + var(--control-sm) + var(--space-8));
+}
+
+.minimal-annotation-row-toggle {
+  display: grid;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.minimal-annotation-row-toggle:hover {
+  color: var(--text);
+}
+
 .minimal-annotation-list-rows li.selected {
   background: var(--accent-selected);
 }
@@ -1832,6 +1863,11 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+
+/* A folded nucleus inside its cell's icon: a finer line in its own color. */
+.minimal-annotation-swatch path.nucleus {
+  stroke-width: 1.25;
 }
 
 .minimal-annotation-name {
@@ -1887,51 +1923,164 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   background: var(--danger-fill);
 }
 
-/* Selected annotation details and channel statistics. */
-.minimal-annotation-selection-details {
-  max-height: 40vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+/* Selected annotation measurements: a card in the focused split's
+   bottom-left corner, stacked above the class legend (.minimal-stage-corner).
+   It floats over the slide and never resizes the Viv stage. */
+/* The cards in a split's bottom-left corner (measurements, class legend)
+   share one shape: the same width, header, close button and padding, so the
+   stack reads as one column. */
+.minimal-corner-card {
+  display: flex;
+  width: min(var(--corner-card-width), 100%);
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+  font: var(--type-label);
 }
 
-.minimal-annotation-selection-details .minimal-h3 + .minimal-caption {
-  margin-top: var(--space-2);
+.minimal-corner-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--line);
 }
 
-.minimal-annotation-selection-details .minimal-kv {
-  padding-top: var(--space-6);
+.minimal-corner-card-swatch {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  flex: none;
+  border-radius: var(--radius-full);
 }
 
-.minimal-channel-stats {
-  margin-top: var(--space-8);
+.minimal-corner-card-head .title {
+  min-width: 0;
+  flex: 1;
 }
 
-.minimal-channel-stats > .minimal-caption {
+.minimal-corner-card-head h2,
+.minimal-corner-card-head p {
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.minimal-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-8);
-  margin-top: var(--space-6);
+.minimal-corner-card-head h2 {
+  font: var(--type-body-strong);
 }
 
-.minimal-stats span {
-  display: block;
+.minimal-corner-card-head p {
   color: var(--text-muted);
   font: var(--type-caption);
 }
 
-.minimal-stats strong {
-  display: block;
-  margin-top: var(--space-4);
-  overflow: hidden;
-  font: var(--type-body-strong);
+.minimal-corner-card-body {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.minimal-measurements-body {
+  display: grid;
+  gap: var(--space-8);
   font-variant-numeric: tabular-nums;
+}
+
+.minimal-measurements-body .minimal-caption.error {
+  margin: 0;
+}
+
+/* Geometry as two columns of label and value pairs, one line each. */
+.minimal-measurements-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+}
+
+.minimal-measurements-grid div {
+  display: contents;
+}
+
+.minimal-measurements-grid dt {
+  color: var(--text-muted);
+}
+
+.minimal-measurements-grid dd {
+  margin: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The centroid takes a row of its own, its value across the rest of it. */
+.minimal-measurements-grid .wide dt {
+  grid-column: 1;
+}
+
+.minimal-measurements-grid .wide dd {
+  grid-column: 2 / -1;
+}
+
+.minimal-measurements-grid .axis {
+  color: var(--text-muted);
+}
+
+.minimal-measurements-grid .axis + .axis {
+  margin-left: var(--space-12);
+}
+
+.minimal-measurements-grid[aria-busy='true'] dd {
+  color: var(--text-muted);
+}
+
+/* One row per visible channel. Numbers always show in full; the channel
+   name takes the room left and truncates. */
+.minimal-measurements-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.minimal-measurements-table th,
+.minimal-measurements-table td {
+  padding: var(--space-2) 0 var(--space-2) var(--space-8);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.minimal-measurements-table thead th {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.minimal-measurements-table tbody tr:first-child > * {
+  padding-top: var(--space-4);
+}
+
+.minimal-measurements-table th:first-child {
+  width: 100%;
+  max-width: 0;
+  padding-left: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.minimal-measurements-table tbody th {
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 /* Long running work (whole image segmentation) and its setup. */
@@ -2273,58 +2422,33 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
 /* Class legend on the slide ---------------------------------------------- */
 
-.minimal-class-legend {
+/* The split's bottom-left corner: the measurements card above the class
+   legend, both as tall as their content and sharing the height between the
+   tab bar and the bottom (each scrolls inside past that). */
+.minimal-stage-corner {
   position: absolute;
   z-index: var(--z-chrome);
-  bottom: var(--space-16);
-  left: var(--space-16);
-  display: grid;
-  min-width: var(--legend-min-width);
-  max-width: min(var(--legend-max-width), calc(100% - var(--space-16) * 2));
-  max-height: min(50%, var(--legend-max-height));
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-4);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  color: var(--text);
-  background: var(--surface);
-  box-shadow: var(--shadow-notice);
-  font: var(--type-label);
-}
-
-/* Clear the bottom-centered annotation toolbar. */
-.minimal-class-legend.raised {
-  bottom: calc(var(--toolbar-height) + var(--space-12) + var(--space-16));
-}
-
-.minimal-class-legend header {
+  top: calc(var(--tabbar-height) + var(--space-12));
+  right: var(--space-12);
+  bottom: var(--space-12);
+  left: var(--space-12);
   display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-  margin-bottom: var(--space-2);
-  color: var(--text-secondary);
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: var(--space-8);
+  pointer-events: none;
 }
 
-.minimal-class-legend header span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.minimal-stage-corner > * {
+  pointer-events: auto;
 }
 
-.minimal-class-legend header .minimal-icon-button {
-  width: var(--icon-md);
-  height: var(--icon-md);
+.minimal-class-legend {
+  max-height: min(50%, var(--legend-max-height));
 }
 
 .minimal-class-legend ul {
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -2551,6 +2675,16 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
 .minimal-annotation-quick-actions button:hover {
   color: var(--danger);
+}
+
+/* A color set by the annotation's group only shows here (ownColor). */
+.minimal-annotation-quick-color:has(input:disabled):hover {
+  background: transparent;
+}
+
+.minimal-annotation-quick-color input:disabled,
+.minimal-annotation-swatch input:disabled {
+  cursor: default;
 }
 
 .minimal-annotation-quick-color span {

@@ -265,10 +265,18 @@ export function classColorFor(
 export type AnnotationRenderStyle = {
   // Base color for list previews and the selected outline.
   color: Rgb
+  // The color is the annotation's own stored one (its group draws "own"
+  // colors), so a per-annotation color picker changes what is drawn. Group
+  // colors (One color, By class, Per cell) are set in the group's settings.
+  ownColor: boolean
   line: Rgba
   fill: Rgba | null
   width: number
 }
+
+// Tooltip for a color shown but not editable per annotation (ownColor false).
+export const GROUP_COLOR_HINT =
+  "Colored by its group: change it in the group's display settings"
 
 export type AnnotationStyleResolver = (
   annotation: ImageAnnotation,
@@ -323,6 +331,7 @@ export function createAnnotationStyleResolver(
     const fill = fillAlpha(display)
     const style: AnnotationRenderStyle = {
       color,
+      ownColor: ordinal === null && display.colorBy === 'own',
       line: [color[0], color[1], color[2], lineAlpha(display)],
       fill: fill === null ? null : [color[0], color[1], color[2], fill],
       width: importedSegmentationKind(annotation.collectionId) === 'nucleus'

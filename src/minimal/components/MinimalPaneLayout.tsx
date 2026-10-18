@@ -62,7 +62,7 @@ function PaneDivider(props: {
   return (
     <div
       className={`minimal-pane-divider ${props.direction}`}
-      title="Drag to resize · double-click to reset pane sizes"
+      title="Drag to resize / double-click to reset pane sizes"
       onMouseDown={onMouseDown}
       onDoubleClick={props.onReset}
     />

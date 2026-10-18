@@ -6,7 +6,10 @@ import {
   groupDisplayAnnotations,
   type AnnotationDisplayGroup,
 } from './lib/annotationGroups'
-import { importedSegmentationKind } from './lib/importedSegmentationAnnotations'
+import {
+  foldImportedRows,
+  importedSegmentationKind,
+} from './lib/importedSegmentationAnnotations'
 import {
   annotationClassKey,
   annotationGroupKey,
@@ -29,9 +32,14 @@ export type AnnotationGroupView = {
   // What the settings UI shows as pressed; differs from `display.colorBy`
   // only for an imported group without classes (see `effectiveColorMode`).
   colorBy: AnnotationGroupColorMode
-  // The group's annotations after its Cells/Nuclei filter. Hidden classes stay
-  // listed (dimmed in their subgroup) so they can be shown again.
+  // The group's list rows after its Cells/Nuclei filter. Hidden classes stay
+  // listed (dimmed in their subgroup) so they can be shown again. With both
+  // shown, an imported cell's row stands for its nucleus too.
   listed: ImageAnnotation[]
+  // A row's folded nucleus, and each folded nucleus's row (see
+  // foldImportedRows). Empty unless an imported group shows both.
+  nucleusOfRow: ReadonlyMap<string, ImageAnnotation>
+  rowOf: ReadonlyMap<string, string>
   // Imported groups only; empty for hand drawn and Smart Click groups.
   classes: AnnotationClassSummary[]
   hasClasses: boolean
@@ -54,10 +62,21 @@ export type AnnotationDisplayActions = {
   resetClassColors: (groupKey: string) => void
 }
 
-type ClassSummaryCacheEntry = {
+type ImportedListCacheEntry = {
   all: ImageAnnotation[]
+  show: AnnotationGroupDisplay['show']
   listed: ImageAnnotation[]
+  nucleusOfRow: ReadonlyMap<string, ImageAnnotation>
+  rowOf: ReadonlyMap<string, string>
   classes: AnnotationClassSummary[]
+}
+
+const NO_FOLDED_NUCLEI: ReadonlyMap<string, ImageAnnotation> = new Map()
+const NO_ROWS: ReadonlyMap<string, string> = new Map()
+
+// groupOpen key for an imported cell row whose nucleus row is shown under it.
+export function cellRowOpenKey(cellId: string): string {
+  return `cell-row:${cellId}`
 }
 
 function sameItems<T>(left: readonly T[], right: readonly T[]) {
@@ -93,7 +112,7 @@ export function useMinimalAnnotationDisplay(args: {
   annotationsRef.current = annotations
   const selectedIdRef = useRef(selectedAnnotationId)
   selectedIdRef.current = selectedAnnotationId
-  const classCacheRef = useRef(new Map<string, ClassSummaryCacheEntry>())
+  const classCacheRef = useRef(new Map<string, ImportedListCacheEntry>())
 
   useEffect(() => {
     setSettings(new Map())
@@ -110,7 +129,7 @@ export function useMinimalAnnotationDisplay(args: {
 
   const groups = useMemo<AnnotationGroupView[]>(() => {
     const previousCache = classCacheRef.current
-    const nextCache = new Map<string, ClassSummaryCacheEntry>()
+    const nextCache = new Map<string, ImportedListCacheEntry>()
     const views = displayGroups.map((group) => {
       const display = groupDisplayFor(settings, group.key)
       let cellCount = 0
@@ -120,23 +139,46 @@ export function useMinimalAnnotationDisplay(args: {
         if (kind === 'cell') cellCount++
         else if (kind === 'nucleus') nucleusCount++
       }
-      const listed = group.kind === 'imported' && display.show !== 'both'
-        ? group.annotations.filter((annotation) =>
-            importedSegmentationKind(annotation.collectionId) === display.show,
-          )
-        : group.annotations
+      let listed = group.annotations
+      let nucleusOfRow = NO_FOLDED_NUCLEI
+      let rowOf = NO_ROWS
       let classes: AnnotationClassSummary[] = []
       if (group.kind === 'imported') {
         // Pointer-frame edits elsewhere in the document rebuild every group
-        // array; reuse the class enumeration while this group's members are
-        // unchanged so large imports do not re-bucket on each frame.
+        // array; reuse the rows and class enumeration while this group's
+        // members are unchanged so large imports do not re-bucket each frame.
         const cached = previousCache.get(group.key)
-        classes = cached &&
-          sameItems(cached.all, group.annotations) &&
-          sameItems(cached.listed, listed)
-          ? cached.classes
-          : summarizeAnnotationClasses(group.annotations, listed)
-        nextCache.set(group.key, { all: group.annotations, listed, classes })
+        let entry: ImportedListCacheEntry
+        if (
+          cached &&
+          cached.show === display.show &&
+          sameItems(cached.all, group.annotations)
+        ) {
+          entry = { ...cached, all: group.annotations }
+        } else {
+          const fold = display.show === 'both'
+            ? foldImportedRows(group.annotations)
+            : {
+                rows: group.annotations.filter((annotation) =>
+                  importedSegmentationKind(annotation.collectionId) === display.show,
+                ),
+                nucleusOfRow: NO_FOLDED_NUCLEI,
+                rowOf: NO_ROWS,
+              }
+          entry = {
+            all: group.annotations,
+            show: display.show,
+            listed: fold.rows,
+            nucleusOfRow: fold.nucleusOfRow,
+            rowOf: fold.rowOf,
+            classes: summarizeAnnotationClasses(group.annotations, fold.rows),
+          }
+        }
+        nextCache.set(group.key, entry)
+        listed = entry.listed
+        nucleusOfRow = entry.nucleusOfRow
+        rowOf = entry.rowOf
+        classes = entry.classes
       }
       const hasClasses = classes.some((entry) => entry.key !== UNCLASSIFIED_KEY)
       return {
@@ -144,6 +186,8 @@ export function useMinimalAnnotationDisplay(args: {
         display,
         colorBy: effectiveColorMode(display, hasClasses),
         listed,
+        nucleusOfRow,
+        rowOf,
         classes,
         hasClasses,
         cellCount,
@@ -174,6 +218,8 @@ export function useMinimalAnnotationDisplay(args: {
     display: modelDisplay,
     colorBy: modelDisplay.colorBy,
     listed: wholeSlideAnnotations,
+    nucleusOfRow: NO_FOLDED_NUCLEI,
+    rowOf: NO_ROWS,
     classes: [],
     hasClasses: false,
     cellCount: 0,
@@ -192,8 +238,9 @@ export function useMinimalAnnotationDisplay(args: {
   }, [])
 
   // A newly selected annotation (on the canvas, or in a mirror) expands its
-  // group and class subgroup so its row is in the list. Only on selection
-  // changes: reopening the inspector must not undo a collapse.
+  // group and class subgroup so its row is in the list, and for a folded
+  // nucleus its cell's row too. Only on selection changes: reopening the
+  // inspector must not undo a collapse.
   useEffect(() => {
     if (!selectedAnnotationId) return
     const selected = annotationsRef.current.find(
@@ -202,9 +249,12 @@ export function useMinimalAnnotationDisplay(args: {
     if (!selected) return
     const groupKey = annotationGroupKey(selected)
     const keys = [groupKey]
-    if (groupsRef.current.find((view) => view.group.key === groupKey)?.hasClasses) {
+    const view = groupsRef.current.find((entry) => entry.group.key === groupKey)
+    if (view?.hasClasses) {
       keys.push(classSubgroupKey(groupKey, annotationClassKey(selected)))
     }
+    const cellRowId = view?.rowOf.get(selected.id)
+    if (cellRowId) keys.push(cellRowOpenKey(cellRowId))
     setGroupOpenState((current) => {
       if (keys.every((key) => current.get(key) === true)) return current
       const next = new Map(current)

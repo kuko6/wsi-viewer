@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { IconX } from '@tabler/icons-react'
 import {
   quantifyAnnotation,
   type AnnotationQuantificationResult,
@@ -10,9 +11,10 @@ import type { MinimalChannel } from '../useMinimalChannels'
 
 type MeasurementRequest = Parameters<typeof quantifyAnnotation>[0]
 
-const PLACEHOLDER = '—'
+// An en dash: the placeholder for a value still being measured.
+const PLACEHOLDER = '–'
 
-// Locale separators and tabular figures; unknown values keep their row with
+// Locale separators and tabular figures; unknown values keep their cell with
 // a dash so the layout does not jump while measuring.
 function formatNumber(value: number | undefined, maximumFractionDigits: number) {
   return value !== undefined && Number.isFinite(value)
@@ -25,18 +27,27 @@ function unit(value: number | undefined, suffix: string, digits: number) {
   return text === PLACEHOLDER ? text : `${text} ${suffix}`
 }
 
+// The selected annotation's measurements, as a card floating in the focused
+// split's top-left corner (MinimalViewerChrome) rather than inside the
+// Annotations inspector, where they took the list's room. Values are read
+// from the session's raw pixels, never the pane's display-type wrapper.
 export function AnnotationMeasurementDetails({
   annotation,
+  color,
   session,
   channels,
   channelsVisible,
   pixelType,
+  onClose,
 }: {
   annotation: ImageAnnotation
+  // The color it draws in on the slide.
+  color: [number, number, number]
   session: ImageSession
   channels: MinimalChannel[]
   channelsVisible: boolean[]
   pixelType: string
+  onClose: () => void
 }) {
   const request = useMemo<MeasurementRequest>(() => {
     // Names stay indexed by source channel, even when only channels 2/5/etc.
@@ -90,71 +101,102 @@ export function AnnotationMeasurementDetails({
     ? String(sourceLabel)
     : null
   const geometry: Array<[string, string]> = [
-    ...(label !== null && label !== annotation.name
-      ? [['Label', label] as [string, string]]
-      : []),
     ['Area', unit(result?.geometry.area, 'px²', 1)],
     ['Perimeter', unit(result?.geometry.perimeter, 'px', 1)],
-    ['Pixels', formatNumber(result?.geometry.pixelCount, 0)],
-    [
-      'Centroid',
-      result?.centroid
-        ? `${formatNumber(result.centroid.x, 1)}, ${formatNumber(result.centroid.y, 1)}`
-        : PLACEHOLDER,
-    ],
   ]
+  // On a row of its own with labelled axes: "x, y" with thousands
+  // separators read as four numbers.
+  const centroid = result?.centroid
   const classification = annotation.sourceProperties?.classification?.name
+  const subtitle = [
+    classification ? formatClassificationName(classification) : null,
+    label !== null && label !== annotation.name ? `Label ${label}` : null,
+  ].filter(Boolean).join(' / ')
+  const channelRows = request.visibleChannels.map((index) => {
+    const stats = result?.channels.find((channel) => channel.channelIndex === index)
+    return {
+      index,
+      name: request.channelNames[index] ?? `Channel ${index + 1}`,
+      values: [stats?.min, stats?.max, stats?.mean, stats?.median],
+    }
+  })
 
   return (
     <section
-      className="minimal-tool-section minimal-annotation-selection-details"
-      aria-label={`${annotation.name} details`}
+      className="minimal-corner-card minimal-measurements"
+      aria-label={`Measurements of ${annotation.name}`}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
     >
-      <h3 className="minimal-h3" title={annotation.name}>{annotation.name}</h3>
-      {classification && (
-        <p className="minimal-caption">{formatClassificationName(classification)}</p>
-      )}
-      {current?.error
-        ? <p className="minimal-caption error" role="alert">{current.error}</p>
-        : !result && <p className="minimal-caption" role="status">Measuring…</p>}
-      <dl className="minimal-kv compact">
-        {geometry.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd title={value}>{value}</dd>
+      <header className="minimal-corner-card-head">
+        <span
+          className="minimal-corner-card-swatch"
+          aria-hidden="true"
+          style={{ background: `rgb(${color.join(' ')})` }}
+        />
+        <div className="title">
+          <h2 title={annotation.name}>{annotation.name}</h2>
+          {subtitle && <p title={subtitle}>{subtitle}</p>}
+        </div>
+        <button
+          type="button"
+          className="minimal-icon-button"
+          aria-label="Close measurements"
+          title="Close (opens again for the next selection)"
+          onClick={onClose}
+        >
+          <IconX aria-hidden="true" size={14} stroke={1.6} />
+        </button>
+      </header>
+      <div className="minimal-corner-card-body minimal-measurements-body">
+        {current?.error && (
+          <p className="minimal-caption error" role="alert">{current.error}</p>
+        )}
+        <dl className="minimal-measurements-grid" aria-busy={!result && !current?.error}>
+          {geometry.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd title={value}>{value}</dd>
+            </div>
+          ))}
+          <div className="wide">
+            <dt>Centroid</dt>
+            <dd>
+              {centroid ? (
+                <>
+                  <span className="axis">x</span> {formatNumber(centroid.x, 0)}
+                  <span className="axis">y</span> {formatNumber(centroid.y, 0)}
+                </>
+              ) : PLACEHOLDER}
+            </dd>
           </div>
-        ))}
-      </dl>
-      {request.visibleChannels.length > 0 && (
-        <>
-          <h3 className="minimal-h3 spaced">Channel statistics</h3>
-          {request.visibleChannels.map((index) => {
-            const stats = result?.channels.find(
-              (channel) => channel.channelIndex === index,
-            )
-            return (
-              <div key={index} className="minimal-channel-stats">
-                <p className="minimal-caption" title={request.channelNames[index]}>
-                  {request.channelNames[index]}
-                </p>
-                <div className="minimal-stats">
-                  {([
-                    ['Min', stats?.min],
-                    ['Max', stats?.max],
-                    ['Mean', stats?.mean],
-                    ['Median', stats?.median],
-                  ] as const).map(([name, value]) => (
-                    <div key={name}>
-                      <span>{name}</span>
-                      <strong>{formatNumber(value, 2)}</strong>
-                    </div>
+        </dl>
+        {channelRows.length > 0 && (
+          <table className="minimal-measurements-table">
+            <thead>
+              <tr>
+                <th scope="col">Channel</th>
+                <th scope="col">Min</th>
+                <th scope="col">Max</th>
+                <th scope="col">Mean</th>
+                <th scope="col">Median</th>
+              </tr>
+            </thead>
+            <tbody>
+              {channelRows.map((row) => (
+                <tr key={row.index}>
+                  <th scope="row" title={row.name}>{row.name}</th>
+                  {row.values.map((value, column) => (
+                    <td key={column}>{formatNumber(value, column < 2 ? 0 : 1)}</td>
                   ))}
-                </div>
-              </div>
-            )
-          })}
-        </>
-      )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </section>
   )
 }

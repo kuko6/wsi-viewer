@@ -128,7 +128,7 @@ export function ChannelPanel({
         <p className="file">{fileName ?? 'Image'}</p>
         <p className="sub">
           {controls.channels.length.toLocaleString()}{' '}
-          {controls.channels.length === 1 ? 'channel' : 'channels'} ·{' '}
+          {controls.channels.length === 1 ? 'channel' : 'channels'} /{' '}
           {visibleCount.toLocaleString()} visible
         </p>
       </header>
