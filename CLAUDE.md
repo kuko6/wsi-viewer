@@ -26,7 +26,8 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 ### Currently implemented
 
 - Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
-  visible panes (cap worth reconsidering eventually)
+  visible panes (cap worth reconsidering eventually); several images per
+  split as tabs, **8** open images in all
 - Channel selection incl. automatic intensity selection, an interactive sampled
   histogram editor, and reversible view-only type conversion; **max 10** active
   channels at once (Viv shader limit)
@@ -156,7 +157,7 @@ MinimalApp
      ├─ TitleBar (layout actions for the focused split)
      └─ MinimalPaneLayout (recursive split geometry + parked pane rendering)
          └─ MinimalPane (pane-local channels, annotations, file drop, chrome)
-             ├─ TabBar (the split's tab: drag handle, close, +, split menu)
+             ├─ TabBar (the split's tabs: switch, drag, close, +, split menu)
              ├─ MinimalVivViewer (persistent Viv/deck canvas + annotation layers)
              ├─ MinimalViewerChrome (focused split's rail buttons, inspector, toolbar)
              └─ MinimalPaneContextMenu (pane actions on right click and in the split menu)
@@ -166,19 +167,34 @@ MinimalApp
 
 - `MinimalWorkspace.tsx` owns the logical `LayoutNode`, active pane, view
   anchor, delta synchronization, and the one floating tool selection. It reuses
-  the pure transforms in `lib/paneLayout.ts` for split, resize, center-swap, and
-  edge docking. The split's tab (`TabBar`) is the pane drag handle; never make
-  the viewer canvas itself draggable because that would steal Viv pan gestures.
-  A split holds one image, so its tab bar has at most one tab; real
-  multi-image tabs would change the pane pool and session model.
-- The minimal workspace is capped at **four visible panes**. Multi-file open
-  uses the active/origin pane for the first file, creates right-hand panes for
-  accepted additional files, and explicitly releases native registrations for
-  files beyond capacity. Keep `commitLayout()` before `openSource()` for new
-  pane IDs: the pool rejects sources for panes not yet visible.
+  the pure transforms in `lib/paneLayout.ts` for split, resize, tabs, and
+  edge docking. Never make the viewer canvas draggable because that would
+  steal Viv pan gestures; tabs are the drag handles.
+- **Tabs are panes.** A layout leaf is one split: `tabs` lists its panes (one
+  image each) in order and `paneId` is the one in front. Background tabs stay
+  mounted, laid out hidden at their split's rect (`MinimalPaneLayout`), so
+  each keeps its own view, channels, display type, and annotation state, keeps
+  loading at the right size, and switching is only a layout change: no
+  session is released or reopened. "Visible" panes (`paneIdsInLayout`) are
+  the front tabs; "open" panes (`tabIdsInLayout`) include background tabs.
+  The pool accepts loads and closes for open panes but syncs and matches
+  views only between visible ones (a background tab keeps its view). Focus
+  and the view anchor belong to the split and follow its front tab
+  (`followFrontTab`). Closing a tab retires only that pane; closing a split's
+  last tab closes the split too, except the last split, which stays empty. A dragged tab
+  carries one pane: on a split's center it joins that split, on an edge it
+  makes a new split, on a tab bar it moves to that position. The Pane menu's
+  Show Next/Previous Tab (Ctrl+Tab, Ctrl+Shift+Tab) cycle the focused split.
+- The workspace is capped at **four visible splits** and **eight open panes**
+  (tabs plus empty splits): each pane keeps a WebGL context and Chromium drops
+  the oldest past 16. Opened and dropped images become tabs of the target
+  split (an empty split takes the first itself); sources beyond the cap have
+  their native registrations released before any loading begins. Keep
+  `commitLayout()` before `openSource()` for new pane IDs: the pool rejects
+  sources for panes not yet in a split.
 - `useMinimalPanePool.ts` owns physical pane runtimes and async generations.
   Closed panes are **parked offscreen, not unmounted**, then reused by later
-  splits. This intentionally bounds Deck/WebGL contexts by the concurrent-pane
+  splits and tabs. This intentionally bounds Deck/WebGL contexts by the concurrent-pane
   high-water mark and avoids repeatedly exercising the luma 9.2 canvas-observer
   teardown leak.
 - `ImageSessionRegistry` owns loader arrays and uses pane IDs as an owner set.
@@ -241,8 +257,11 @@ MinimalApp
 - The window is a fixed frame: a 35px `TitleBar` (on macOS the native title
   bar is hidden with `titleBarStyle: 'hiddenInset'` and the bar is the drag
   region), a tab bar per split, and a tool rail on the right. These never
-  change size at runtime. Slides are full bleed below them, with no pane
-  borders; the accent marker on the focused split's tab is the focus signal.
+  change size at runtime. Slides are full bleed below the title bar and
+  under the tab bars, which overlay the slide's top edge and stay translucent
+  until hovered, keyboard focused, menu-open or dragged (only colors change,
+  so revealing one never resizes the Viv stage). There are no pane borders;
+  the accent marker on the focused split's tab is the focus signal.
 - The rail strip is a workspace grid column; the active pane's
   `MinimalViewerChrome` portals the rail buttons over it, plus the one open
   inspector (Info, Pane, Channels, Annotations) and the annotation toolbar.

@@ -9,6 +9,7 @@ import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
 import {
   buildLayoutGeometry,
+  layoutLeaves,
   type LayoutDirection,
   type LayoutDivider,
   type LayoutNode,
@@ -20,7 +21,18 @@ import type {
   PanZoomViewState,
 } from '../model/viewport'
 import { MinimalPane } from './MinimalPane'
+import type { TabBarTab } from './TabBar'
 import type { MinimalViewerTool } from './MinimalViewerChrome'
+
+function describeTab(pane: MinimalPaneState): TabBarTab {
+  return {
+    paneId: pane.id,
+    name: pane.session?.fileName ?? pane.sourceName ?? 'Opening image…',
+    loading: pane.loading,
+    failed: !pane.session && !pane.loading && pane.error !== null,
+    empty: !pane.session && !pane.loading && pane.error === null,
+  }
+}
 
 function PaneDivider(props: {
   direction: LayoutDirection
@@ -84,6 +96,9 @@ export function MinimalPaneLayout(props: {
     targetId: string,
     zone: PaneDropZone,
   ) => void
+  onSelectTab: (paneId: string) => void
+  onCloseTab: (paneId: string) => void
+  onTabDrop: (sourceId: string, targetTabId: string, index: number) => void
   onDismissError: (paneId: string) => void
   registerViewportController: (
     paneId: string,
@@ -143,15 +158,34 @@ export function MinimalPaneLayout(props: {
     )
     return { paneRects, dividers }
   }, [containerSize, props.layout])
+  // Every split's tabs. A background tab is laid out at its split's rect but
+  // hidden, so it keeps loading and resizing at the right size and comes to
+  // the front without a refit.
+  const tabs = useMemo(() => {
+    const paneById = new Map(props.panes.map((pane) => [pane.id, pane]))
+    const frontByTab = new Map<string, string>()
+    const tabsByFront = new Map<string, TabBarTab[]>()
+    for (const leaf of layoutLeaves(props.layout)) {
+      tabsByFront.set(
+        leaf.paneId,
+        leaf.tabs.flatMap((id) => {
+          const pane = paneById.get(id)
+          return pane ? [describeTab(pane)] : []
+        }),
+      )
+      for (const id of leaf.tabs) frontByTab.set(id, leaf.paneId)
+    }
+    return { frontByTab, tabsByFront }
+  }, [props.layout, props.panes])
   const orderedPanes = useMemo(() => {
     const paneById = new Map(props.panes.map((pane) => [pane.id, pane]))
     const visible = Array.from(geometry.paneRects.keys())
       .map((paneId) => paneById.get(paneId))
       .filter((pane): pane is MinimalPaneState => pane !== undefined)
-    const parked = props.panes.filter(
+    const rest = props.panes.filter(
       (pane) => !geometry.paneRects.has(pane.id),
     )
-    return [...visible, ...parked]
+    return [...visible, ...rest]
   }, [geometry.paneRects, props.panes])
 
   return (
@@ -160,16 +194,21 @@ export function MinimalPaneLayout(props: {
       className={`minimal-app${geometry.paneRects.size > 1 ? ' multiple' : ''}`}
     >
       {orderedPanes.map((pane) => {
-        const rect = geometry.paneRects.get(pane.id)
+        const frontId = tabs.frontByTab.get(pane.id)
+        const front = frontId === pane.id
+        const background = frontId !== undefined && !front
+        const rect = frontId ? geometry.paneRects.get(frontId) : undefined
         const parked = !rect
+        const hidden = parked || background
         return (
           <div
             key={pane.id}
             className={[
               'minimal-pane-position',
               parked ? 'parked' : '',
+              background ? 'background' : '',
               pane.closing ? 'closing' : '',
-              !parked && pane.id === props.activePaneId ? 'active' : '',
+              !hidden && pane.id === props.activePaneId ? 'active' : '',
             ]
               .filter(Boolean)
               .join(' ')}
@@ -183,11 +222,18 @@ export function MinimalPaneLayout(props: {
                   }
                 : { left: -10000, top: -10000, width: 1, height: 1 }
             }
-            aria-hidden={parked || undefined}
+            aria-hidden={hidden || undefined}
+            inert={hidden || pane.closing || undefined}
           >
             <MinimalPane
               pane={pane}
-              active={!parked && pane.id === props.activePaneId}
+              tabs={tabs.tabsByFront.get(frontId ?? '') ?? []}
+              onSelectTab={props.onSelectTab}
+              onCloseTab={props.onCloseTab}
+              onTabDrop={(sourceId, index) =>
+                props.onTabDrop(sourceId, pane.id, index)
+              }
+              active={!hidden && pane.id === props.activePaneId}
               onActivate={() => props.onActivate(pane.id)}
               onOpenSources={(sources) =>
                 props.onOpenSources(pane.id, sources)
@@ -196,7 +242,7 @@ export function MinimalPaneLayout(props: {
               onOpenToolChange={props.onOpenToolChange}
               annotationListOpen={props.annotationListOpen}
               onAnnotationListOpenChange={props.onAnnotationListOpenChange}
-              screenRect={rect
+              screenRect={rect && !background
                 ? {
                     left: containerOrigin.left + rect.x,
                     top: containerOrigin.top + rect.y,

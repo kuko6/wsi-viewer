@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageSource } from '../../lib/loaders'
 import {
+  addTabs,
+  findLeafWithTab,
+  moveTabToEdge,
+  moveTabToSplit,
   paneIdsInLayout,
-  movePaneToEdge,
+  paneLeaf,
   removePaneFromLayout,
+  removeTab,
   replacePaneWithSplit,
   resetLayoutSizes,
   resizeLayoutSplit,
-  swapLayoutPanes,
+  selectTab,
+  tabIdsInLayout,
   type LayoutDirection,
   type LayoutNode,
 } from '../../lib/paneLayout'
@@ -24,10 +30,22 @@ import type { MinimalViewerTool } from './MinimalViewerChrome'
 import { TitleBar } from './TitleBar'
 
 const MAX_VISIBLE_PANES = 4
+// Every pane, front tab or not, keeps its own mounted Viv canvas and WebGL
+// context, and Chromium starts dropping the oldest contexts past 16. Parked
+// panes are reused before new ones are made, so capping the panes in the
+// layout (images in tabs plus empty splits) also caps the pool.
+const MAX_OPEN_PANES = 8
 const WORKSPACE_NOTICE_DURATION_MS = 3200
 
 export function MinimalWorkspace() {
   const layoutRef = useRef<LayoutNode | null>(null)
+  const isPaneOpen = useCallback(
+    (paneId: string) =>
+      layoutRef.current
+        ? tabIdsInLayout(layoutRef.current).includes(paneId)
+        : true,
+    [],
+  )
   const isPaneVisible = useCallback(
     (paneId: string) =>
       layoutRef.current
@@ -49,11 +67,10 @@ export function MinimalWorkspace() {
     registerViewportController,
     recordViewState,
     matchVisiblePanesViewTo,
-  } = useMinimalPanePool(isPaneVisible)
-  const [layout, setLayout] = useState<LayoutNode>(() => ({
-    type: 'pane',
-    paneId: panes[0].id,
-  }))
+  } = useMinimalPanePool(isPaneOpen, isPaneVisible)
+  const panesRef = useRef(panes)
+  panesRef.current = panes
+  const [layout, setLayout] = useState<LayoutNode>(() => paneLeaf(panes[0].id))
   if (!layoutRef.current) layoutRef.current = layout
   const [activePaneId, setActivePaneId] = useState(panes[0].id)
   const [openTool, setOpenTool] = useState<MinimalViewerTool>(null)
@@ -70,6 +87,8 @@ export function MinimalWorkspace() {
   const synchronizedRef = useRef(synchronized)
   synchronizedRef.current = synchronized
   const closingPaneIdsRef = useRef(new Set<string>())
+  // Tabs being closed one by one (closeTab), as opposed to whole splits.
+  const closingTabIdsRef = useRef(new Set<string>())
   // The title bar's Open image picker; it opens into the focused split.
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -104,6 +123,28 @@ export function MinimalWorkspace() {
     )
   }, [showWorkspaceNotice])
 
+  const showImageLimitNotice = useCallback(() => {
+    showWorkspaceNotice(
+      `The workspace holds up to ${MAX_OPEN_PANES} images. Close a tab to open another.`,
+    )
+  }, [showWorkspaceNotice])
+
+  // A new split needs room on screen and one more pane in the pool.
+  const canAddSplit = useCallback(
+    (layoutNode: LayoutNode) => {
+      if (paneIdsInLayout(layoutNode).length >= MAX_VISIBLE_PANES) {
+        showPaneLimitNotice()
+        return false
+      }
+      if (tabIdsInLayout(layoutNode).length >= MAX_OPEN_PANES) {
+        showImageLimitNotice()
+        return false
+      }
+      return true
+    },
+    [showImageLimitNotice, showPaneLimitNotice],
+  )
+
   const activatePane = useCallback(
     (paneId: string) => {
       if (!canUsePane(paneId)) return
@@ -118,14 +159,50 @@ export function MinimalWorkspace() {
     [canUsePane],
   )
 
+  // Focus and the view anchor belong to a split, so when another tab comes
+  // to its front they move to that tab.
+  const followFrontTab = useCallback(
+    (previous: string, next: string) => {
+      if (previous === next) return
+      setAnchorPaneId((anchor) => (anchor === previous ? next : anchor))
+      if (activePaneIdRef.current === previous) activatePane(next)
+    },
+    [activatePane],
+  )
+
+  const showTab = useCallback(
+    (paneId: string) => {
+      const current = layoutRef.current
+      const leaf = current ? findLeafWithTab(current, paneId) : null
+      if (!current || !leaf || !canUsePane(paneId)) return
+      if (leaf.paneId !== paneId) {
+        commitLayout(selectTab(current, paneId))
+        followFrontTab(leaf.paneId, paneId)
+      }
+      activatePane(paneId)
+    },
+    [activatePane, canUsePane, commitLayout, followFrontTab],
+  )
+
+  const cycleTab = useCallback(
+    (step: 1 | -1) => {
+      const current = layoutRef.current
+      const leaf = current
+        ? findLeafWithTab(current, activePaneIdRef.current)
+        : null
+      if (!leaf || leaf.tabs.length < 2) return
+      const index = leaf.tabs.indexOf(leaf.paneId)
+      const count = leaf.tabs.length
+      showTab(leaf.tabs[(index + step + count) % count])
+    },
+    [showTab],
+  )
+
   const splitPane = useCallback(
     (paneId: string, direction: LayoutDirection) => {
       const current = layoutRef.current
       if (!canUsePane(paneId) || !current) return
-      if (paneIdsInLayout(current).length >= MAX_VISIBLE_PANES) {
-        showPaneLimitNotice()
-        return
-      }
+      if (!canAddSplit(current)) return
       const newPaneId = provisionEmptyPane()
       commitLayout(
         replacePaneWithSplit(
@@ -140,10 +217,10 @@ export function MinimalWorkspace() {
     },
     [
       activatePane,
+      canAddSplit,
       canUsePane,
       commitLayout,
       provisionEmptyPane,
-      showPaneLimitNotice,
     ],
   )
 
@@ -151,10 +228,7 @@ export function MinimalWorkspace() {
     (paneId: string) => {
       const current = layoutRef.current
       if (!current || !canUsePane(paneId)) return
-      if (paneIdsInLayout(current).length >= MAX_VISIBLE_PANES) {
-        showPaneLimitNotice()
-        return
-      }
+      if (!canAddSplit(current)) return
       const newPaneId = mirrorPaneSession(paneId)
       if (!newPaneId) return
       commitLayout(
@@ -170,13 +244,16 @@ export function MinimalWorkspace() {
     },
     [
       activatePane,
+      canAddSplit,
       canUsePane,
       commitLayout,
       mirrorPaneSession,
-      showPaneLimitNotice,
     ],
   )
 
+  // Opened and dropped images become tabs of the split they target. An
+  // empty split takes the first image itself; every further image gets a
+  // pane of its own, and the first new one comes to the front.
   const openSources = useCallback(
     (originPaneId: string, sources: readonly ImageSource[]) => {
       if (sources.length === 0) return
@@ -194,43 +271,45 @@ export function MinimalWorkspace() {
       }
       if (activePaneIdRef.current === originPaneId) setOpenTool(null)
 
-      // The first source replaces the origin pane and does not consume an
-      // additional WebGL context. Every further source needs one new visible
-      // pane, so release native registrations beyond the bounded capacity
-      // before any image loading begins.
-      const additionalPaneCapacity = Math.max(
+      const origin = panesRef.current.find((pane) => pane.id === originPaneId)
+      const reuseOrigin = Boolean(
+        origin && !origin.session && !origin.loading && !origin.closing,
+      )
+      // Release native registrations beyond the bounded capacity before any
+      // image loading begins.
+      const capacity = Math.max(
         0,
-        MAX_VISIBLE_PANES - paneIdsInLayout(current).length,
+        MAX_OPEN_PANES -
+          tabIdsInLayout(current).length +
+          (reuseOrigin ? 1 : 0),
       )
-      const acceptedSourceCount = Math.min(
-        sources.length,
-        additionalPaneCapacity + 1,
-      )
-      const acceptedSources = sources.slice(0, acceptedSourceCount)
-      const excessSources = sources.slice(acceptedSourceCount)
+      const acceptedSources = sources.slice(0, capacity)
+      const excessSources = sources.slice(capacity)
       if (excessSources.length > 0) {
         discardSources(excessSources)
+        if (acceptedSources.length === 0) {
+          showImageLimitNotice()
+          return
+        }
         showWorkspaceNotice(
-          `Opening the first ${acceptedSources.length} of ${sources.length} images — the workspace is limited to ${MAX_VISIBLE_PANES} panes.`,
+          `Opening the first ${acceptedSources.length} of ${sources.length} images. The workspace holds up to ${MAX_OPEN_PANES}.`,
         )
       }
 
-      const newPaneIds = provisionEmptyPanes(acceptedSources.length - 1)
+      const newPaneIds = provisionEmptyPanes(
+        acceptedSources.length - (reuseOrigin ? 1 : 0),
+      )
+      const targetPaneIds = reuseOrigin
+        ? [originPaneId, ...newPaneIds]
+        : newPaneIds
+      const front = targetPaneIds[0]
       if (newPaneIds.length > 0) {
-        commitLayout(
-          replacePaneWithSplit(
-            current,
-            originPaneId,
-            newPaneIds,
-            'row',
-            crypto.randomUUID(),
-          ),
-        )
+        commitLayout(addTabs(current, originPaneId, newPaneIds, front))
+        followFrontTab(originPaneId, front)
       }
 
       // The layout is committed before these calls because openSource rejects
-      // and releases registrations for pane IDs that are not visible yet.
-      const targetPaneIds = [originPaneId, ...newPaneIds]
+      // and releases registrations for panes that are not in a split yet.
       acceptedSources.forEach((source, index) => {
         void openSource(targetPaneIds[index], source)
       })
@@ -239,55 +318,105 @@ export function MinimalWorkspace() {
       canUsePane,
       commitLayout,
       discardSources,
+      followFrontTab,
       openSource,
       provisionEmptyPanes,
+      showImageLimitNotice,
       showWorkspaceNotice,
     ],
   )
 
-  const movePane = useCallback(
+  // A dragged tab (one image) dropped on a split: its center adds the tab
+  // there, an edge makes a new split for it. A split's last tab takes the
+  // split with it.
+  const moveTab = useCallback(
     (sourceId: string, targetId: string, zone: PaneDropZone) => {
       const current = layoutRef.current
-      if (!current || sourceId === targetId) return
-      const visiblePaneIds = paneIdsInLayout(current)
+      if (!current) return
       // Drag data can outlive a concurrent close. Validate against the latest
-      // layout before moving, because movePaneToEdge removes the source before
-      // it looks up the target.
+      // layout before moving.
+      const sourceLeaf = findLeafWithTab(current, sourceId)
       if (
-        !visiblePaneIds.includes(sourceId) ||
-        !visiblePaneIds.includes(targetId) ||
+        !sourceLeaf ||
+        !paneIdsInLayout(current).includes(targetId) ||
         !canUsePane(sourceId) ||
         !canUsePane(targetId)
       ) {
         return
       }
-      const next =
-        zone === 'center'
-          ? swapLayoutPanes(current, sourceId, targetId)
-          : movePaneToEdge(
-              current,
-              sourceId,
-              targetId,
-              zone,
-              crypto.randomUUID(),
-            )
+      const ownSplit = sourceLeaf.tabs.includes(targetId)
+      let next: LayoutNode
+      if (zone === 'center') {
+        if (ownSplit) return
+        next = moveTabToSplit(current, sourceId, targetId)
+      } else {
+        // Moving adds no pane, only a split on screen when tabs stay behind.
+        if (
+          sourceLeaf.tabs.length > 1 &&
+          paneIdsInLayout(current).length >= MAX_VISIBLE_PANES
+        ) {
+          showPaneLimitNotice()
+          return
+        }
+        next = moveTabToEdge(
+          current,
+          sourceId,
+          targetId,
+          zone,
+          crypto.randomUUID(),
+        )
+      }
+      if (next === current) return
       commitLayout(next)
+      // Joining a split brings the tab to its front.
+      if (zone === 'center') followFrontTab(targetId, sourceId)
       activatePane(sourceId)
     },
-    [activatePane, canUsePane, commitLayout],
+    [
+      activatePane,
+      canUsePane,
+      commitLayout,
+      followFrontTab,
+      showPaneLimitNotice,
+    ],
   )
 
+  // A tab dropped on a tab bar: reorder within a split or join another one
+  // at that position.
+  const moveTabToIndex = useCallback(
+    (sourceId: string, targetTabId: string, index: number) => {
+      const current = layoutRef.current
+      if (!current) return
+      const targetLeaf = findLeafWithTab(current, targetTabId)
+      if (
+        !targetLeaf ||
+        !findLeafWithTab(current, sourceId) ||
+        !canUsePane(sourceId) ||
+        !canUsePane(targetTabId)
+      ) {
+        return
+      }
+      commitLayout(moveTabToSplit(current, sourceId, targetTabId, index))
+      followFrontTab(targetLeaf.paneId, sourceId)
+      activatePane(sourceId)
+    },
+    [activatePane, canUsePane, commitLayout, followFrontTab],
+  )
+
+  // Closes every tab of the split whose front tab is paneId.
   const closePane = useCallback(
     async (paneId: string) => {
       if (!layoutRef.current || !canUsePane(paneId)) return
+      const leaf = findLeafWithTab(layoutRef.current, paneId)
+      if (!leaf) return
       const closingPaneIds = closingPaneIdsRef.current
       const visiblePaneIds = paneIdsInLayout(layoutRef.current)
       if (visiblePaneIds.length - closingPaneIds.size <= 1) return
-      closingPaneIds.add(paneId)
+      closingPaneIds.add(leaf.paneId)
 
       try {
-        if (activePaneIdRef.current === paneId) {
-          const paneIndex = visiblePaneIds.indexOf(paneId)
+        if (activePaneIdRef.current === leaf.paneId) {
+          const paneIndex = visiblePaneIds.indexOf(leaf.paneId)
           const fallback =
             visiblePaneIds
               .slice(paneIndex + 1)
@@ -299,26 +428,78 @@ export function MinimalWorkspace() {
           if (fallback) activatePane(fallback)
         }
 
-        if (!(await closePaneRuntime(paneId)) || !layoutRef.current) return
-        // The pool has already retired the session and reset the runtime.
-        // removePaneFromLayout can only return null if the pane vanished from
-        // the layout concurrently, in which case there is nothing left to do.
-        const nextLayout = removePaneFromLayout(layoutRef.current, paneId)
+        const closed = await Promise.all(leaf.tabs.map(closePaneRuntime))
+        if (!closed[leaf.tabs.indexOf(leaf.paneId)] || !layoutRef.current) {
+          return
+        }
+        // The pool has already retired the sessions and reset the runtimes.
+        // removePaneFromLayout can only return null if the split vanished
+        // from the layout concurrently, in which case there is nothing left
+        // to do.
+        const nextLayout = removePaneFromLayout(layoutRef.current, leaf.paneId)
         if (!nextLayout) return
         commitLayout(resetLayoutSizes(nextLayout))
       } finally {
-        closingPaneIds.delete(paneId)
+        closingPaneIds.delete(leaf.paneId)
       }
     },
     [activatePane, canUsePane, closePaneRuntime, commitLayout],
   )
 
-  const closePaneImage = useCallback(
+  // Closes one tab. A split's last tab takes the split with it, unless it is
+  // the only split left, which stays as the empty workspace. Otherwise a
+  // neighbor comes to the front at once and the tab retires out of sight
+  // (the pool's two-phase blank-then-release).
+  const closeTab = useCallback(
     async (paneId: string) => {
-      if (activePaneIdRef.current === paneId) setOpenTool(null)
-      await closeImage(paneId)
+      const current = layoutRef.current
+      const leaf = current ? findLeafWithTab(current, paneId) : null
+      if (!current || !leaf || !canUsePane(paneId)) return
+      const closingTabIds = closingTabIdsRef.current
+      const remaining = leaf.tabs.filter(
+        (id) => id !== paneId && !closingTabIds.has(id),
+      )
+      if (remaining.length === 0) {
+        const otherSplits =
+          paneIdsInLayout(current).length - closingPaneIdsRef.current.size
+        if (otherSplits > 1) {
+          await closePane(leaf.paneId)
+          return
+        }
+        if (activePaneIdRef.current === paneId) setOpenTool(null)
+        await closeImage(paneId)
+        return
+      }
+      closingTabIds.add(paneId)
+      try {
+        if (leaf.paneId === paneId) {
+          const index = leaf.tabs.indexOf(paneId)
+          const next =
+            leaf.tabs.slice(index + 1).find((id) => remaining.includes(id)) ??
+            remaining[remaining.length - 1]
+          commitLayout(selectTab(current, next))
+          followFrontTab(paneId, next)
+        }
+        if (!(await closePaneRuntime(paneId)) || !layoutRef.current) return
+        // If the other tabs closed meanwhile this one stays as the split's
+        // empty pane rather than taking the split away.
+        const leafNow = findLeafWithTab(layoutRef.current, paneId)
+        if (leafNow && leafNow.tabs.length > 1) {
+          const nextLayout = removeTab(layoutRef.current, paneId)
+          if (nextLayout) commitLayout(nextLayout)
+        }
+      } finally {
+        closingTabIds.delete(paneId)
+      }
     },
-    [closeImage],
+    [
+      canUsePane,
+      closeImage,
+      closePane,
+      closePaneRuntime,
+      commitLayout,
+      followFrontTab,
+    ],
   )
 
   useEffect(() => {
@@ -327,8 +508,10 @@ export function MinimalWorkspace() {
         openSources(activePaneIdRef.current, sources)
       },
       closeImage: () => {
-        void closePaneImage(activePaneIdRef.current)
+        void closeTab(activePaneIdRef.current)
       },
+      nextTab: () => cycleTab(1),
+      previousTab: () => cycleTab(-1),
       splitRight: () => splitPane(activePaneIdRef.current, 'row'),
       splitBelow: () => splitPane(activePaneIdRef.current, 'column'),
       mirror: () => mirrorPane(activePaneIdRef.current),
@@ -339,8 +522,9 @@ export function MinimalWorkspace() {
     })
   }, [
     anchorPaneId,
-    closePaneImage,
+    closeTab,
     closePane,
+    cycleTab,
     matchVisiblePanesViewTo,
     mirrorPane,
     openSources,
@@ -365,10 +549,17 @@ export function MinimalWorkspace() {
       pane && !pane.closing && (pane.session != null || pane.loading),
     )
   }).length
+  const activeTabCount = useMemo(
+    () => findLeafWithTab(layout, activePaneId)?.tabs.length ?? 0,
+    [activePaneId, layout],
+  )
+  const activeHasError = activePane?.error != null
   useEffect(() => {
     const hasImage = activePane?.session != null && !activePane.closing
     reportMinimalMenuState({
       hasImage,
+      canCloseTab: hasImage || activeTabCount > 1 || activeHasError,
+      canSwitchTabs: activeTabCount > 1,
       canMirror: hasImage,
       canClosePane: availablePaneCount > 1,
       canLink,
@@ -379,6 +570,8 @@ export function MinimalWorkspace() {
     activePane?.closing,
     activePane?.session,
     activePane?.id,
+    activeHasError,
+    activeTabCount,
     anchorPaneId,
     availablePaneCount,
     canLink,
@@ -490,7 +683,7 @@ export function MinimalWorkspace() {
         canLink={canLink}
         synchronized={synchronized}
         paneActionCallbacks={{
-          closeImage: (paneId) => void closePaneImage(paneId),
+          closeImage: (paneId) => void closeTab(paneId),
           splitPane,
           mirrorPane,
           setAnchor: setSynchronizationAnchor,
@@ -499,7 +692,10 @@ export function MinimalWorkspace() {
             setSynchronized((current) => !current),
           closePane: (paneId) => void closePane(paneId),
         }}
-        onPaneDrop={movePane}
+        onPaneDrop={moveTab}
+        onSelectTab={showTab}
+        onCloseTab={(paneId) => void closeTab(paneId)}
+        onTabDrop={moveTabToIndex}
         onDismissError={dismissError}
         registerViewportController={registerViewportController}
         onViewStateChange={handleViewStateChange}

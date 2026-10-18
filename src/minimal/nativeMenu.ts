@@ -3,6 +3,8 @@ import type { LocalResourceRegistration } from '../lib/localResources'
 type MinimalMenuHandlers = {
   openImages: (sources: LocalResourceRegistration[]) => void
   closeImage: () => void
+  nextTab: () => void
+  previousTab: () => void
   splitRight: () => void
   splitBelow: () => void
   mirror: () => void
@@ -14,6 +16,8 @@ type MinimalMenuHandlers = {
 
 export type MinimalMenuState = {
   hasImage: boolean
+  canCloseTab: boolean
+  canSwitchTabs: boolean
   canMirror: boolean
   canClosePane: boolean
   canLink: boolean
@@ -29,6 +33,8 @@ function minimalMenuStatesEqual(
 ): boolean {
   return (
     a.hasImage === b.hasImage &&
+    a.canCloseTab === b.canCloseTab &&
+    a.canSwitchTabs === b.canSwitchTabs &&
     a.canMirror === b.canMirror &&
     a.canClosePane === b.canClosePane &&
     a.canLink === b.canLink &&
@@ -41,6 +47,8 @@ const MENU_EVENTS = [
   'menu:open-image',
   'menu:open-images',
   'menu:close-image',
+  'menu:next-tab',
+  'menu:previous-tab',
   'menu:split-right',
   'menu:split-below',
   'menu:mirror',
@@ -59,6 +67,8 @@ const MENU_EVENT_HANDLERS: Record<
   'menu:open-images': (h, sources) =>
     h.openImages(sources as LocalResourceRegistration[]),
   'menu:close-image': (h) => h.closeImage(),
+  'menu:next-tab': (h) => h.nextTab(),
+  'menu:previous-tab': (h) => h.previousTab(),
   'menu:split-right': (h) => h.splitRight(),
   'menu:split-below': (h) => h.splitBelow(),
   'menu:mirror': (h) => h.mirror(),

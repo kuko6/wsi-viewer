@@ -89,7 +89,11 @@
   /* VS Code's title bar height: room around the traffic lights. */
   --titlebar-height: 35px;
   --tabbar-height: 28px;
+  /* How much of --surface the tab bar keeps while it is not in use. */
+  --tabbar-rest-opacity: 60%;
   --tab-max-width: 200px;
+  /* Past this the tabs scroll sideways instead of shrinking further. */
+  --tab-min-width: 140px;
   --rail-width: 40px;
   --rail-button: 30px;
   --inspector-width: 288px;
@@ -284,13 +288,20 @@ button:disabled {
   overflow: hidden;
 }
 
+/* A background tab sits at its split's rect, hidden (MinimalPaneLayout).
+   Descendants can turn `visibility` back on (a tab's close button does), so
+   opacity hides them for good; the element is also `inert`, which no
+   descendant can undo, so nothing in it takes clicks or focus. */
 .minimal-pane-position.parked,
+.minimal-pane-position.background,
 .minimal-pane-position.closing {
   visibility: hidden;
+  opacity: 0;
   pointer-events: none;
 }
 
 .minimal-pane {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -354,32 +365,113 @@ button:disabled {
 
 /* Tab bar (one per split) ----------------------------------------------- */
 
+/* The bar floats over the top of the slide, which runs full bleed under it,
+   and is see-through until it is used: hovered, keyboard focused, its split menu open
+   or its tab dragged. Only colors change, never its size or the stage's, so
+   revealing it does not resize the Viv canvas or refetch tiles. At rest it
+   is a translucent tint of its surface (no blur), dark enough to keep its
+   text readable on bright slides. */
 .minimal-tabbar {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 0;
+  right: 0;
+  left: 0;
   display: flex;
   height: var(--tabbar-height);
-  flex: none;
   align-items: stretch;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--surface) var(--tabbar-rest-opacity), transparent);
+  transition:
+    background-color var(--motion-hover),
+    border-color var(--motion-hover);
+}
+
+.minimal-tabbar:hover,
+.minimal-tabbar:has(:focus-visible),
+.minimal-tabbar.is-revealed {
+  border-bottom-color: var(--line);
   background: var(--surface);
+}
+
+/* The tabs scroll sideways (wheel or trackpad, no scrollbar) once they
+   reach their minimum width; + and the split menu stay put beside them. */
+.minimal-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.minimal-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .minimal-tab {
   position: relative;
   display: flex;
   width: var(--tab-max-width);
-  min-width: 0;
+  min-width: var(--tab-min-width);
   flex: 0 1 auto;
   align-items: center;
   gap: var(--space-8);
   padding: 0 var(--space-6) 0 var(--space-12);
   color: var(--text-secondary);
   font: var(--type-label);
-  cursor: grab;
+  cursor: default;
   user-select: none;
+  transition: color var(--motion-hover);
 }
 
-.minimal-tab:active {
-  cursor: grabbing;
+.minimal-tab:hover {
+  color: var(--text);
+}
+
+.minimal-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.minimal-tab.is-failed .name {
+  color: var(--danger-text);
+}
+
+/* A cut-off tab's full name, under the tab after a short hover. It wraps
+   rather than leaving the split. */
+.minimal-tab-tooltip {
+  position: absolute;
+  z-index: var(--z-popover);
+  top: calc(100% + var(--space-4));
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Where a dragged tab would land in this bar. */
+.minimal-tab.drop-before::after,
+.minimal-tab.drop-after::after {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: var(--space-2);
+  background: var(--accent);
+  content: '';
+}
+
+.minimal-tab.drop-before::after {
+  left: 0;
+}
+
+.minimal-tab.drop-after::after {
+  right: 0;
 }
 
 .minimal-tab .name {
@@ -392,6 +484,12 @@ button:disabled {
 
 .minimal-tab.is-active {
   color: var(--text);
+  transition: background-color var(--motion-hover);
+}
+
+.minimal-tabbar:hover .minimal-tab.is-active,
+.minimal-tabbar:has(:focus-visible) .minimal-tab.is-active,
+.minimal-tabbar.is-revealed .minimal-tab.is-active {
   background: var(--surface-raised);
 }
 

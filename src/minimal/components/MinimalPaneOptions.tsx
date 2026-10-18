@@ -196,25 +196,26 @@ export function MinimalPaneOptions(props: {
       )}
       {displayType && (
         <>
-          <div className="minimal-menu-sep" role="separator" />
-          <div className="minimal-menu-heading" role="presentation">
-            Display as
-          </div>
-          {displayType.options.map((option) => (
-            <PaneOption
-              key={option.value}
-              contextMenu={contextMenu}
-              icon={option.value === displayType.value ? IconCheck : IconBlank}
-              label={option.label}
-              radio
-              active={option.value === displayType.value}
-              checked={option.value === displayType.value}
-              title="View only: measurements and segmentation keep the source values"
-              onClick={() =>
-                runAction(() => displayType.onChange(option.value))
-              }
-            />
-          ))}
+          {/* NOTE: keep commented for now, up to reconsideration */}
+          {/* <div className="minimal-menu-sep" role="separator" /> */}
+          {/* <div className="minimal-menu-heading" role="presentation"> */}
+          {/*   Display as */}
+          {/* </div> */}
+          {/* {displayType.options.map((option) => ( */}
+          {/*   <PaneOption */}
+          {/*     key={option.value} */}
+          {/*     contextMenu={contextMenu} */}
+          {/*     icon={option.value === displayType.value ? IconCheck : IconBlank} */}
+          {/*     label={option.label} */}
+          {/*     radio */}
+          {/*     active={option.value === displayType.value} */}
+          {/*     checked={option.value === displayType.value} */}
+          {/*     title="View only: measurements and segmentation keep the source values" */}
+          {/*     onClick={() => */}
+          {/*       runAction(() => displayType.onChange(option.value)) */}
+          {/*     } */}
+          {/*   /> */}
+          {/* ))} */}
         </>
       )}
       <div className="minimal-menu-sep" role="separator" />

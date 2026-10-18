@@ -1,78 +1,253 @@
-import type { DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { IconDots, IconPlus, IconTarget, IconX } from '@tabler/icons-react'
 import { withShortcut } from '../lib/platform'
+import { draggedTabId, isTabDrag } from '../useMinimalPaneDragAndDrop'
 
-// The bar above one split (design system TabBar). A split shows one image
-// today, so it holds at most one tab; the tab is the split's drag handle
-// (the slide itself never is, that would steal Viv's pan gesture). The
-// accent marker on the focused split's tab is the only "which split is
-// active" signal: splits have no borders.
-export function TabBar(props: {
-  fileName: string | null
+export type TabBarTab = {
+  paneId: string
+  name: string
   loading: boolean
+  // The image could not be opened; the pane shows why.
+  failed: boolean
+  // No image and nothing happening: an empty split's own pane.
+  empty: boolean
+}
+
+// Where a dragged tab would land: before the tab whose middle is right of
+// the pointer, or at the end.
+function insertionIndex(event: DragEvent<HTMLElement>): number {
+  const tabs = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'),
+  )
+  const index = tabs.findIndex((tab) => {
+    const bounds = tab.getBoundingClientRect()
+    return event.clientX < bounds.left + bounds.width / 2
+  })
+  return index < 0 ? tabs.length : index
+}
+
+// How long the pointer rests on a cut-off tab before its full name shows.
+const NAME_TOOLTIP_DELAY_MS = 350
+
+// The bar above one split (design system TabBar): one tab per image in the
+// split, the front one active. A tab is its image's drag handle (the slide
+// itself never is, that would steal Viv's pan gesture): dropped on a tab bar
+// it moves there, on a split it joins it or makes a new split. The accent
+// marker on the focused split's front tab is the only "which split is
+// active" signal: splits have no borders. The bar overlays the slide and is
+// translucent until it is used (see .minimal-tabbar in minimal.css).
+export function TabBar(props: {
+  tabs: readonly TabBarTab[]
+  activeTabId: string
   focused: boolean
-  // Shown only while there is something to match against.
+  // Shown on the front tab only while there is something to match against.
   anchor: boolean
-  dragging: boolean
+  draggingTabId: string | null
   menuOpen: boolean
-  onTabDragStart: (event: DragEvent) => void
+  onSelectTab: (paneId: string) => void
+  onCloseTab: (paneId: string) => void
+  onTabDragStart: (event: DragEvent, paneId: string) => void
   onTabDragEnd: () => void
-  onCloseImage: () => void
+  // A tab dropped on this bar, to go before the tab at `index`.
+  onTabDrop: (sourceId: string, index: number) => void
+  // A tab drag is over the bar: the split's own drop preview steps aside.
+  onTabsDragOver: () => void
   onOpenImage: () => void
   onOpenMenu: (anchor: HTMLElement) => void
 }) {
-  const hasTab = props.fileName !== null || props.loading
-  const name = props.fileName ?? 'Opening image…'
+  const [dropIndex, setDropIndex] = useState<number | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  // The full name of a hovered tab whose name is cut off, placed under it.
+  const [nameTooltip, setNameTooltip] = useState<{
+    name: string
+    left: number
+    maxWidth: number
+  } | null>(null)
+  const tooltipTimerRef = useRef<number | null>(null)
+  const hideNameTooltip = () => {
+    if (tooltipTimerRef.current !== null) {
+      window.clearTimeout(tooltipTimerRef.current)
+      tooltipTimerRef.current = null
+    }
+    setNameTooltip(null)
+  }
+  const scheduleNameTooltip = (tab: HTMLElement, name: string) => {
+    hideNameTooltip()
+    tooltipTimerRef.current = window.setTimeout(() => {
+      tooltipTimerRef.current = null
+      const label = tab.querySelector<HTMLElement>('.name')
+      const bar = barRef.current
+      if (!label || !bar || label.scrollWidth <= label.clientWidth) return
+      const barBounds = bar.getBoundingClientRect()
+      const left = Math.max(0, tab.getBoundingClientRect().left - barBounds.left)
+      setNameTooltip({ name, left, maxWidth: barBounds.width - left })
+    }, NAME_TOOLTIP_DELAY_MS)
+  }
+  useEffect(
+    () => () => {
+      if (tooltipTimerRef.current !== null) {
+        window.clearTimeout(tooltipTimerRef.current)
+      }
+    },
+    [],
+  )
+  // An empty split shows no tab until something is opened in it.
+  const tabs =
+    props.tabs.length > 1 ? props.tabs : props.tabs.filter((tab) => !tab.empty)
+
+  // Keep the front tab in view when it changes or tabs come and go. Only the
+  // list scrolls (scrollIntoView could also shift the clipped pane).
+  useEffect(() => {
+    const list = listRef.current
+    const tab = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !tab) return
+    const left = tab.offsetLeft - list.offsetLeft
+    const right = left + tab.offsetWidth
+    if (left < list.scrollLeft) list.scrollLeft = left
+    else if (right > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = right - list.clientWidth
+    }
+  }, [props.activeTabId, tabs.length])
   return (
     <div
-      className={`minimal-tabbar${props.focused ? ' is-focused' : ''}`}
-      role="tablist"
-      aria-label="Images in this split"
+      ref={barRef}
+      className={[
+        'minimal-tabbar',
+        props.focused ? 'is-focused' : '',
+        // Kept opaque while it is in use without the pointer over it.
+        props.menuOpen || props.draggingTabId !== null || dropIndex !== null
+          ? 'is-revealed'
+          : '',
+      ].filter(Boolean).join(' ')}
     >
-      {hasTab && (
-        <div
-          className={[
-            'minimal-tab',
-            'is-active',
-            props.dragging ? 'is-dragging' : '',
-          ].filter(Boolean).join(' ')}
-          role="tab"
-          aria-selected="true"
-          title={`${name}\nDrag to move this split`}
-          draggable
-          onDragStart={props.onTabDragStart}
-          onDragEnd={props.onTabDragEnd}
-        >
-          {props.anchor && (
-            <IconTarget
-              className="minimal-tab-anchor"
-              aria-label="View anchor"
-              size={12}
-              stroke={1.6}
-            />
-          )}
-          <span className="name" aria-live="polite">{name}</span>
-          {props.fileName !== null && (
-            <button
-              type="button"
-              className="minimal-icon-button minimal-tab-close"
-              aria-label={`Close ${props.fileName}`}
-              title={withShortcut('Close Image', 'CmdOrCtrl+W')}
-              onClick={props.onCloseImage}
+      <div
+        ref={listRef}
+        className="minimal-tabs"
+        role="tablist"
+        aria-label="Images in this split"
+        // A mouse wheel scrolls vertically; turn that into sideways scrolling
+        // (trackpads already send horizontal deltas).
+        onWheel={(event) => {
+          hideNameTooltip()
+          if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+          event.currentTarget.scrollLeft += event.deltaY
+        }}
+        onDragOver={(event) => {
+          if (!isTabDrag(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect = 'move'
+          props.onTabsDragOver()
+          const index = insertionIndex(event)
+          setDropIndex((current) => (current === index ? current : index))
+        }}
+        onDragLeave={(event) => {
+          if (
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          ) {
+            return
+          }
+          setDropIndex(null)
+        }}
+        onDrop={(event) => {
+          const sourceId = draggedTabId(event)
+          if (!sourceId) return
+          event.preventDefault()
+          event.stopPropagation()
+          const index = insertionIndex(event)
+          setDropIndex(null)
+          props.onTabDrop(sourceId, index)
+        }}
+      >
+        {tabs.map((tab, index) => {
+          const active = tab.paneId === props.activeTabId
+          return (
+            <div
+              key={tab.paneId}
+              className={[
+                'minimal-tab',
+                active ? 'is-active' : '',
+                tab.failed ? 'is-failed' : '',
+                props.draggingTabId === tab.paneId ? 'is-dragging' : '',
+                dropIndex === index ? 'drop-before' : '',
+                dropIndex === tabs.length && index === tabs.length - 1
+                  ? 'drop-after'
+                  : '',
+              ].filter(Boolean).join(' ')}
+              role="tab"
+              aria-selected={active}
+              tabIndex={0}
+              draggable
+              onMouseEnter={(event) =>
+                scheduleNameTooltip(event.currentTarget, tab.name)
+              }
+              onMouseLeave={hideNameTooltip}
+              onMouseDown={hideNameTooltip}
+              onClick={() => props.onSelectTab(tab.paneId)}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                props.onSelectTab(tab.paneId)
+              }}
+              // Middle click closes, as in browsers and editors.
+              onAuxClick={(event) => {
+                if (event.button !== 1) return
+                event.preventDefault()
+                props.onCloseTab(tab.paneId)
+              }}
+              onDragStart={(event) => {
+                hideNameTooltip()
+                props.onTabDragStart(event, tab.paneId)
+              }}
+              onDragEnd={props.onTabDragEnd}
             >
-              <IconX aria-hidden="true" size={12} stroke={1.6} />
-            </button>
-          )}
+              {active && props.anchor && (
+                <IconTarget
+                  className="minimal-tab-anchor"
+                  aria-label="View anchor"
+                  size={12}
+                  stroke={1.6}
+                />
+              )}
+              <span className="name" aria-live={active ? 'polite' : undefined}>
+                {tab.name}
+              </span>
+              <button
+                type="button"
+                className="minimal-icon-button minimal-tab-close"
+                aria-label={`Close ${tab.name}`}
+                title={active
+                  ? withShortcut('Close Image', 'CmdOrCtrl+W')
+                  : 'Close Image'}
+                onClick={(event) => {
+                  // The tab's own click would bring it to the front first.
+                  event.stopPropagation()
+                  props.onCloseTab(tab.paneId)
+                }}
+              >
+                <IconX aria-hidden="true" size={12} stroke={1.6} />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      {nameTooltip && (
+        <div
+          className="minimal-tab-tooltip"
+          role="tooltip"
+          style={{ left: nameTooltip.left, maxWidth: nameTooltip.maxWidth }}
+        >
+          {nameTooltip.name}
         </div>
       )}
       <button
         type="button"
         className="minimal-icon-button minimal-tabbar-add"
-        aria-label="Open image in this split"
-        title={hasTab
-          ? 'Open an image in this split (replaces this one)'
-          : withShortcut('Open Image…', 'CmdOrCtrl+O')}
-        disabled={props.loading}
+        aria-label="Open images in this split"
+        title={withShortcut('Open images in new tabs', 'CmdOrCtrl+O')}
         onClick={props.onOpenImage}
       >
         <IconPlus aria-hidden="true" size={14} stroke={1.6} />

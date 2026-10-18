@@ -23,7 +23,7 @@ import {
 import { MinimalVivViewer } from './MinimalVivViewer'
 import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
 import { ClassLegend } from './ClassLegend'
-import { TabBar } from './TabBar'
+import { TabBar, type TabBarTab } from './TabBar'
 import { displayTypeOptions } from '../lib/displayTypeOptions'
 import { IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
 import type { ScreenRect } from '../model/screenRect'
@@ -34,6 +34,11 @@ import {
 
 export function MinimalPane(props: {
   pane: MinimalPaneState
+  // Every tab of this pane's split, this one included.
+  tabs: readonly TabBarTab[]
+  onSelectTab: (paneId: string) => void
+  onCloseTab: (paneId: string) => void
+  onTabDrop: (sourceId: string, index: number) => void
   active: boolean
   onActivate: () => void
   onOpenSources: (sources: ImageSource[]) => void
@@ -264,7 +269,7 @@ export function MinimalPane(props: {
     deleteAllAnnotations()
   }, [deleteAllAnnotations, wholeSlideSegmentation])
   const paneDrag = useMinimalPaneDragAndDrop({
-    paneId: pane.id,
+    tabCount: props.tabs.length,
     onPaneDrop: props.onPaneDrop,
   })
   // One action bundle for the chrome and context menu. openImage comes from
@@ -425,15 +430,18 @@ export function MinimalPane(props: {
       }}
     >
       <TabBar
-        fileName={pane.session?.fileName ?? null}
-        loading={pane.loading}
+        tabs={props.tabs}
+        activeTabId={pane.id}
         focused={props.active}
         anchor={props.isAnchor && props.canLink}
-        dragging={paneDrag.isDragSource}
+        draggingTabId={paneDrag.draggingTabId}
         menuOpen={tabMenu !== null}
+        onSelectTab={props.onSelectTab}
+        onCloseTab={props.onCloseTab}
         onTabDragStart={paneDrag.onTabDragStart}
         onTabDragEnd={paneDrag.onTabDragEnd}
-        onCloseImage={actions.closeImage}
+        onTabDrop={props.onTabDrop}
+        onTabsDragOver={paneDrag.clearDropTarget}
         onOpenImage={actions.openImage}
         onOpenMenu={toggleTabMenu}
       />

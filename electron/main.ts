@@ -282,6 +282,10 @@ function releaseLocalResourcesForOwner(ownerId: number) {
 // describe the *active* pane, except canClosePane.
 type RendererMenuState = {
   hasImage: boolean;
+  // The active tab can close: it has an image, or it is one of several tabs.
+  canCloseTab: boolean;
+  // The active split has more than one tab.
+  canSwitchTabs: boolean;
   canClosePane: boolean;
   canMirror: boolean;
   canLink: boolean;
@@ -290,6 +294,8 @@ type RendererMenuState = {
 };
 let menuState: RendererMenuState = {
   hasImage: false,
+  canCloseTab: false,
+  canSwitchTabs: false,
   canClosePane: false,
   canMirror: false,
   canLink: false,
@@ -462,7 +468,7 @@ function buildMenu() {
       {
         label: "Close Image",
         accelerator: "CmdOrCtrl+W",
-        enabled: menuState.hasImage,
+        enabled: menuState.canCloseTab,
         click: () => win?.webContents.send("menu:close-image"),
       },
       { type: "separator" },
@@ -487,6 +493,19 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+Shift+M",
         enabled: menuState.canMirror,
         click: () => win?.webContents.send("menu:mirror"),
+      },
+      { type: "separator" },
+      {
+        label: "Show Next Tab",
+        accelerator: "Ctrl+Tab",
+        enabled: menuState.canSwitchTabs,
+        click: () => win?.webContents.send("menu:next-tab"),
+      },
+      {
+        label: "Show Previous Tab",
+        accelerator: "Ctrl+Shift+Tab",
+        enabled: menuState.canSwitchTabs,
+        click: () => win?.webContents.send("menu:previous-tab"),
       },
       { type: "separator" },
       {

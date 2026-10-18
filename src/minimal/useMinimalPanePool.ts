@@ -35,6 +35,7 @@ function createPane(): MinimalPaneState {
     session: null,
     initialViewState: null,
     loading: false,
+    sourceName: null,
     error: null,
     closing: false,
   }
@@ -62,7 +63,13 @@ async function waitForPaneRetirement(runtime: PaneRuntime) {
   while (runtime.retirement) await runtime.retirement
 }
 
+// isPaneOpen: the pane is a tab of some split, in front or not. Background
+// tabs keep loading and can be closed, so they count as usable panes.
+// isPaneVisible: the pane is a split's front tab, laid out on screen. Only
+// those take part in view matching and synchronized movement; a background
+// tab keeps the view it had when it left the front.
 export function useMinimalPanePool(
+  isPaneOpen: (paneId: string) => boolean,
   isPaneVisible: (paneId: string) => boolean,
 ) {
   const [panes, setPanes] = useState<MinimalPaneState[]>(() => [createPane()])
@@ -91,6 +98,7 @@ export function useMinimalPanePool(
         current.session === nextPane.session &&
         current.initialViewState === nextPane.initialViewState &&
         current.loading === nextPane.loading &&
+        current.sourceName === nextPane.sourceName &&
         current.error === nextPane.error &&
         current.closing === nextPane.closing
       ) {
@@ -142,10 +150,10 @@ export function useMinimalPanePool(
     (paneId: string) => {
       const runtime = runtimes.get(paneId)
       return Boolean(
-        runtime?.alive && !runtime.closing && isPaneVisible(paneId),
+        runtime?.alive && !runtime.closing && isPaneOpen(paneId),
       )
     },
-    [isPaneVisible, runtimes],
+    [isPaneOpen, runtimes],
   )
 
   const provisionEmptyPanes = useCallback((count: number): string[] => {
@@ -161,7 +169,7 @@ export function useMinimalPanePool(
     for (let index = 0; index < panesRef.current.length; index += 1) {
       if (paneIds.length === requestedCount) break
       const pane = panesRef.current[index]
-      if (isPaneVisible(pane.id)) continue
+      if (isPaneOpen(pane.id)) continue
       const runtime = runtimes.get(pane.id)
       if (
         !runtime ||
@@ -179,6 +187,7 @@ export function useMinimalPanePool(
         session: null,
         initialViewState: null,
         loading: false,
+        sourceName: null,
         error: null,
         closing: false,
       }
@@ -193,7 +202,7 @@ export function useMinimalPanePool(
     }
     commitPanes(nextPanes)
     return paneIds
-  }, [commitPanes, isPaneVisible, runtimes])
+  }, [commitPanes, isPaneOpen, runtimes])
 
   const provisionEmptyPane = useCallback(
     () => provisionEmptyPanes(1)[0],
@@ -233,7 +242,7 @@ export function useMinimalPanePool(
       const runtime = runtimes.get(paneId)
       if (!runtime || !runtime.alive || runtime.closing) return
       const generation = ++runtime.generation
-      updatePane(paneId, { loading: false })
+      updatePane(paneId, { loading: false, sourceName: null, error: null })
       await waitForPaneRetirement(runtime)
       if (
         !runtime.alive ||
@@ -258,7 +267,11 @@ export function useMinimalPanePool(
       }
 
       const generation = ++runtime.generation
-      updatePane(paneId, { loading: true, error: null })
+      updatePane(paneId, {
+        loading: true,
+        sourceName: source.name,
+        error: null,
+      })
       let incoming: ImageSession | null = null
       try {
         incoming = await openImageSession(source)
@@ -355,6 +368,7 @@ export function useMinimalPanePool(
         session: null,
         initialViewState: null,
         loading: false,
+        sourceName: null,
         error: null,
         closing: false,
       })
@@ -384,14 +398,18 @@ export function useMinimalPanePool(
         !sourceRuntime?.alive ||
         sourceRuntime.closing ||
         !sourceRuntime.session ||
-        !isPaneVisible(paneId)
+        !isPaneOpen(paneId)
       ) {
         return
       }
 
+      // A background tab still records its own view (for matching once it
+      // is back in front) but never moves the others.
       const previousViewState = sourceRuntime.viewState
       sourceRuntime.viewState = viewState
-      if (!synchronized || !previousViewState) return
+      if (!synchronized || !previousViewState || !isPaneVisible(paneId)) {
+        return
+      }
 
       // Synchronization is deliberately delta-based. Panes can start at
       // different registered positions, then move and zoom together without
@@ -418,7 +436,7 @@ export function useMinimalPanePool(
         targetRuntime.viewportController?.applyViewState(nextViewState)
       }
     },
-    [isPaneVisible, runtimes],
+    [isPaneOpen, isPaneVisible, runtimes],
   )
 
   const matchVisiblePanesViewTo = useCallback(
