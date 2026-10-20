@@ -3,7 +3,7 @@ import { VirtualAnnotationList } from "./VirtualAnnotationList";
 import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
 import { confirmClearWholeSlideNuclei } from "../lib/confirmClearWholeSlideNuclei";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconFold, IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
 import {
   annotationNameMatches,
   annotationSearchNeedle,
@@ -158,6 +158,10 @@ export function AnnotationListPanel(props: {
   // survive this list unmounting.
   groupOpen: ReadonlyMap<string, boolean>;
   onGroupOpenChange: (key: string, open: boolean) => void;
+  // Collapse all closes one level per click (useMinimalAnnotationDisplay):
+  // this says whether the next click closes classes and cell rows.
+  onCollapseAll: () => void;
+  innerGroupsOpen: boolean;
   displayActions: AnnotationDisplayActions;
   styleResolver: AnnotationStyleResolver;
   onDeleteAnnotationGroup: (
@@ -682,6 +686,22 @@ export function AnnotationListPanel(props: {
               }}
             />
           </label>
+          <button
+            type="button"
+            className="minimal-icon-button"
+            aria-label={props.innerGroupsOpen
+              ? "Collapse classes and cells"
+              : "Collapse all groups"}
+            title={searching
+              ? "Clear the search to collapse groups"
+              : props.innerGroupsOpen
+              ? "Collapse classes and cells (click again to collapse the groups)"
+              : "Collapse all groups"}
+            disabled={searching}
+            onClick={props.onCollapseAll}
+          >
+            <IconFold aria-hidden="true" size={14} stroke={1.6} />
+          </button>
         </div>
       )}
       <div className="minimal-tool-body minimal-annotation-list-content">

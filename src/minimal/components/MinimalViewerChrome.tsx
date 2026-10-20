@@ -92,6 +92,8 @@ export function MinimalViewerChrome(props: {
   wholeSlideGroup: AnnotationGroupView;
   annotationGroupOpen: ReadonlyMap<string, boolean>;
   onAnnotationGroupOpenChange: (key: string, open: boolean) => void;
+  onCollapseAllAnnotationGroups: () => void;
+  annotationInnerGroupsOpen: boolean;
   annotationDisplayActions: AnnotationDisplayActions;
   annotationStyleResolver: AnnotationStyleResolver;
   classLegend: { visible: boolean; onToggle: () => void } | null;
@@ -289,6 +291,8 @@ export function MinimalViewerChrome(props: {
           wholeSlideGroup={props.wholeSlideGroup}
           groupOpen={props.annotationGroupOpen}
           onGroupOpenChange={props.onAnnotationGroupOpenChange}
+          onCollapseAll={props.onCollapseAllAnnotationGroups}
+          innerGroupsOpen={props.annotationInnerGroupsOpen}
           displayActions={props.annotationDisplayActions}
           styleResolver={props.annotationStyleResolver}
           onDeleteAnnotationGroup={props.onDeleteAnnotationGroup}

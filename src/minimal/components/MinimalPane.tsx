@@ -205,8 +205,22 @@ export function MinimalPane(props: {
       smartSegmentationGloballyBusy,
     ],
   )
+  // Closing the measurements card hides it until the next selection. Every
+  // selection the user makes (on the slide or in the list) shows it again,
+  // even of the annotation already selected, which leaves the id unchanged.
+  const [measurementsClosedFor, setMeasurementsClosedFor] = useState<
+    string | null
+  >(null)
+  const selectAnnotationFromList = useCallback(
+    (id: string | null) => {
+      setMeasurementsClosedFor(null)
+      selectAnnotation(id)
+    },
+    [selectAnnotation],
+  )
   const selectAnnotationFromViewer = useCallback(
     (id: string | null) => {
+      setMeasurementsClosedFor(null)
       selectAnnotation(id)
       if (id === null) return
 
@@ -403,11 +417,11 @@ export function MinimalPane(props: {
     ],
   )
 
+  // The class legend folded to its header; this pane stays mounted, so the
+  // choice holds across tab and focus changes.
+  const [legendCollapsed, setLegendCollapsed] = useState(false)
   // The focused split's selected annotation, measured in the bottom-left
-  // corner. Closing the card hides it for that selection only.
-  const [measurementsClosedFor, setMeasurementsClosedFor] = useState<
-    string | null
-  >(null)
+  // corner (measurementsClosedFor, declared with the selection handlers).
   const selectedAnnotation = useMemo(
     () =>
       selectedAnnotationId === null
@@ -607,6 +621,14 @@ export function MinimalPane(props: {
                         visible,
                       )
                 }
+                collapsed={legendCollapsed}
+                onCollapsedChange={setLegendCollapsed}
+                onShowAll={() =>
+                  annotationDisplayActions.showAllClasses(legendGroup.group.key)
+                }
+                onHideAll={() =>
+                  annotationDisplayActions.hideAllClasses(legendGroup.group.key)
+                }
                 onClose={() => setLegendHidden(true)}
               />
             )}
@@ -666,6 +688,8 @@ export function MinimalPane(props: {
           wholeSlideGroup={annotationDisplay.modelGroup}
           annotationGroupOpen={annotationDisplay.groupOpen}
           onAnnotationGroupOpenChange={annotationDisplay.setGroupOpen}
+          onCollapseAllAnnotationGroups={annotationDisplay.collapseAllGroups}
+          annotationInnerGroupsOpen={annotationDisplay.innerGroupsOpen}
           annotationDisplayActions={annotationDisplayActions}
           annotationStyleResolver={annotationDisplay.styleResolver}
           classLegend={classLegendOption}
@@ -675,7 +699,7 @@ export function MinimalPane(props: {
           wholeSlideNucleiVisible={wholeSlideNucleiVisible}
           onWholeSlideNucleiVisibleChange={setWholeSlideNucleiVisible}
           selectedAnnotationId={selectedAnnotationId}
-          onSelectAnnotation={selectAnnotation}
+          onSelectAnnotation={selectAnnotationFromList}
           onDeleteAnnotation={deleteAnnotation}
           onDeleteAllAnnotations={deleteAllVisibleAnnotations}
           onAnnotateWholeImage={annotateWholeImage}

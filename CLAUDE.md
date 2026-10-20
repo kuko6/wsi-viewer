@@ -334,7 +334,9 @@ MinimalApp
   changes only with settings, so layers use it as their style update trigger;
   keep it independent of document edits. Imported groups with classes split
   into class subgroups in the list; a ClassLegend shows for the most recently
-  styled class-colored group. The whole image nuclei are a `'model'` group
+  styled class-colored group. It folds to its header (pane state in
+  `MinimalPane`) and can hide or show every class at once (`hideAllClasses`
+  / `showAllClasses`), as the settings' Classes section can. The whole image nuclei are a `'model'` group
   with the same settings (Outline/Filled, opacity, One color or Per nucleus):
   `useMinimalWholeSlideSegmentationLayers` styles the chunk layers from it,
   and `modelNucleusColor` keys Per nucleus hues by the run ordinal so
@@ -349,7 +351,9 @@ MinimalApp
 - Which groups are expanded in the list is also pane state in
   `useMinimalAnnotationDisplay` (`groupOpen`), because the list unmounts
   whenever the inspector closes or focus moves; only a new selection expands
-  a group on its own. Reopening Annotations from the rail keeps the list
+  a group on its own. Collapse all, beside the search, closes one level per
+  click (`collapseAllGroups`): open class subgroups and cell rows first,
+  then the groups themselves. Reopening Annotations from the rail keeps the list
   hidden if the toolbar's list button hid it.
 - Annotation points and exports remain level-0 image-pixel coordinates.
   GeoJSON export is a QuPath-style Polygon FeatureCollection and preserves the

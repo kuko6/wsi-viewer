@@ -1595,6 +1595,18 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: var(--space-8) var(--space-8) var(--space-4);
 }
 
+/* The annotation search shares its row with Collapse all. */
+.minimal-annotation-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.minimal-annotation-search .minimal-search {
+  min-width: 0;
+  flex: 1;
+}
+
 .minimal-channel-warning {
   margin: var(--space-6) var(--space-12);
   color: var(--warning);
@@ -2450,6 +2462,26 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 
 .minimal-class-legend ul {
   list-style: none;
+}
+
+/* The header's title folds and unfolds the list. */
+.minimal-class-legend-toggle {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.minimal-class-legend-toggle:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.minimal-class-legend.collapsed .minimal-corner-card-head {
+  border-bottom: 0;
 }
 
 .minimal-class-legend li button {

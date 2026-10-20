@@ -281,6 +281,14 @@ export function AnnotationDisplaySettings(props: {
                 <button
                   type="button"
                   className="minimal-link"
+                  disabled={display.hiddenClasses.size >= view.classes.length}
+                  onClick={() => actions.hideAllClasses(group.key)}
+                >
+                  Hide all
+                </button>
+                <button
+                  type="button"
+                  className="minimal-link"
                   disabled={!hasEditedClasses}
                   onClick={() => actions.resetClassColors(group.key)}
                 >

@@ -58,6 +58,7 @@ export type AnnotationDisplayActions = {
   // already is the only visible one (the layers-panel convention).
   isolateClass: (groupKey: string, classKey: string) => void
   showAllClasses: (groupKey: string) => void
+  hideAllClasses: (groupKey: string) => void
   setClassColor: (groupKey: string, classKey: string, color: Rgb) => void
   resetClassColors: (groupKey: string) => void
 }
@@ -77,6 +78,11 @@ const NO_ROWS: ReadonlyMap<string, string> = new Map()
 // groupOpen key for an imported cell row whose nucleus row is shown under it.
 export function cellRowOpenKey(cellId: string): string {
   return `cell-row:${cellId}`
+}
+
+// Class subgroups and imported cell rows: what Collapse all closes first.
+function isInnerOpenKey(key: string): boolean {
+  return key.startsWith('cell-row:') || key.includes('\u0000class:')
 }
 
 function sameItems<T>(left: readonly T[], right: readonly T[]) {
@@ -237,6 +243,33 @@ export function useMinimalAnnotationDisplay(args: {
     })
   }, [])
 
+  // The list's Collapse all works one level per click: while any class
+  // subgroup or cell row is open it closes those and leaves the groups as
+  // they are; the next click closes every group, the whole image nuclei too.
+  // Groups need an explicit false because some default to open (imported
+  // ones, short ones).
+  const innerGroupsOpen = useMemo(() => {
+    for (const [key, open] of groupOpen) {
+      if (open && isInnerOpenKey(key)) return true
+    }
+    return false
+  }, [groupOpen])
+  const collapseAllGroups = useCallback(() => {
+    setGroupOpenState((current) => {
+      const next = new Map<string, boolean>()
+      const inner = [...current].some(([key, open]) => open && isInnerOpenKey(key))
+      if (inner) {
+        for (const [key, open] of current) {
+          if (!isInnerOpenKey(key)) next.set(key, open)
+        }
+        return next
+      }
+      for (const view of groupsRef.current) next.set(view.group.key, false)
+      next.set(WHOLE_SLIDE_NUCLEI_COLLECTION_ID, false)
+      return next
+    })
+  }, [])
+
   // A newly selected annotation (on the canvas, or in a mirror) expands its
   // group and class subgroup so its row is in the list, and for a folded
   // nucleus its cell's row too. Only on selection changes: reopening the
@@ -364,6 +397,15 @@ export function useMinimalAnnotationDisplay(args: {
       }, false),
     showAllClasses: (groupKey) =>
       patchGroup(groupKey, () => ({ hiddenClasses: new Set() }), false),
+    // Hides every class but leaves the group itself shown, so classes can
+    // be brought back one by one from the legend or the settings.
+    hideAllClasses: (groupKey) =>
+      patchGroup(groupKey, () => {
+        const view = groupsRef.current.find((entry) => entry.group.key === groupKey)
+        return {
+          hiddenClasses: new Set((view?.classes ?? []).map((entry) => entry.key)),
+        }
+      }, false),
     setClassColor: (groupKey, classKey, color) =>
       patchGroup(groupKey, (display) => ({
         classColors: { ...display.classColors, [classKey]: color },
@@ -387,6 +429,8 @@ export function useMinimalAnnotationDisplay(args: {
     modelGroup,
     groupOpen,
     setGroupOpen,
+    collapseAllGroups,
+    innerGroupsOpen,
     viewerAnnotations,
     styleResolver,
     actions,
