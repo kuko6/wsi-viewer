@@ -104,7 +104,7 @@ export function annotationsFromGeoJson(
 // our tools (freehand, rectangle, polygon, ellipse) produce closed regions — so
 // a single closed Polygon covers all of them. Coordinates stay in image-pixel
 // [x, y], the same space QuPath uses, so a round-trip lines up with the image.
-function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
+export function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
   const ring = annotation.points.map((p) => [p[0], p[1]] as [number, number])
   if (ring.length > 0) {
     const first = ring[0]
@@ -181,14 +181,15 @@ export function annotationExportFileName(imageName?: string): string {
   return `${base || 'annotations'}-annotations.geojson`
 }
 
-// Serialize the annotations and hand the blob to an anchor download. Electron
+// Serialize the features and hand the blob to an anchor download. Electron
 // has no path set on the download, so it falls back to a native Save As dialog
-// pre-filled with `exportFileName` — no extra IPC round-trip to main needed.
+// pre-filled with `exportFileName`, no extra IPC round-trip to main needed.
 export function downloadAnnotationsGeoJson(
-  annotations: ImageAnnotation[],
+  features: Feature[],
   imageName?: string,
 ): void {
-  const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
+  const collection: FeatureCollection = { type: 'FeatureCollection', features }
+  const json = JSON.stringify(collection, null, 2)
   const blob = new Blob([json], { type: 'application/geo+json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -203,8 +204,10 @@ export function downloadAnnotationsGeoJson(
 
 // Electron uses a native Save As dialog so export feels like an optional,
 // explicit action. The regular browser build keeps a download fallback.
+// Callers turn annotations into features (`annotationToFeature`, or a format
+// of their own such as regrouped segmentation objects).
 export async function saveAnnotationsGeoJson(
-  annotations: Iterable<ImageAnnotation>,
+  features: Iterable<Feature>,
   imageName?: string,
 ): Promise<boolean> {
   if (typeof window !== 'undefined' && window.ipcRenderer?.invoke) {
@@ -235,9 +238,8 @@ export async function saveAnnotationsGeoJson(
     }
 
     try {
-      for (const annotation of annotations) {
-        const feature = JSON.stringify(annotationToFeature(annotation))
-        pending += `${firstFeature ? '' : ','}${feature}`
+      for (const feature of features) {
+        pending += `${firstFeature ? '' : ','}${JSON.stringify(feature)}`
         firstFeature = false
         await flush()
       }
@@ -259,6 +261,6 @@ export async function saveAnnotationsGeoJson(
       throw error
     }
   }
-  downloadAnnotationsGeoJson(Array.from(annotations), imageName)
+  downloadAnnotationsGeoJson(Array.from(features), imageName)
   return true
 }

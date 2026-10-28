@@ -163,6 +163,9 @@ export function MinimalVivViewer(props: {
   smartSegmentationError: string | null
   annotations: ImageAnnotation[]
   annotationStyleResolver: AnnotationStyleResolver
+  // Annotations to pick out while every other one fades (a hovered class in
+  // the class legend); null draws all of them alike.
+  highlightedAnnotationIds: ReadonlySet<string> | null
   wholeSlideSegmentationChunks: readonly WholeSlideSegmentationChunk[]
   wholeSlideSegmentationVisible: boolean
   // The whole image nuclei group's display settings (style, opacity, color).
@@ -341,6 +344,7 @@ export function MinimalVivViewer(props: {
     onCreateAnnotation: props.onCreateAnnotation,
     onSmartSegment: props.onSmartSegment,
     onSelectAnnotation: props.onSelectAnnotation,
+    onDeleteAnnotation: props.onDeleteAnnotation,
     onPickWholeSlideNucleus: pickWholeSlideNucleus,
     onPreviewAnnotationPoints: props.onPreviewAnnotationPoints,
     onRestoreAnnotationGeometry: props.onRestoreAnnotationGeometry,
@@ -356,6 +360,7 @@ export function MinimalVivViewer(props: {
   const annotationLayers = useMinimalAnnotationLayers({
     annotations: props.annotations,
     styleResolver: props.annotationStyleResolver,
+    highlightedIds: props.highlightedAnnotationIds,
     zoom,
     isNavigating,
     selectedAnnotationId: props.selectedAnnotationId,

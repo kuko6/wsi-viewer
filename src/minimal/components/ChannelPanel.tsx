@@ -146,37 +146,39 @@ export function ChannelPanel({
             <span className="name" title={selectedChannel.name}>
               {selectedChannel.name}
             </span>
-            <button
-              type="button"
-              className="minimal-link"
-              aria-pressed={logScale}
-              title={logScale
-                ? 'Show pixel counts on a linear scale'
-                : 'Show pixel counts on a log scale, so faint signal shows'}
-              onClick={() => setLogScale((current) => !current)}
-            >
-              Log
-            </button>
-            <button
-              type="button"
-              className="minimal-link accent"
-              title="Pick the display range from the image"
-              onClick={() =>
-                controls.resetChannelContrast(selectedChannel.index)
-              }
-            >
-              Auto
-            </button>
-            <button
-              type="button"
-              className="minimal-link"
-              title="Show the full value range, from 0 to the pixel type's maximum"
-              onClick={() =>
-                controls.setChannelContrastFullRange(selectedChannel.index)
-              }
-            >
-              Reset
-            </button>
+            <span className="actions">
+              <button
+                type="button"
+                className="minimal-link"
+                aria-pressed={logScale}
+                title={logScale
+                  ? 'Show pixel counts on a linear scale'
+                  : 'Show pixel counts on a log scale, so faint signal shows'}
+                onClick={() => setLogScale((current) => !current)}
+              >
+                Log
+              </button>
+              <button
+                type="button"
+                className="minimal-link accent"
+                title="Pick the display range from the image"
+                onClick={() =>
+                  controls.resetChannelContrast(selectedChannel.index)
+                }
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                className="minimal-link"
+                title="Show the full value range, from 0 to the pixel type's maximum"
+                onClick={() =>
+                  controls.setChannelContrastFullRange(selectedChannel.index)
+                }
+              >
+                Reset
+              </button>
+            </span>
           </header>
           <ChannelHistogram
             histogram={controls.histograms?.[selectedChannel.index]}

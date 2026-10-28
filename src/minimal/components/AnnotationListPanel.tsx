@@ -52,7 +52,11 @@ function groupChips(view: AnnotationGroupView): AnnotationGroupChips {
       }),
     };
   }
-  if (view.colorBy === "single") return { ring: view.display.color };
+  if (view.colorBy === "single") {
+    // Imported nuclei shown on their own draw in the group's nucleus color.
+    const nucleiOnly = view.display.show === "nucleus" && view.nucleusCount > 0;
+    return { ring: nucleiOnly ? view.display.nucleusColor : view.display.color };
+  }
   return {
     ring: view.group.annotations[0]?.color ?? ANNOTATION_DEFAULT_COLOR,
   };

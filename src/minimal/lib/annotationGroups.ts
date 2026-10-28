@@ -27,7 +27,7 @@ export function annotationGroupKindForKey(
   key: string,
 ): AnnotationDisplayGroup['kind'] {
   if (key === WHOLE_SLIDE_NUCLEI_COLLECTION_ID) return 'model'
-  if (importedCollectionLabel(key)) return 'imported'
+  if (importedCollectionLabel(key) !== null) return 'imported'
   return key.startsWith('smart:') ? 'smart' : 'manual'
 }
 
@@ -61,7 +61,7 @@ export function groupDisplayAnnotations(
     const importedLabel = importedCollectionLabel(key)
     groups.set(
       key,
-      importedLabel
+      importedLabel !== null
         ? {
             key,
             label: importedLabel,

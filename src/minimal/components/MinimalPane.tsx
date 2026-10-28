@@ -10,18 +10,19 @@ import {
 import type { MinimalPaneState } from '../model/paneState'
 import type { MinimalViewportController, PanZoomViewState } from '../model/viewport'
 import type { OmeLikeMetadata } from '../../lib/imageLoaders/types'
-import type { MinimalPaneActions } from '../../types'
+import type { MinimalPaneActions, SegmentationMode } from '../../types'
 import { useMinimalAnnotations } from '../useMinimalAnnotations'
 import { useMinimalChannels } from '../useMinimalChannels'
 import { useMinimalPaneDragAndDrop } from '../useMinimalPaneDragAndDrop'
 import { useMinimalWholeSlideSegmentation } from '../useMinimalWholeSlideSegmentation'
 import { useMinimalAnnotationDisplay } from '../useMinimalAnnotationDisplay'
+import { annotationClassKey, annotationGroupKey } from '../model/annotationDisplay'
 import {
   useMinimalSmartSegmentation,
   type SmartSegmentationPrompt,
 } from '../useMinimalSmartSegmentation'
 import { MinimalVivViewer } from './MinimalVivViewer'
-import { MinimalPaneContextMenu } from './MinimalPaneContextMenu'
+import { PaneMenuPopup } from './PaneMenuPopup'
 import { ClassLegend } from './ClassLegend'
 import { AnnotationMeasurementDetails } from './AnnotationMeasurementDetails'
 import { TabBar, type TabBarTab } from './TabBar'
@@ -157,6 +158,28 @@ export function MinimalPane(props: {
         : null,
     [legendAvailable, legendHidden, setLegendHidden],
   )
+  // The pane menus' Segmentation section: Show and Filled for every imported
+  // segmentation in this pane at once (usually there is one), as its display
+  // settings would set them. Show only lists imports with both cells and
+  // nuclei; the others have nothing to choose.
+  const annotationGroups = annotationDisplay.groups
+  const segmentationOption = useMemo(() => {
+    const imported = annotationGroups.filter((view) => view.group.kind === 'imported')
+    if (imported.length === 0) return null
+    const paired = imported.filter((view) => view.cellCount > 0 && view.nucleusCount > 0)
+    const shows = new Set(paired.map((view) => view.display.show))
+    return {
+      show: paired.length === 0 ? undefined : shows.size === 1 ? [...shows][0] : null,
+      filled: imported.every((view) => view.display.style === 'filled'),
+      onShowChange: (show: SegmentationMode) => {
+        for (const view of paired) annotationDisplayActions.updateGroup(view.group.key, { show })
+      },
+      onFilledChange: (filled: boolean) => {
+        const style = filled ? 'filled' : 'outline'
+        for (const view of imported) annotationDisplayActions.updateGroup(view.group.key, { style })
+      },
+    }
+  }, [annotationDisplayActions, annotationGroups])
   const visibleChannelIndices = useMemo(
     () =>
       channels.channelsVisible.flatMap((visible, index) =>
@@ -438,6 +461,25 @@ export function MinimalPane(props: {
       measurementsClosedFor !== selectedAnnotation.id,
   )
   const showLegend = Boolean(legendGroup && pane.session && !pane.loading)
+  // The legend row under the pointer or keyboard focus: its class stands out
+  // on the slide while every other annotation fades.
+  const [legendHoverClass, setLegendHoverClass] = useState<string | null>(null)
+  const highlightedAnnotationIds = useMemo(() => {
+    if (!legendHoverClass || !showLegend || !legendGroup) return null
+    const groupKey = legendGroup.group.key
+    const ids = new Set<string>()
+    for (const annotation of viewerAnnotations) {
+      if (
+        annotationGroupKey(annotation) === groupKey &&
+        annotationClassKey(annotation) === legendHoverClass
+      ) {
+        ids.add(annotation.id)
+      }
+    }
+    // A hidden class has nothing on the slide: fading the rest for it would
+    // only hide what is still shown.
+    return ids.size > 0 ? ids : null
+  }, [legendGroup, legendHoverClass, showLegend, viewerAnnotations])
 
   const displayTypeChoices = useMemo(
     () => displayTypeOptions(channels.sourcePixelType),
@@ -527,6 +569,7 @@ export function MinimalPane(props: {
           smartSegmentationError={smartSegmentation.error}
           annotations={viewerAnnotations}
           annotationStyleResolver={annotationDisplay.styleResolver}
+          highlightedAnnotationIds={highlightedAnnotationIds}
           wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
           wholeSlideSegmentationVisible={wholeSlideNucleiVisible}
           wholeSlideSegmentationDisplay={annotationDisplay.modelGroup.display}
@@ -621,6 +664,7 @@ export function MinimalPane(props: {
                         visible,
                       )
                 }
+                onHoverClass={setLegendHoverClass}
                 collapsed={legendCollapsed}
                 onCollapsedChange={setLegendCollapsed}
                 onShowAll={() =>
@@ -723,7 +767,7 @@ export function MinimalPane(props: {
           actions={actions}
         />
         {contextMenuPoint && (
-          <MinimalPaneContextMenu
+          <PaneMenuPopup
             point={contextMenuPoint}
             loading={pane.loading}
             hasImage={pane.session !== null}
@@ -732,13 +776,14 @@ export function MinimalPane(props: {
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
             classLegend={classLegendOption}
+            segmentation={segmentationOption}
             importAnnotations={importAnnotationsOption}
             onClose={closeContextMenu}
             actions={actions}
           />
         )}
         {tabMenu && (
-          <MinimalPaneContextMenu
+          <PaneMenuPopup
             point={tabMenu.point}
             trigger={tabMenu.trigger}
             label="Split menu"
@@ -749,6 +794,7 @@ export function MinimalPane(props: {
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
             classLegend={classLegendOption}
+            segmentation={segmentationOption}
             displayType={pane.session && !pane.loading
               ? {
                   value: channels.displayType,

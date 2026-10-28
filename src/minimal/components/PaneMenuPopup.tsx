@@ -8,11 +8,18 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { MinimalPaneActions } from '../../types'
-import { MinimalPaneOptions } from './MinimalPaneOptions'
+import { PaneMenu } from './PaneMenu'
 
 type MenuPoint = { x: number; y: number }
 
-export function MinimalPaneContextMenu(props: {
+// The least room kept between the menu and the window's edges.
+const MENU_GUTTER = 8
+
+// The PaneMenu at a point, as a menu: the split's right click menu and the
+// tab bar's split menu. Opens at the pointer and stays in the window, focuses
+// the first enabled item, moves with the arrow keys, and closes on Escape, a
+// click elsewhere, blur or resize.
+export function PaneMenuPopup(props: {
   point: MenuPoint
   loading: boolean
   hasImage: boolean
@@ -21,8 +28,9 @@ export function MinimalPaneContextMenu(props: {
   synchronized: boolean
   canClosePane: boolean
   classLegend: { visible: boolean; onToggle: () => void } | null
-  displayType?: ComponentProps<typeof MinimalPaneOptions>['displayType']
-  importAnnotations?: ComponentProps<typeof MinimalPaneOptions>['importAnnotations']
+  segmentation?: ComponentProps<typeof PaneMenu>['segmentation']
+  displayType?: ComponentProps<typeof PaneMenu>['displayType']
+  importAnnotations?: ComponentProps<typeof PaneMenu>['importAnnotations']
   label?: string
   // The button that opened the menu: pressing it again toggles the menu
   // closed through its own click instead of reopening it here.
@@ -37,7 +45,7 @@ export function MinimalPaneContextMenu(props: {
   useLayoutEffect(() => {
     const menu = menuRef.current
     if (!menu) return
-    const gutter = 8
+    const gutter = MENU_GUTTER
     const width = menu.offsetWidth
     const height = menu.offsetHeight
     const preferredX =
@@ -59,6 +67,25 @@ export function MinimalPaneContextMenu(props: {
       ),
     })
   }, [props.point])
+
+  // A roll-down row (Segmentation's Show) makes the open menu taller. Keep
+  // its bottom on screen by moving it up, rather than placing it afresh,
+  // which could flip it to the other side of the pointer.
+  useEffect(() => {
+    const menu = menuRef.current
+    if (!menu) return
+    const observer = new ResizeObserver(() => {
+      setPosition((current) => {
+        const y = Math.max(
+          MENU_GUTTER,
+          Math.min(current.y, window.innerHeight - menu.offsetHeight - MENU_GUTTER),
+        )
+        return y === current.y ? current : { ...current, y }
+      })
+    })
+    observer.observe(menu)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const menu = menuRef.current
@@ -146,7 +173,7 @@ export function MinimalPaneContextMenu(props: {
         event.stopPropagation()
       }}
     >
-      <MinimalPaneOptions
+      <PaneMenu
         variant="context"
         loading={props.loading}
         hasImage={props.hasImage}
@@ -155,6 +182,7 @@ export function MinimalPaneContextMenu(props: {
         synchronized={props.synchronized}
         canClosePane={props.canClosePane}
         classLegend={props.classLegend}
+        segmentation={props.segmentation}
         displayType={props.displayType}
         importAnnotations={props.importAnnotations}
         onRequestClose={() => props.onClose()}

@@ -1,4 +1,5 @@
-import type { Geometry } from 'geojson'
+import type { Feature, Geometry, MultiPolygon, Polygon } from 'geojson'
+import { annotationToFeature } from '../../lib/annotationExport'
 import type {
   AnnotationPoint,
   ImageAnnotation,
@@ -11,6 +12,8 @@ import type { CreateAnnotationOptions } from '../model/annotationDocument'
 export const IMPORTED_SEGMENTATION_PREFIX = 'imported-segmentation:'
 const CELL_COLOR: [number, number, number] = [74, 222, 128]
 const NUCLEUS_COLOR: [number, number, number] = [142, 226, 250]
+// Marks a cell whose source `nucleusGeometry` was a copy of the cell outline.
+const NUCLEUS_IS_CELL = 'importedNucleusIsCell'
 
 type ImportItem = {
   points: AnnotationPoint[]
@@ -56,20 +59,38 @@ export function importedCollectionFileName(id: string): string | null {
 }
 
 // Null for anything but an imported segmentation group: callers use it to
-// tell imported groups from Smart Click and hand-drawn ones. The file name
-// shows in the group's display settings rather than in the list.
+// tell imported groups from Smart Click and hand-drawn ones. An import is
+// named after its file without the GeoJSON extension: that is the name the
+// user knows it by, and it tells two imports apart. Never empty, so a file
+// named only ".geojson" keeps its extension.
 export function importedCollectionLabel(id: string): string | null {
-  return importedCollectionFileName(id) === null ? null : 'Imported segmentation'
+  const fileName = importedCollectionFileName(id)
+  if (fileName === null) return null
+  return fileName.replace(/\.(geo)?json$/i, '') || fileName || 'Imported file'
 }
 
-export function importedSegmentationPairKey(annotation: ImageAnnotation): string | null {
+// Where an imported annotation came from: the import, whether it is a cell or
+// a nucleus, the source feature index and the polygon part within it.
+function importedSegmentationPart(annotation: ImageAnnotation): {
+  kind: 'cell' | 'nucleus'
+  sourceKey: string
+  index: number
+  part: number
+} | null {
   const parts = importedCollectionParts(annotation.collectionId)
   if (!parts) return null
   const prefix = `${IMPORTED_SEGMENTATION_PREFIX}${parts.sourceKey}:${parts.kind}:`
   if (!annotation.id.startsWith(prefix)) return null
-  const match = /^(\d+):part\d+$/.exec(annotation.id.slice(prefix.length))
+  const match = /^(\d+):part(\d+)$/.exec(annotation.id.slice(prefix.length))
   return match
-    ? `${IMPORTED_SEGMENTATION_PREFIX}object:${parts.sourceKey}:${match[1]}`
+    ? { ...parts, index: Number(match[1]), part: Number(match[2]) }
+    : null
+}
+
+export function importedSegmentationPairKey(annotation: ImageAnnotation): string | null {
+  const parts = importedSegmentationPart(annotation)
+  return parts
+    ? `${IMPORTED_SEGMENTATION_PREFIX}object:${parts.sourceKey}:${parts.index}`
     : null
 }
 
@@ -109,6 +130,15 @@ function editableParts(geometry: Geometry | undefined, label: string): Annotatio
   )
 }
 
+function sameParts(left: AnnotationPoint[][], right: AnnotationPoint[][]): boolean {
+  return left.length === right.length && left.every((points, part) =>
+    points.length === right[part].length &&
+    points.every(([x, y], index) =>
+      x === right[part][index][0] && y === right[part][index][1],
+    ),
+  )
+}
+
 export function importedSegmentationItems(
   features: SegmentationFeature[],
   fileName: string,
@@ -128,6 +158,15 @@ export function importedSegmentationItems(
       : `Cell ${index + 1}`
     const sourceFeatureId = feature.id == null ? undefined : String(feature.id)
     const cellParts = editableParts(feature.geometry, cellName)
+    const nucleusName = `Nucleus ${index + 1}`
+    const nucleusParts = feature.nucleusGeometry
+      ? editableParts(feature.nucleusGeometry, nucleusName)
+      : null
+    // Some pipelines export nucleus-only segmentations with the cell polygon
+    // copied into `nucleusGeometry`. Importing that copy would draw two
+    // outlines on top of each other and list a "nucleus" that is the cell,
+    // so only the cell is kept and the export writes the copy back.
+    const nucleusIsCell = nucleusParts !== null && sameParts(cellParts, nucleusParts)
     cellParts.forEach((points, part) => items.push({
       points,
       tool: 'polygon',
@@ -142,17 +181,16 @@ export function importedSegmentationItems(
           measurements: cellParts.length === 1
             ? feature.properties?.measurements
             : undefined,
+          [NUCLEUS_IS_CELL]: nucleusIsCell || undefined,
         },
       },
     }))
-    if (!feature.nucleusGeometry) continue
-    const nucleusName = `Nucleus ${index + 1}`
+    if (!nucleusParts || nucleusIsCell) continue
     const nucleusProperties: SegmentationProperties = {
       objectType: 'nucleus',
       classification: feature.properties?.classification,
       sourceFeatureId,
     }
-    const nucleusParts = editableParts(feature.nucleusGeometry, nucleusName)
     nucleusParts.forEach((points, part) => items.push({
       points,
       tool: 'polygon',
@@ -168,6 +206,100 @@ export function importedSegmentationItems(
     }))
   }
   return items
+}
+
+type ExportedPart = { part: number; annotation: ImageAnnotation }
+
+function partsGeometry(parts: readonly ExportedPart[]): Polygon | MultiPolygon {
+  const polygons = [...parts]
+    .sort((left, right) => left.part - right.part)
+    .map(({ annotation }) => {
+      const ring = annotation.points.map(([x, y]) => [x, y])
+      ring.push([...ring[0]])
+      return [ring]
+    })
+  return polygons.length === 1
+    ? { type: 'Polygon', coordinates: polygons[0] }
+    : { type: 'MultiPolygon', coordinates: polygons }
+}
+
+// The source feature's own properties, without what the import added. Files
+// saved by earlier versions exported each outline as a QuPath annotation, so
+// re-importing one brings that wrapper back: unwrap it here too.
+function sourceFeatureProperties(
+  properties: SegmentationProperties | undefined,
+): SegmentationProperties {
+  const restored: SegmentationProperties = { ...properties }
+  delete restored.sourceFeatureId
+  delete restored[NUCLEUS_IS_CELL]
+  if (restored.objectType === 'annotation') {
+    restored.objectType = typeof restored.sourceObjectType === 'string'
+      ? restored.sourceObjectType
+      : 'cell'
+    delete restored.sourceObjectType
+    delete restored.name
+    delete restored.annotationColor
+    delete restored.annotationCollection
+  }
+  return restored
+}
+
+function segmentationFeature(
+  cells: readonly ExportedPart[],
+  nuclei: readonly ExportedPart[],
+): SegmentationFeatureWithNucleus {
+  // A nucleus whose cell was deleted stands in as its own outline.
+  const outline = cells.length > 0 ? cells : nuclei
+  const properties = outline[0].annotation.sourceProperties
+  const sourceFeatureId = properties?.sourceFeatureId
+  const geometry = partsGeometry(outline)
+  const feature: SegmentationFeatureWithNucleus = {
+    type: 'Feature',
+    ...(typeof sourceFeatureId === 'string' ? { id: sourceFeatureId } : {}),
+    properties: sourceFeatureProperties(properties),
+    geometry,
+  }
+  if (nuclei.length > 0) {
+    feature.nucleusGeometry = partsGeometry(nuclei)
+  } else if (properties?.[NUCLEUS_IS_CELL]) {
+    feature.nucleusGeometry = geometry
+  }
+  return feature
+}
+
+// Export features in the shape they were imported in. Imported cells and
+// nuclei regroup into one feature per source object (the cell outline as
+// `geometry`, the nucleus as `nucleusGeometry`, the original id and
+// properties), so an edited segmentation saves as the segmentation file the
+// pipeline wrote rather than as twice as many annotations. Everything else
+// exports as QuPath annotations, ahead of the regrouped objects.
+export function annotationExportFeatures(
+  annotations: Iterable<ImageAnnotation>,
+): Iterable<Feature> {
+  return {
+    *[Symbol.iterator]() {
+      const objects = new Map<string, { cells: ExportedPart[]; nuclei: ExportedPart[] }>()
+      for (const annotation of annotations) {
+        const parts = importedSegmentationPart(annotation)
+        if (!parts) {
+          yield annotationToFeature(annotation)
+          continue
+        }
+        const key = `${parts.sourceKey}:${parts.index}`
+        let object = objects.get(key)
+        if (!object) {
+          object = { cells: [], nuclei: [] }
+          objects.set(key, object)
+        }
+        const part = { part: parts.part, annotation }
+        if (parts.kind === 'cell') object.cells.push(part)
+        else object.nuclei.push(part)
+      }
+      for (const { cells, nuclei } of objects.values()) {
+        yield segmentationFeature(cells, nuclei)
+      }
+    },
+  }
 }
 
 export type ImportedRowFold = {

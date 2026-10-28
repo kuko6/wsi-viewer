@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   IconAdjustmentsHorizontal,
@@ -7,6 +8,7 @@ import {
   IconEyeOff,
 } from '@tabler/icons-react'
 import type { Rgb } from '../model/annotationDisplay'
+import { useMinimalNameTooltip } from '../useMinimalNameTooltip'
 
 // How the group is colored at a glance: one ring for a single outline color,
 // or up to four overlapping dots for class or per cell colors.
@@ -51,6 +53,21 @@ export function AnnotationGroup(props: {
   const { label, onOpenChange, onOpenSettings, onVisibleChange, open, visible } = props
   const visibilityLabel = `${visible ? 'Hide' : 'Show'} ${label}`
 
+  const headRef = useRef<HTMLDivElement>(null)
+  const nameRef = useRef<HTMLSpanElement>(null)
+  const actionsRef = useRef<HTMLSpanElement>(null)
+  const nameTooltip = useMinimalNameTooltip()
+  const showNameTooltip = () => {
+    if (!headRef.current || !nameRef.current) return
+    nameTooltip.show({
+      row: headRef.current,
+      name: nameRef.current,
+      text: label,
+      // The hover actions cover the end of the row (minimal.css).
+      coveredBy: actionsRef.current?.firstElementChild,
+    })
+  }
+
   const onToggleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     switch (event.key) {
@@ -88,16 +105,22 @@ export function AnnotationGroup(props: {
         props.settingsOpen ? 'settings-open' : '',
       ].filter(Boolean).join(' ')}
       data-group-key={props.groupKey}
+      ref={headRef}
     >
       <button
         type="button"
         className="minimal-group-toggle"
         aria-expanded={open}
-        title={onOpenSettings
-          ? `${label}: Enter opens display settings, H hides`
-          : label}
+        // Not a title: its native tooltip would show next to the name tooltip.
+        aria-description={onOpenSettings
+          ? 'Enter opens display settings, H hides'
+          : undefined}
         onClick={() => onOpenChange(!open)}
         onKeyDown={onToggleKeyDown}
+        onMouseEnter={showNameTooltip}
+        onMouseLeave={nameTooltip.hide}
+        onMouseDown={nameTooltip.hide}
+        onWheel={nameTooltip.hide}
       >
         {open ? (
           <IconChevronDown aria-hidden="true" size={12} stroke={1.7} />
@@ -113,10 +136,10 @@ export function AnnotationGroup(props: {
             ))
           )}
         </span>
-        <span className="name">{label}</span>
+        <span className="name" ref={nameRef}>{label}</span>
         <span className="count">{props.count.toLocaleString()}</span>
       </button>
-      <span className="actions">
+      <span className="actions" ref={actionsRef}>
         {props.extraActions}
         <button
           type="button"
@@ -145,6 +168,7 @@ export function AnnotationGroup(props: {
           </button>
         )}
       </span>
+      {nameTooltip.element}
     </div>
   )
 }

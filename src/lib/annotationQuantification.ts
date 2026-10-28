@@ -70,7 +70,7 @@ function normalizePixelType(pixelType: string | undefined): string {
   return (pixelType ?? '').toLowerCase()
 }
 
-function isFloatPixelType(pixelType: string | undefined): boolean {
+export function isFloatPixelType(pixelType: string | undefined): boolean {
   const t = normalizePixelType(pixelType)
   return t === 'float' || t === 'double' || t === 'float32' || t === 'float64'
 }

@@ -21,7 +21,10 @@ import {
   preparePolygonPoints,
 } from './lib/annotationGeometry'
 import { prepareFreehandPoints } from './lib/freehandAnnotation'
-import { importedSegmentationItems } from './lib/importedSegmentationAnnotations'
+import {
+  annotationExportFeatures,
+  importedSegmentationItems,
+} from './lib/importedSegmentationAnnotations'
 import {
   annotationDocumentFor,
   type AnnotationGeometrySnapshot,
@@ -388,10 +391,10 @@ export function useMinimalAnnotations(session: ImageSession | null) {
       if (!session) return false
       const snapshot = documentStore.getSnapshot()
       return saveAnnotationsGeoJson(
-        annotationExportItems(
+        annotationExportFeatures(annotationExportItems(
           snapshot.annotations,
           additionalAnnotations,
-        ),
+        )),
         imageName ?? session.fileName,
       )
     },

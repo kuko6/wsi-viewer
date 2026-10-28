@@ -8,7 +8,6 @@ import {
   IconTrash,
 } from '@tabler/icons-react'
 import { hexToRgb, rgbToHex } from '../../lib/color'
-import { importedCollectionFileName } from '../lib/importedSegmentationAnnotations'
 import {
   ANNOTATION_PRESET_COLORS,
   classColorFor,
@@ -19,6 +18,7 @@ import type {
   AnnotationDisplayActions,
   AnnotationGroupView,
 } from '../useMinimalAnnotationDisplay'
+import { useMinimalNameTooltip } from '../useMinimalNameTooltip'
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
 import { Slider } from './Slider'
 
@@ -52,6 +52,49 @@ function groupSummary(view: AnnotationGroupView): string {
   ].filter(Boolean).join(' / ')
 }
 
+// One color row: the preset swatches plus a custom color well.
+function ColorSetting(props: {
+  label: string
+  value: Rgb
+  onPick: (color: Rgb) => void
+}) {
+  const { label, onPick, value } = props
+  const customColor = !ANNOTATION_PRESET_COLORS.some((preset) =>
+    sameColor(preset.color, value),
+  )
+  return (
+    <div className="minimal-setting">
+      <span>{label}</span>
+      <div className="minimal-color-presets" role="group" aria-label={label}>
+        {ANNOTATION_PRESET_COLORS.map((preset) => (
+          <button
+            key={preset.name}
+            type="button"
+            style={{ background: rgbToHex(preset.color) }}
+            aria-label={preset.name}
+            title={preset.name}
+            aria-pressed={sameColor(preset.color, value)}
+            onClick={() => onPick(preset.color)}
+          />
+        ))}
+        <label
+          className={`custom${customColor ? ' selected' : ''}`}
+          title="Custom color…"
+          style={customColor ? { background: rgbToHex(value) } : undefined}
+        >
+          {!customColor && <IconPlus aria-hidden="true" size={10} stroke={1.8} />}
+          <input
+            type="color"
+            value={rgbToHex(value)}
+            aria-label={`Custom ${label.toLowerCase()} color`}
+            onChange={(event) => onPick(hexToRgb(event.currentTarget.value))}
+          />
+        </label>
+      </div>
+    </div>
+  )
+}
+
 // How one annotation group looks in this split (design system
 // AnnotationDisplaySettings). It replaces the annotation list in the same
 // drawer, macOS System Settings style; the back link or Escape returns.
@@ -71,6 +114,7 @@ export function AnnotationDisplaySettings(props: {
   const backRef = useRef<HTMLButtonElement>(null)
   const [classQuery, setClassQuery] = useState('')
   const [showAllClasses, setShowAllClasses] = useState(false)
+  const classNameTooltip = useMinimalNameTooltip()
 
   useEffect(() => {
     backRef.current?.focus()
@@ -150,13 +194,10 @@ export function AnnotationDisplaySettings(props: {
     : filteredClasses.slice(0, CLASS_LIST_LIMIT)
   const remainingClasses = filteredClasses.length - shownClasses.length
   const hasEditedClasses = Object.keys(display.classColors).length > 0
-  const fileName = imported ? importedCollectionFileName(group.key) : null
   const total = view.memberCount
-  const pickColor = (color: Rgb) =>
-    actions.updateGroup(group.key, { colorBy: 'single', color })
-  const customColor = !ANNOTATION_PRESET_COLORS.some((preset) =>
-    sameColor(preset.color, display.color),
-  )
+  // Imported cells with nuclei pick One color for each; nuclei of a file
+  // shown alone ("Nuclei" under Show) still use the nucleus color.
+  const paired = imported && view.cellCount > 0 && view.nucleusCount > 0
 
   return (
     <div className="minimal-tool-panel minimal-display-settings">
@@ -176,7 +217,6 @@ export function AnnotationDisplaySettings(props: {
             {group.label}
           </h2>
         </div>
-        {fileName && <p className="file" title={fileName}>{fileName}</p>}
         <p className="sub">{groupSummary(view)}</p>
       </header>
       <div className="minimal-display-settings-body">
@@ -227,37 +267,33 @@ export function AnnotationDisplaySettings(props: {
               onChange={(colorBy) => actions.updateGroup(group.key, { colorBy })}
             />
           </div>
-          {view.colorBy === 'single' && (
-            <div className="minimal-setting">
-              <span>Color</span>
-              <div className="minimal-color-presets" role="group" aria-label="Color">
-                {ANNOTATION_PRESET_COLORS.map((preset) => (
-                  <button
-                    key={preset.name}
-                    type="button"
-                    style={{ background: rgbToHex(preset.color) }}
-                    aria-label={preset.name}
-                    title={preset.name}
-                    aria-pressed={sameColor(preset.color, display.color)}
-                    onClick={() => pickColor(preset.color)}
-                  />
-                ))}
-                <label
-                  className={`custom${customColor ? ' selected' : ''}`}
-                  title="Custom color…"
-                  style={customColor ? { background: rgbToHex(display.color) } : undefined}
-                >
-                  {!customColor && <IconPlus aria-hidden="true" size={10} stroke={1.8} />}
-                  <input
-                    type="color"
-                    value={rgbToHex(display.color)}
-                    aria-label="Custom color"
-                    onChange={(event) => pickColor(hexToRgb(event.currentTarget.value))}
-                  />
-                </label>
-              </div>
-            </div>
-          )}
+          {view.colorBy === 'single' && (paired ? (
+            <>
+              {display.show !== 'nucleus' && (
+                <ColorSetting
+                  label="Cells"
+                  value={display.color}
+                  onPick={(color) =>
+                    actions.updateGroup(group.key, { colorBy: 'single', color })}
+                />
+              )}
+              {display.show !== 'cell' && (
+                <ColorSetting
+                  label="Nuclei"
+                  value={display.nucleusColor}
+                  onPick={(nucleusColor) =>
+                    actions.updateGroup(group.key, { colorBy: 'single', nucleusColor })}
+                />
+              )}
+            </>
+          ) : (
+            <ColorSetting
+              label="Color"
+              value={display.color}
+              onPick={(color) =>
+                actions.updateGroup(group.key, { colorBy: 'single', color })}
+            />
+          ))}
           {!imported && !model && view.colorBy === 'single' && (
             <p className="minimal-setting-hint">
               Shows all {countLabel(total, 'annotation')} in this color in this
@@ -329,7 +365,8 @@ export function AnnotationDisplaySettings(props: {
                     <label
                       className="minimal-class-swatch"
                       title={`Change color of ${entry.name}`}
-                      style={{ background: rgbToHex(color) }}
+                      // The dot is drawn from currentColor (minimal.css).
+                      style={{ color: rgbToHex(color) }}
                     >
                       <input
                         type="color"
@@ -343,7 +380,20 @@ export function AnnotationDisplaySettings(props: {
                           )}
                       />
                     </label>
-                    <span className="name" title={entry.name}>
+                    <span
+                      className="name"
+                      onMouseEnter={(event) => {
+                        const name = event.currentTarget
+                        classNameTooltip.show({
+                          row: name.closest('li') ?? name,
+                          name,
+                          text: entry.name,
+                        })
+                      }}
+                      onMouseLeave={classNameTooltip.hide}
+                      onMouseDown={classNameTooltip.hide}
+                      onWheel={classNameTooltip.hide}
+                    >
                       {entry.name}
                       {edited && <span className="edited">edited</span>}
                     </span>
@@ -382,6 +432,7 @@ export function AnnotationDisplaySettings(props: {
                 <li className="minimal-list-empty">No classes match</li>
               )}
             </ul>
+            {classNameTooltip.element}
           </section>
         )}
       </div>

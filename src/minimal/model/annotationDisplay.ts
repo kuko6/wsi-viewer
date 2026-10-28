@@ -44,6 +44,9 @@ export type AnnotationGroupDisplay = {
   opacity: number
   colorBy: AnnotationGroupColorMode
   color: Rgb
+  // One color for an imported group's nuclei; `color` then colors its cells.
+  // Unused by every other group.
+  nucleusColor: Rgb
   // Keyed by `segmentationClassKey` (the class's original color tuple), the
   // same key legacy `makeSegmentationColorAccessor` overrides use.
   classColors: Readonly<Record<string, Rgb>>
@@ -71,7 +74,7 @@ export const ANNOTATION_PRESET_COLORS: readonly { name: string; color: Rgb }[] =
 const LINE_ALPHA = 230
 const OPACITY_FILL = 0.31
 const OUTLINE_WIDTH = 1.5
-// Nuclei draw as a thinner inner outline in the same color as their cell.
+// Nuclei draw as a thinner inner outline (in their own color under One color).
 const NUCLEUS_OUTLINE_WIDTH = 1
 
 const NO_HIDDEN_CLASSES: ReadonlySet<string> = new Set()
@@ -86,14 +89,21 @@ const IMPORTED_DEFAULT: AnnotationGroupDisplay = Object.freeze({
   // reports that case as One color (see `effectiveColorMode`).
   colorBy: 'class',
   color: DEFAULT_SEGMENTATION_COLOR,
+  nucleusColor: DEFAULT_SEGMENTATION_COLOR,
   classColors: Object.freeze({}),
   hiddenClasses: NO_HIDDEN_CLASSES,
 })
+
+// A file whose cells carry nuclei draws them in two colors, so the nuclei
+// stand out inside their cells: preset Violet cells and Red nuclei.
+const IMPORTED_PAIRED_CELL_COLOR: Rgb = [167, 139, 250]
+const IMPORTED_PAIRED_NUCLEUS_COLOR: Rgb = [248, 113, 113]
 
 const DRAWN_DEFAULT: AnnotationGroupDisplay = Object.freeze({
   ...IMPORTED_DEFAULT,
   colorBy: 'own',
   color: ANNOTATION_DEFAULT_COLOR,
+  nucleusColor: ANNOTATION_DEFAULT_COLOR,
 })
 
 // Whole image nuclei: One color or Per nucleus. Nuclei the user made editable
@@ -102,6 +112,7 @@ const MODEL_DEFAULT: AnnotationGroupDisplay = Object.freeze({
   ...IMPORTED_DEFAULT,
   colorBy: 'single',
   color: ANNOTATION_DEFAULT_COLOR,
+  nucleusColor: ANNOTATION_DEFAULT_COLOR,
 })
 
 export function defaultGroupDisplay(
@@ -109,6 +120,35 @@ export function defaultGroupDisplay(
 ): AnnotationGroupDisplay {
   if (kind === 'imported') return IMPORTED_DEFAULT
   return kind === 'model' ? MODEL_DEFAULT : DRAWN_DEFAULT
+}
+
+// Content-aware defaults for groups the user has not styled yet, keyed by
+// group key. Only imported groups need them: the key alone cannot tell whether
+// a file has classes or nuclei. Changing a setting stores the whole display,
+// so a styled group no longer follows its contents.
+export type AnnotationDisplayDefaults = ReadonlyMap<string, AnnotationGroupDisplay>
+
+const IMPORTED_PAIRED_DEFAULT: AnnotationGroupDisplay = Object.freeze({
+  ...IMPORTED_DEFAULT,
+  // Unclassified draws in `segmentation-default` under Class, not in the
+  // paired colors, so a classless file starts on One color instead.
+  colorBy: 'single',
+  color: IMPORTED_PAIRED_CELL_COLOR,
+  nucleusColor: IMPORTED_PAIRED_NUCLEUS_COLOR,
+})
+const IMPORTED_PAIRED_CLASS_DEFAULT: AnnotationGroupDisplay = Object.freeze({
+  ...IMPORTED_PAIRED_DEFAULT,
+  colorBy: 'class',
+})
+
+// Constants, so a default keeps its identity while the group's contents
+// change and memoized views and layers stay valid.
+export function importedGroupDefault(
+  hasClasses: boolean,
+  hasNuclei: boolean,
+): AnnotationGroupDisplay {
+  if (!hasNuclei) return IMPORTED_DEFAULT
+  return hasClasses ? IMPORTED_PAIRED_CLASS_DEFAULT : IMPORTED_PAIRED_DEFAULT
 }
 
 // The run-wide ordinal at the end of a whole image nucleus id
@@ -142,8 +182,9 @@ export function fillAlpha(display: AnnotationGroupDisplay): number | null {
 export function groupDisplayFor(
   settings: AnnotationDisplaySettings,
   groupKey: string,
+  defaults?: AnnotationDisplayDefaults,
 ): AnnotationGroupDisplay {
-  return settings.get(groupKey) ??
+  return settings.get(groupKey) ?? defaults?.get(groupKey) ??
     defaultGroupDisplay(annotationGroupKindForKey(groupKey))
 }
 
@@ -291,6 +332,7 @@ type ColorAccessor = ReturnType<typeof makeSegmentationColorAccessor>
 // keep identical style objects between pointer frames.
 export function createAnnotationStyleResolver(
   settings: AnnotationDisplaySettings,
+  defaults: AnnotationDisplayDefaults,
 ): AnnotationStyleResolver {
   const cache = new WeakMap<ImageAnnotation, AnnotationRenderStyle>()
   const accessors = new Map<AnnotationGroupDisplay, ColorAccessor>()
@@ -310,7 +352,8 @@ export function createAnnotationStyleResolver(
   return (annotation) => {
     const cached = cache.get(annotation)
     if (cached) return cached
-    const display = groupDisplayFor(settings, annotationGroupKey(annotation))
+    const display = groupDisplayFor(settings, annotationGroupKey(annotation), defaults)
+    const nucleus = importedSegmentationKind(annotation.collectionId) === 'nucleus'
     let color: Rgb
     const ordinal = wholeSlideNucleusOrdinal(annotation)
     if (ordinal !== null) {
@@ -318,7 +361,7 @@ export function createAnnotationStyleResolver(
     } else if (display.colorBy === 'own') {
       color = annotation.color
     } else if (display.colorBy === 'single') {
-      color = display.color
+      color = nucleus ? display.nucleusColor : display.color
     } else {
       // Per cell seeds the golden-angle hue from the source feature index so
       // a cell and its nucleus share one hue, as in the legacy overlay.
@@ -334,7 +377,7 @@ export function createAnnotationStyleResolver(
       ownColor: ordinal === null && display.colorBy === 'own',
       line: [color[0], color[1], color[2], lineAlpha(display)],
       fill: fill === null ? null : [color[0], color[1], color[2], fill],
-      width: importedSegmentationKind(annotation.collectionId) === 'nucleus'
+      width: nucleus
         ? NUCLEUS_OUTLINE_WIDTH
         : OUTLINE_WIDTH,
     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { IconX } from '@tabler/icons-react'
 import {
+  isFloatPixelType,
   quantifyAnnotation,
   type AnnotationQuantificationResult,
 } from '../../lib/annotationQuantification'
@@ -15,10 +16,15 @@ type MeasurementRequest = Parameters<typeof quantifyAnnotation>[0]
 const PLACEHOLDER = '–'
 
 // Locale separators and tabular figures; unknown values keep their cell with
-// a dash so the layout does not jump while measuring.
-function formatNumber(value: number | undefined, maximumFractionDigits: number) {
+// a dash so the layout does not jump while measuring. A minimum fixes the
+// decimals, so a column's numbers line up on the decimal point.
+function formatNumber(
+  value: number | undefined,
+  maximumFractionDigits: number,
+  minimumFractionDigits = 0,
+) {
   return value !== undefined && Number.isFinite(value)
-    ? value.toLocaleString(undefined, { maximumFractionDigits })
+    ? value.toLocaleString(undefined, { minimumFractionDigits, maximumFractionDigits })
     : PLACEHOLDER
 }
 
@@ -28,7 +34,7 @@ function unit(value: number | undefined, suffix: string, digits: number) {
 }
 
 // The selected annotation's measurements, as a card floating in the focused
-// split's top-left corner (MinimalViewerChrome) rather than inside the
+// split's bottom-left corner (MinimalPane) rather than inside the
 // Annotations inspector, where they took the list's room. Values are read
 // from the session's raw pixels, never the pane's display-type wrapper.
 export function AnnotationMeasurementDetails({
@@ -104,9 +110,11 @@ export function AnnotationMeasurementDetails({
     ['Area', unit(result?.geometry.area, 'px²', 1)],
     ['Perimeter', unit(result?.geometry.perimeter, 'px', 1)],
   ]
-  // On a row of its own with labelled axes: "x, y" with thousands
-  // separators read as four numbers.
+  // Labelled axes: "x, y" with thousands separators read as four numbers.
   const centroid = result?.centroid
+  // Integer pixels: min and max are whole, mean and median keep one decimal
+  // (an even count's median can end in .5). Float pixels keep two throughout.
+  const statDigits = isFloatPixelType(pixelType) ? [2, 2, 2, 2] : [0, 0, 1, 1]
   const classification = annotation.sourceProperties?.classification?.name
   const subtitle = [
     classification ? formatClassificationName(classification) : null,
@@ -163,11 +171,13 @@ export function AnnotationMeasurementDetails({
           ))}
           <div className="wide">
             <dt>Centroid</dt>
-            <dd>
+            <dd className="centroid">
               {centroid ? (
                 <>
-                  <span className="axis">x</span> {formatNumber(centroid.x, 0)}
-                  <span className="axis">y</span> {formatNumber(centroid.y, 0)}
+                  <span className="axis">x</span>
+                  <span>{formatNumber(centroid.x, 0)}</span>
+                  <span className="axis">y</span>
+                  <span>{formatNumber(centroid.y, 0)}</span>
                 </>
               ) : PLACEHOLDER}
             </dd>
@@ -189,7 +199,9 @@ export function AnnotationMeasurementDetails({
                 <tr key={row.index}>
                   <th scope="row" title={row.name}>{row.name}</th>
                   {row.values.map((value, column) => (
-                    <td key={column}>{formatNumber(value, column < 2 ? 0 : 1)}</td>
+                    <td key={column}>
+                      {formatNumber(value, statDigits[column], statDigits[column])}
+                    </td>
                   ))}
                 </tr>
               ))}

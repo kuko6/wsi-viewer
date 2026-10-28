@@ -1,9 +1,11 @@
-import type { ComponentType } from 'react'
-import type { MinimalPaneActions } from '../../types'
+import { useState, type ComponentType } from 'react'
+import type { MinimalPaneActions, SegmentationMode } from '../../types'
 import type { DisplayTypeOption } from '../lib/displayTypeOptions'
 import type { MinimalDisplayType } from '../useMinimalChannels'
 import {
   IconCheck,
+  IconChevronDown,
+  IconChevronRight,
   IconFileImport,
   IconFolderOpen,
   IconLayoutColumns,
@@ -20,12 +22,19 @@ import {
 
 type IconComponent = ComponentType<IconProps>
 
+// The Segmentation section's Show choices, in the settings' order.
+const SEGMENTATION_SHOW_OPTIONS: readonly { value: SegmentationMode; label: string }[] = [
+  { value: 'cell', label: 'Cells' },
+  { value: 'nucleus', label: 'Nuclei' },
+  { value: 'both', label: 'Cells and nuclei' },
+]
+
 // Keeps unchecked radio rows aligned with the checked one.
 function IconBlank(props: IconProps) {
   return <span className="minimal-icon-blank" aria-hidden={props['aria-hidden']} />
 }
 
-function PaneOption(props: {
+function PaneMenuItem(props: {
   icon: IconComponent
   label: string
   contextMenu: boolean
@@ -34,6 +43,12 @@ function PaneOption(props: {
   active?: boolean
   checked?: boolean
   radio?: boolean
+  // Muted text at the row's end: a roll-down row's current choice.
+  detail?: string
+  // Set on a row that rolls its choices down beneath it instead of acting.
+  expanded?: boolean
+  // One of those choices, indented under the row's label.
+  nested?: boolean
   title?: string
   onClick: () => void
 }) {
@@ -45,6 +60,7 @@ function PaneOption(props: {
         'minimal-pane-action',
         props.destructive ? 'destructive' : '',
         props.active ? 'active' : '',
+        props.nested ? 'nested' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -64,17 +80,22 @@ function PaneOption(props: {
       aria-pressed={
         !props.contextMenu && checkable ? props.checked : undefined
       }
+      aria-expanded={props.expanded}
       tabIndex={props.contextMenu ? -1 : undefined}
       title={props.title}
       onClick={props.onClick}
     >
       <props.icon aria-hidden="true" size={14} stroke={1.6} />
       <span className="name">{props.label}</span>
+      {props.detail && <span className="detail">{props.detail}</span>}
     </button>
   )
 }
 
-export function MinimalPaneOptions(props: {
+// A split's actions (design system PaneMenu), from one list: in the Pane
+// inspector (`drawer`) and, compact, at the pointer (`context`, through
+// PaneMenuPopup) on right click and from the tab bar's split menu.
+export function PaneMenu(props: {
   variant: 'drawer' | 'context'
   loading: boolean
   hasImage: boolean
@@ -84,6 +105,15 @@ export function MinimalPaneOptions(props: {
   canClosePane: boolean
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
+  // The pane's imported segmentation, as its display settings have it: which
+  // outlines show and whether they are filled. `show` is null while several
+  // imports differ, and absent when none has both cells and nuclei.
+  segmentation?: {
+    show?: SegmentationMode | null
+    filled: boolean
+    onShowChange: (show: SegmentationMode) => void
+    onFilledChange: (filled: boolean) => void
+  } | null
   // GeoJSON annotations or a segmentation for this split's image; the
   // annotation list's Import does the same.
   importAnnotations?: { disabled: boolean; onImport: () => void } | null
@@ -98,6 +128,10 @@ export function MinimalPaneOptions(props: {
 }) {
   const contextMenu = props.variant === 'context'
   const classLegend = props.classLegend
+  const segmentation = props.segmentation
+  // Segmentation's Show rolls its three choices down on demand, so it takes
+  // one row of the menu until it is needed.
+  const [showChoicesOpen, setShowChoicesOpen] = useState(false)
   const displayType = props.displayType
   const importAnnotations = props.importAnnotations
   const runAction = (action: () => void) => {
@@ -114,14 +148,14 @@ export function MinimalPaneOptions(props: {
         .filter(Boolean)
         .join(' ')}
     >
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconFolderOpen}
         label="Open image…"
         disabled={props.loading}
         onClick={() => runAction(props.actions.openImage)}
       />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconX}
         label="Close image"
@@ -131,7 +165,7 @@ export function MinimalPaneOptions(props: {
       {importAnnotations && (
         <>
           <div className="minimal-menu-sep" role="separator" />
-          <PaneOption
+          <PaneMenuItem
             contextMenu={contextMenu}
             icon={IconFileImport}
             label="Import segmentation…"
@@ -142,19 +176,19 @@ export function MinimalPaneOptions(props: {
         </>
       )}
       <div className="minimal-menu-sep" role="separator" />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconLayoutColumns}
         label="Split right"
         onClick={() => runAction(props.actions.splitRight)}
       />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconLayoutRows}
         label="Split below"
         onClick={() => runAction(props.actions.splitBelow)}
       />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconSquareHalf}
         label="Mirror pane"
@@ -162,7 +196,7 @@ export function MinimalPaneOptions(props: {
         onClick={() => runAction(props.actions.mirror)}
       />
       <div className="minimal-menu-sep" role="separator" />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconTarget}
         label={props.isAnchor ? 'View anchor' : 'Set as view anchor'}
@@ -172,7 +206,7 @@ export function MinimalPaneOptions(props: {
         title="Use this pane as the source for one-shot view matching"
         onClick={() => runAction(props.actions.setAnchor)}
       />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconZoomCheck}
         label="Match view to anchor"
@@ -180,7 +214,7 @@ export function MinimalPaneOptions(props: {
         title="Match the anchor position and zoom while preserving each pane's rotation"
         onClick={() => runAction(props.actions.matchToAnchor)}
       />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconLink}
         label="Synchronize movement"
@@ -194,10 +228,54 @@ export function MinimalPaneOptions(props: {
             : props.actions.toggleSynchronized
         }
       />
+      {(segmentation || classLegend) && (
+        <div className="minimal-menu-sep" role="separator" />
+      )}
+      {segmentation && (
+        <>
+          {segmentation.show !== undefined && (
+            <PaneMenuItem
+              contextMenu={contextMenu}
+              icon={showChoicesOpen ? IconChevronDown : IconChevronRight}
+              label="Show"
+              detail={SEGMENTATION_SHOW_OPTIONS.find(
+                (option) => option.value === segmentation.show,
+              )?.label ?? 'Mixed'}
+              expanded={showChoicesOpen}
+              onClick={() => setShowChoicesOpen((open) => !open)}
+            />
+          )}
+          {segmentation.show !== undefined && showChoicesOpen &&
+            SEGMENTATION_SHOW_OPTIONS.map((option) => (
+              <PaneMenuItem
+                key={option.value}
+                contextMenu={contextMenu}
+                icon={option.value === segmentation.show ? IconCheck : IconBlank}
+                label={option.label}
+                radio
+                nested
+                active={option.value === segmentation.show}
+                checked={option.value === segmentation.show}
+                onClick={() =>
+                  runAction(() => segmentation.onShowChange(option.value))
+                }
+              />
+            ))}
+          <PaneMenuItem
+            contextMenu={contextMenu}
+            icon={segmentation.filled ? IconCheck : IconBlank}
+            label="Filled"
+            active={segmentation.filled}
+            checked={segmentation.filled}
+            onClick={() =>
+              runAction(() => segmentation.onFilledChange(!segmentation.filled))
+            }
+          />
+        </>
+      )}
       {classLegend && (
         <>
-          <div className="minimal-menu-sep" role="separator" />
-          <PaneOption
+          <PaneMenuItem
             contextMenu={contextMenu}
             icon={IconListDetails}
             label="Show class legend"
@@ -220,7 +298,7 @@ export function MinimalPaneOptions(props: {
           {/*   Display as */}
           {/* </div> */}
           {/* {displayType.options.map((option) => ( */}
-          {/*   <PaneOption */}
+          {/*   <PaneMenuItem */}
           {/*     key={option.value} */}
           {/*     contextMenu={contextMenu} */}
           {/*     icon={option.value === displayType.value ? IconCheck : IconBlank} */}
@@ -237,7 +315,7 @@ export function MinimalPaneOptions(props: {
         </>
       )}
       <div className="minimal-menu-sep" role="separator" />
-      <PaneOption
+      <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconSquareX}
         label="Close pane"

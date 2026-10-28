@@ -16,6 +16,7 @@ import {
 import {
   type AnnotationPointerInfo,
   type DeckInteractionEvent,
+  hasAlternateModifier,
   isRightButtonEvent,
   validAnnotationPoint,
 } from './lib/annotationPointer'
@@ -162,6 +163,7 @@ export function useMinimalAnnotationInteraction(args: {
   ) => void
   onSmartSegment: (prompt: SmartSegmentationPrompt) => void
   onSelectAnnotation: (id: string | null) => void
+  onDeleteAnnotation: (id: string) => void
   onPickWholeSlideNucleus?: (point: AnnotationPoint) => boolean
   onPreviewAnnotationPoints: (id: string, points: AnnotationPoint[]) => void
   onRestoreAnnotationGeometry: (
@@ -180,6 +182,7 @@ export function useMinimalAnnotationInteraction(args: {
     height,
     onCommitAnnotationGeometry,
     onCreateAnnotation,
+    onDeleteAnnotation,
     onPreviewAnnotationPoints,
     onPickWholeSlideNucleus,
     onRestoreAnnotationGeometry,
@@ -205,6 +208,20 @@ export function useMinimalAnnotationInteraction(args: {
     annotationTool !== null &&
     !(annotationTool === 'smart' && smartSegmentationBusy)
   const drawingMode = annotationMode && !temporaryPan
+  const canvasDeleteEnabled = editingAllowed && annotationTool === null
+
+  // ⌥ click deletes an annotation in Select mode (the same mode in which ⌥
+  // click on a vertex deletes only that vertex). Deleting through the list
+  // selects the next row for keyboard flow, but the next row can be anywhere
+  // on the slide, so a canvas delete of the selected annotation clears the
+  // selection instead. Undo restores the annotation.
+  const deleteAnnotationFromCanvas = useCallback(
+    (id: string) => {
+      onDeleteAnnotation(id)
+      if (id === selectedAnnotationId) onSelectAnnotation(null)
+    },
+    [onDeleteAnnotation, onSelectAnnotation, selectedAnnotationId],
+  )
   const editing = useMinimalAnnotationEditing({
     enabled: editingAllowed && annotationTool === null,
     temporarilyPanning: temporaryPan,
@@ -212,6 +229,7 @@ export function useMinimalAnnotationInteraction(args: {
     selectedAnnotationId,
     sessionId,
     onSelectAnnotation,
+    onDeleteAnnotation: deleteAnnotationFromCanvas,
     onPreviewAnnotationPoints,
     onRestoreAnnotationGeometry,
     onCommitAnnotationGeometry,
@@ -666,21 +684,29 @@ export function useMinimalAnnotationInteraction(args: {
       const coordinate = info.coordinate
       if (!coordinate) return
       const [x, y] = coordinate
+      const deleting =
+        canvasDeleteEnabled && hasAlternateModifier(event?.srcEvent)
       for (let index = annotations.length - 1; index >= 0; index--) {
         const annotation = annotations[index]
         const [minX, minY, maxX, maxY] = annotationBounds(annotation.points)
         if (x < minX || x > maxX || y < minY || y > maxY) continue
         if (pointInAnnotationPolygon(x, y, annotation.points)) {
-          onSelectAnnotation(annotation.id)
+          if (deleting) deleteAnnotationFromCanvas(annotation.id)
+          else onSelectAnnotation(annotation.id)
           return
         }
       }
+      // A missed ⌥ click changes nothing: it neither clears the selection
+      // nor picks a whole image nucleus, which this gesture cannot delete.
+      if (deleting) return
       if (onPickWholeSlideNucleus?.(point)) return
       onSelectAnnotation(null)
     },
     [
       annotationTool,
       annotations,
+      canvasDeleteEnabled,
+      deleteAnnotationFromCanvas,
       finishPolygonDraft,
       onSelectAnnotation,
       onPickWholeSlideNucleus,

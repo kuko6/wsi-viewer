@@ -170,6 +170,7 @@ export function useMinimalAnnotationEditing(args: {
   selectedAnnotationId: string | null
   sessionId: string | null
   onSelectAnnotation: (id: string | null) => void
+  onDeleteAnnotation: (id: string) => void
   onPreviewAnnotationPoints: (id: string, points: AnnotationPoint[]) => void
   onRestoreAnnotationGeometry: (
     id: string,
@@ -184,6 +185,7 @@ export function useMinimalAnnotationEditing(args: {
     annotations,
     enabled,
     onCommitAnnotationGeometry,
+    onDeleteAnnotation,
     onPreviewAnnotationPoints,
     onRestoreAnnotationGeometry,
     onSelectAnnotation,
@@ -476,6 +478,17 @@ export function useMinimalAnnotationEditing(args: {
       ) {
         return false
       }
+      // ⌥ click deletes the annotation anywhere on it. The edge band reaches
+      // a few pixels outside the outline, past the canvas's inside-polygon
+      // hit test, so it has to delete here rather than fall through.
+      if (hasAlternateModifier(event.srcEvent)) {
+        if (temporarilyPanningRef.current) return false
+        event.srcEvent?.preventDefault()
+        event.srcEvent?.stopPropagation()
+        setInsertionHandle(null)
+        onDeleteAnnotation(info.object.id)
+        return true
+      }
       const clicked = validAnnotationPoint(info.coordinate)
       const annotation = annotations.find(
         (candidate) => candidate.id === info.object?.id,
@@ -510,6 +523,7 @@ export function useMinimalAnnotationEditing(args: {
     [
       annotations,
       onCommitAnnotationGeometry,
+      onDeleteAnnotation,
       onPreviewAnnotationPoints,
       onSelectAnnotation,
     ],

@@ -32,7 +32,7 @@ import { AnnotationListPanel } from "./AnnotationListPanel";
 import type { ScreenRect } from "../model/screenRect";
 import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
-import { MinimalPaneOptions } from "./MinimalPaneOptions";
+import { PaneMenu } from "./PaneMenu";
 import { AnnotationToolbar } from "./AnnotationToolbar";
 
 export type MinimalViewerTool =
@@ -245,7 +245,7 @@ export function MinimalViewerChrome(props: {
           <h2 id="minimal-pane-tools-title">Pane</h2>
           <p className="file">{props.fileName ?? "Empty pane"}</p>
         </header>
-        <MinimalPaneOptions
+        <PaneMenu
           variant="drawer"
           loading={props.loading}
           hasImage={hasImage}

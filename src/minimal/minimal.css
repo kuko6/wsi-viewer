@@ -439,8 +439,10 @@ button:disabled {
 }
 
 /* A cut-off tab's full name, under the tab after a short hover. It wraps
-   rather than leaving the split. */
-.minimal-tab-tooltip {
+   rather than leaving the split. Annotation group names use the same
+   tooltip (.minimal-name-tooltip). */
+.minimal-tab-tooltip,
+.minimal-name-tooltip {
   position: absolute;
   z-index: var(--z-popover);
   top: calc(100% + var(--space-4));
@@ -453,6 +455,15 @@ button:disabled {
   font: var(--type-label);
   overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+/* A cut-off annotation group name in full (AnnotationGroup), placed from
+   script under its row. Shifted by its padding and border so its text
+   starts where the name does. */
+.minimal-name-tooltip {
+  position: fixed;
+  margin-top: var(--space-4);
+  transform: translateX(calc(-1 * (var(--space-8) + 1px)));
 }
 
 /* Where a dragged tab would land in this bar. */
@@ -746,10 +757,10 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   color: var(--accent);
 }
 
-/* A text toggle that is on (the histogram's Log). */
-.minimal-link[aria-pressed="true"] {
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
+/* A text toggle that is on (the histogram's Log). Its padding comes from
+   where it sits, the same on or off, so turning it on only fills it in. */
+.minimal-link[aria-pressed="true"],
+.minimal-link[aria-pressed="true"]:hover:not(:disabled) {
   color: var(--accent);
   background: var(--accent-selected);
 }
@@ -1522,6 +1533,19 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   padding: 0 var(--space-8);
 }
 
+/* A roll-down row's current choice, at the row's end (Segmentation's Show). */
+.minimal-pane-action .detail {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-12);
+  color: var(--text-muted);
+}
+
+/* The choices such a row rolls down, their checks under its label. */
+.minimal-pane-actions.context .minimal-pane-action.nested {
+  padding-left: calc(2 * var(--space-8) + var(--icon-sm));
+}
+
 .minimal-pane-actions.context .minimal-menu-heading {
   padding: var(--space-4) var(--space-8) var(--space-2);
   color: var(--text-muted);
@@ -1558,6 +1582,24 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Log, Auto and Reset as pills of one size: Log fills in when on, the
+   others only on hover, so nothing moves as Log toggles. */
+.minimal-contrast-editor > header .actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.minimal-contrast-editor > header .actions .minimal-link {
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-md);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-contrast-editor > header .actions .minimal-link:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--surface-raised);
 }
 
 .minimal-contrast-editor .fields {
@@ -1648,6 +1690,7 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 }
 
 .minimal-group-head {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: var(--row-height);
@@ -1697,6 +1740,31 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
 .minimal-group-head .actions {
   display: flex;
   padding-right: var(--space-2);
+}
+
+/* Hover actions take no room at rest: up to three hidden buttons left the
+   name about 100px. They cover the count on hover or keyboard focus
+   instead, on the row's own (transitioning) background, faded in over the
+   end of the name. A row with an action that stays shown (eye-off on a
+   hidden group, settings open) keeps them in the row, as an overlay would
+   cover its count for good. */
+.minimal-group-head:not(.is-hidden, .settings-open) .actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  align-items: center;
+  padding-left: var(--space-12);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background-color: inherit;
+  /* A mask reads only alpha, so black here is not a color on screen. */
+  mask-image: linear-gradient(to right, transparent, black var(--space-12));
+  visibility: hidden;
+}
+
+.minimal-group-head:hover .actions,
+.minimal-group-head:focus-within .actions {
+  visibility: visible;
 }
 
 /* Actions stay out of the way until hover or keyboard focus. */
@@ -2035,7 +2103,8 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   white-space: nowrap;
 }
 
-/* The centroid takes a row of its own, its value across the rest of it. */
+/* The centroid takes a row of its own, x above y. The axis letters get a
+   column of their own so both values start at the same place. */
 .minimal-measurements-grid .wide dt {
   grid-column: 1;
 }
@@ -2044,12 +2113,19 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   grid-column: 2 / -1;
 }
 
-.minimal-measurements-grid .axis {
-  color: var(--text-muted);
+.minimal-measurements-grid .centroid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
 }
 
-.minimal-measurements-grid .axis + .axis {
-  margin-left: var(--space-12);
+.minimal-measurements-grid .centroid > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.minimal-measurements-grid .axis {
+  color: var(--text-muted);
 }
 
 .minimal-measurements-grid[aria-busy='true'] dd {
@@ -2385,12 +2461,15 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   list-style: none;
 }
 
+/* Sized like the annotation list's class rows (.minimal-group-head): the
+   same row height and margin, so both lists keep one pitch. */
 .minimal-class-row {
   display: grid;
   grid-template-columns: var(--class-swatch) minmax(0, 1fr) auto var(--icon-button-sm);
   min-height: var(--row-height);
   align-items: center;
   gap: var(--space-8);
+  margin: var(--space-2) 0;
   padding: 0 var(--space-4) 0 var(--space-8);
   border-radius: var(--radius-md);
   transition: background-color var(--motion-hover);
@@ -2423,13 +2502,25 @@ html.minimal-pane-dragging .minimal-floating-chrome * {
   opacity: var(--opacity-hidden-row);
 }
 
+/* The class color as the list's dot (chip-size), centered in a larger
+   target that opens the color picker. */
 .minimal-class-swatch {
   position: relative;
+  display: grid;
   width: var(--class-swatch);
   height: var(--class-swatch);
+  place-items: center;
   overflow: hidden;
   border-radius: var(--radius-full);
+}
+
+.minimal-class-swatch::before {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  border-radius: var(--radius-full);
+  background: currentColor;
   box-shadow: var(--swatch-ring);
+  content: '';
 }
 
 /* Class legend on the slide ---------------------------------------------- */

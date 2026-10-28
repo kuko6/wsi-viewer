@@ -42,6 +42,13 @@ const ANNOTATION_DOT_LOD_THRESHOLD_PX = 4
 const EDIT_HANDLE_OUTLINE: [number, number, number, number] = [
   20, 158, 255, 255,
 ]
+// While a class is picked out (hovering it in the class legend), every other
+// annotation fades to this opacity.
+const HIGHLIGHT_DIMMED_OPACITY = 0.25
+
+function opaque([r, g, b]: readonly number[]): [number, number, number, number] {
+  return [r, g, b, 255]
+}
 
 type AnnotationPath = {
   id: string
@@ -131,6 +138,9 @@ export function useMinimalAnnotationLayers(args: {
   // Per-split group display settings (color, opacity, fill). A new resolver
   // means the settings changed; document edits keep the same one.
   styleResolver: AnnotationStyleResolver
+  // Annotations drawn at full strength over the rest, which fade; null when
+  // nothing is picked out.
+  highlightedIds: ReadonlySet<string> | null
   zoom: number
   isNavigating: boolean
   selectedAnnotationId: string | null
@@ -190,6 +200,7 @@ export function useMinimalAnnotationLayers(args: {
     draftTool,
     editingEnabled,
     hasImage,
+    highlightedIds,
     insertionHandle,
     polygonHoverPoint,
     selectedAnnotation,
@@ -288,6 +299,10 @@ export function useMinimalAnnotationLayers(args: {
     isNavigating ||
     overview.averageSize * Math.pow(2, zoom) < ANNOTATION_DOT_LOD_THRESHOLD_PX
   )
+  // Fading is the layers' `opacity`, a uniform: it rebuilds no geometry or
+  // colors, so hovering through the legend stays cheap with tens of
+  // thousands of cells. Only the picked-out annotations are drawn again.
+  const dimmedOpacity = highlightedIds ? HIGHLIGHT_DIMMED_OPACITY : 1
 
   // Only the selected annotation gets an invisible filled picking surface.
   // This makes dragging anywhere inside the region move it without returning
@@ -333,6 +348,7 @@ export function useMinimalAnnotationLayers(args: {
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           visible: !useDots,
+          opacity: dimmedOpacity,
           getPath: (datum) => datum.path,
           getColor: (datum) => datum.style.line,
           getWidth: (datum) => datum.style.width,
@@ -341,7 +357,7 @@ export function useMinimalAnnotationLayers(args: {
           parameters: OVERLAY_DEPTH_PARAMS,
         }),
     )
-  }, [annotationPathChunks, hasImage, useDots])
+  }, [annotationPathChunks, dimmedOpacity, hasImage, useDots])
 
   const fillLayers = useMemo<Layer[]>(() => {
     if (!hasImage) return []
@@ -353,6 +369,9 @@ export function useMinimalAnnotationLayers(args: {
           coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
           pickable: false,
           visible: !useDots,
+          // Picked-out cells fade with the rest here: filling them again
+          // would triangulate them on every hover. Their outline stands out.
+          opacity: dimmedOpacity,
           filled: true,
           stroked: false,
           getPolygon: (annotation) => annotation.points,
@@ -362,7 +381,7 @@ export function useMinimalAnnotationLayers(args: {
           parameters: OVERLAY_DEPTH_PARAMS,
         }),
     )
-  }, [fillChunks, hasImage, styleResolver, useDots])
+  }, [dimmedOpacity, fillChunks, hasImage, styleResolver, useDots])
 
   const overviewLayer = useMemo<Layer | null>(() => {
     if (!hasImage || !overview) return null
@@ -372,6 +391,7 @@ export function useMinimalAnnotationLayers(args: {
       coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
       pickable: false,
       visible: useDots,
+      opacity: dimmedOpacity,
       filled: true,
       stroked: false,
       radiusUnits: 'pixels',
@@ -379,7 +399,73 @@ export function useMinimalAnnotationLayers(args: {
       radiusMinPixels: 1,
       parameters: OVERLAY_DEPTH_PARAMS,
     })
-  }, [hasImage, overview, useDots])
+  }, [dimmedOpacity, hasImage, overview, useDots])
+
+  // The picked-out annotations over the faded rest: outlines at full
+  // strength and a little wider, or, zoomed out to dots, their dots. Both
+  // stay built while highlighting and only swap visibility, like the
+  // layers they sit on, so navigating does not rebuild them.
+  const highlightPaths = useMemo(
+    () => highlightedIds
+      ? annotationPaths.filter((path) => highlightedIds.has(path.id))
+      : [],
+    [annotationPaths, highlightedIds],
+  )
+  const highlightDots = useMemo(
+    () => highlightedIds && overview
+      ? annotations.filter((annotation) => highlightedIds.has(annotation.id))
+      : [],
+    [annotations, highlightedIds, overview],
+  )
+  const highlightLayers = useMemo<Layer[]>(() => {
+    if (!hasImage || !highlightedIds) return []
+    const layers: Layer[] = [
+      new PathLayer<AnnotationPath>({
+        id: `minimal-path-annotation-highlight-#${DETAIL_VIEW_ID}#`,
+        data: highlightPaths,
+        coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+        pickable: false,
+        visible: !useDots,
+        getPath: (datum) => datum.path,
+        getColor: (datum) => opaque(datum.style.line),
+        getWidth: (datum) => datum.style.width + 1,
+        widthUnits: 'pixels',
+        widthMinPixels: 1,
+        parameters: OVERLAY_DEPTH_PARAMS,
+      }),
+    ]
+    if (highlightDots.length > 0) {
+      layers.push(
+        new ScatterplotLayer<ImageAnnotation>({
+          id: `minimal-annotation-highlight-dots-#${DETAIL_VIEW_ID}#`,
+          data: highlightDots,
+          coordinateSystem: COORDINATE_SYSTEM.CARTESIAN,
+          pickable: false,
+          visible: useDots,
+          filled: true,
+          stroked: false,
+          radiusUnits: 'pixels',
+          getPosition: (annotation) => {
+            const point = annotationOverview(annotation.points)
+            return [point.x, point.y]
+          },
+          getRadius: 2,
+          radiusMinPixels: 1,
+          getFillColor: (annotation) => opaque(styleResolver(annotation).line),
+          updateTriggers: { getFillColor: styleResolver },
+          parameters: OVERLAY_DEPTH_PARAMS,
+        }),
+      )
+    }
+    return layers
+  }, [
+    hasImage,
+    highlightDots,
+    highlightPaths,
+    highlightedIds,
+    styleResolver,
+    useDots,
+  ])
 
   // Selection is a one-object overlay, so changing the selected annotation no
   // longer invalidates color and width attributes across every saved outline.
@@ -610,6 +696,7 @@ export function useMinimalAnnotationLayers(args: {
         ...fillLayers,
         ...committedLayers,
         overviewLayer,
+        ...highlightLayers,
         selectedOutlineLayer,
         editBodyLayer,
         editEdgeLayer,
@@ -626,6 +713,7 @@ export function useMinimalAnnotationLayers(args: {
       draftLayer,
       editBodyLayer,
       editEdgeLayer,
+      highlightLayers,
       insertionLayer,
       polygonDraftVertexLayer,
       selectedOutlineLayer,

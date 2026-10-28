@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   IconChevronDown,
   IconChevronUp,
@@ -14,7 +15,8 @@ import {
 // A key in the split's bottom-left corner (.minimal-stage-corner, under the
 // measurements card) saying which color means which class, so a slide on a
 // shared screen or in a screenshot explains itself.
-// Clicking a row toggles that class, like its eye in the display settings.
+// Clicking a row toggles that class, like its eye in the display settings;
+// pointing at a row (or focusing it) picks its class out on the slide.
 // The header folds the list away (it stays a one-line card) and can hide or
 // show every class at once.
 export function ClassLegend(props: {
@@ -24,10 +26,19 @@ export function ClassLegend(props: {
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
   onToggleClass: (classKey: string, visible: boolean, isolate: boolean) => void
+  // The class under the pointer or keyboard focus, null when none is.
+  onHoverClass: (classKey: string | null) => void
   onShowAll: () => void
   onHideAll: () => void
   onClose: () => void
 }) {
+  const { collapsed, onHoverClass } = props
+  // Rows that go away under the pointer (folding the list, closing the
+  // legend) never fire mouseleave, so the highlight ends with them.
+  useEffect(() => {
+    if (collapsed) return
+    return () => onHoverClass(null)
+  }, [collapsed, onHoverClass])
   const hiddenCount = props.classes.filter((entry) =>
     props.display.hiddenClasses.has(entry.key),
   ).length
@@ -98,6 +109,10 @@ export function ClassLegend(props: {
                   title={`${hidden ? 'Show' : 'Hide'} ${entry.name} (⌥ click to show only this class)`}
                   onClick={(event) =>
                     props.onToggleClass(entry.key, hidden, event.altKey)}
+                  onMouseEnter={() => onHoverClass(entry.key)}
+                  onMouseLeave={() => onHoverClass(null)}
+                  onFocus={() => onHoverClass(entry.key)}
+                  onBlur={() => onHoverClass(null)}
                 >
                   <i style={{ background: `rgb(${r} ${g} ${b})` }} aria-hidden="true" />
                   <span className="name">{entry.name}</span>

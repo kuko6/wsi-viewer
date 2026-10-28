@@ -188,7 +188,7 @@ export function AnnotationToolbar(props: {
         label="Select"
         icon={IconPointer2}
         selected={activeTool === "select"}
-        hint="Select: drag inside to move, drag a vertex to reshape, click an edge to add a vertex, ⌥ click a vertex to delete it"
+        hint="Select: drag inside to move, drag a vertex to reshape, click an edge to add a vertex, ⌥ click a vertex to delete it, ⌥ click an annotation to delete it"
         onClick={() => onToolChange("select")}
       />
       <div className="minimal-smart-click-picker">

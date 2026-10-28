@@ -162,7 +162,7 @@ MinimalApp
              ├─ TabBar (the split's tabs: switch, drag, close, +, split menu)
              ├─ MinimalVivViewer (persistent Viv/deck canvas + annotation layers)
              ├─ MinimalViewerChrome (focused split's rail buttons, inspector, toolbar)
-             └─ MinimalPaneContextMenu (pane actions on right click and in the split menu)
+             └─ PaneMenuPopup (the PaneMenu at the pointer: right click and the split menu)
 ```
 
 #### Pane, image-session, and layout ownership
@@ -308,6 +308,10 @@ MinimalApp
 - Select mode supports moving a whole annotation and dragging vertices.
   Freehand/Polygon edges expose one hover insertion handle; click it to add a
   vertex, and Option-click a real vertex to delete it (never below three).
+  Option-click anywhere else on an annotation (inside it or on the selected
+  outline's edge band) deletes the whole annotation; a vertex handle always
+  wins, and a missed Option-click changes nothing. Deleting the selected one
+  this way clears the selection rather than moving it to the next list row.
   Rectangles preserve orthogonal corners. Ellipses expose four resize handles
   derived from the stored geometry extrema, not assumed vertex indexes.
 - Committed annotations remain canvas-selectable while the annotation surface is
@@ -336,7 +340,12 @@ MinimalApp
   into class subgroups in the list; a ClassLegend shows for the most recently
   styled class-colored group. It folds to its header (pane state in
   `MinimalPane`) and can hide or show every class at once (`hideAllClasses`
-  / `showAllClasses`), as the settings' Classes section can. The whole image nuclei are a `'model'` group
+  / `showAllClasses`), as the settings' Classes section can. Hovering or
+  focusing a legend row picks its class out on the slide
+  (`highlightedIds` in `useMinimalAnnotationLayers`): every other annotation
+  fades through the layers' `opacity`, a uniform that rebuilds no
+  attributes, and one small layer redraws just that class. Keep it that way;
+  restyling tens of thousands of cells per hover would stall. The whole image nuclei are a `'model'` group
   with the same settings (Outline/Filled, opacity, One color or Per nucleus):
   `useMinimalWholeSlideSegmentationLayers` styles the chunk layers from it,
   and `modelNucleusColor` keys Per nucleus hues by the run ordinal so
@@ -351,7 +360,9 @@ MinimalApp
 - Which groups are expanded in the list is also pane state in
   `useMinimalAnnotationDisplay` (`groupOpen`), because the list unmounts
   whenever the inspector closes or focus moves; only a new selection expands
-  a group on its own. Collapse all, beside the search, closes one level per
+  a group on its own, and it folds back what the previous selection expanded
+  (`autoOpenedRef`; keys the user toggled since are left alone). Collapse
+  all, beside the search, closes one level per
   click (`collapseAllGroups`): open class subgroups and cell rows first,
   then the groups themselves. Reopening Annotations from the rail keeps the list
   hidden if the toolbar's list button hid it.

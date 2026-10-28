@@ -18,8 +18,10 @@ import {
   createAnnotationStyleResolver,
   effectiveColorMode,
   groupDisplayFor,
+  importedGroupDefault,
   summarizeAnnotationClasses,
   type AnnotationClassSummary,
+  type AnnotationDisplayDefaults,
   type AnnotationDisplaySettings,
   type AnnotationGroupColorMode,
   type AnnotationGroupDisplay,
@@ -112,6 +114,12 @@ export function useMinimalAnnotationDisplay(args: {
   const [groupOpen, setGroupOpenState] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   )
+  const groupOpenRef = useRef(groupOpen)
+  groupOpenRef.current = groupOpen
+  // The groupOpen keys the current selection expanded, each with its state
+  // before (undefined: never set, so the group's default). The next selection
+  // elsewhere folds them back.
+  const autoOpenedRef = useRef<ReadonlyMap<string, boolean | undefined>>(new Map())
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const annotationsRef = useRef(annotations)
@@ -125,6 +133,7 @@ export function useMinimalAnnotationDisplay(args: {
     setLegendGroupKey(null)
     setLegendHidden(false)
     setGroupOpenState(new Map())
+    autoOpenedRef.current = new Map()
     classCacheRef.current = new Map()
   }, [sessionId])
 
@@ -137,7 +146,8 @@ export function useMinimalAnnotationDisplay(args: {
     const previousCache = classCacheRef.current
     const nextCache = new Map<string, ImportedListCacheEntry>()
     const views = displayGroups.map((group) => {
-      const display = groupDisplayFor(settings, group.key)
+      const stored = settings.get(group.key)
+      const show = stored?.show ?? 'both'
       let cellCount = 0
       let nucleusCount = 0
       for (const annotation of group.annotations) {
@@ -157,23 +167,23 @@ export function useMinimalAnnotationDisplay(args: {
         let entry: ImportedListCacheEntry
         if (
           cached &&
-          cached.show === display.show &&
+          cached.show === show &&
           sameItems(cached.all, group.annotations)
         ) {
           entry = { ...cached, all: group.annotations }
         } else {
-          const fold = display.show === 'both'
+          const fold = show === 'both'
             ? foldImportedRows(group.annotations)
             : {
                 rows: group.annotations.filter((annotation) =>
-                  importedSegmentationKind(annotation.collectionId) === display.show,
+                  importedSegmentationKind(annotation.collectionId) === show,
                 ),
                 nucleusOfRow: NO_FOLDED_NUCLEI,
                 rowOf: NO_ROWS,
               }
           entry = {
             all: group.annotations,
-            show: display.show,
+            show,
             listed: fold.rows,
             nucleusOfRow: fold.nucleusOfRow,
             rowOf: fold.rowOf,
@@ -187,6 +197,11 @@ export function useMinimalAnnotationDisplay(args: {
         classes = entry.classes
       }
       const hasClasses = classes.some((entry) => entry.key !== UNCLASSIFIED_KEY)
+      const display = stored ?? (
+        group.kind === 'imported'
+          ? importedGroupDefault(hasClasses, cellCount > 0 && nucleusCount > 0)
+          : groupDisplayFor(settings, group.key)
+      )
       return {
         group,
         display,
@@ -236,7 +251,36 @@ export function useMinimalAnnotationDisplay(args: {
   const groupsRef = useRef(groups)
   groupsRef.current = groups
 
+  // The imported groups' content-aware defaults (see importedGroupDefault)
+  // for the viewer and the settings actions. Keyed by a signature so that
+  // edits which keep every group's classes and nuclei keep the map, and with
+  // it the style resolver, unchanged.
+  const defaultsSignature = groups
+    .filter((view) => view.group.kind === 'imported')
+    .map((view) =>
+      `${view.group.key}\u0000${Number(view.hasClasses)}` +
+      `${Number(view.cellCount > 0 && view.nucleusCount > 0)}`,
+    )
+    .join('\u0001')
+  const defaults = useMemo<AnnotationDisplayDefaults>(() => {
+    const next = new Map<string, AnnotationGroupDisplay>()
+    if (!defaultsSignature) return next
+    for (const entry of defaultsSignature.split('\u0001')) {
+      const [key, flags] = entry.split('\u0000')
+      next.set(key, importedGroupDefault(flags[0] === '1', flags[1] === '1'))
+    }
+    return next
+  }, [defaultsSignature])
+  const defaultsRef = useRef(defaults)
+  defaultsRef.current = defaults
+
   const setGroupOpen = useCallback((key: string, open: boolean) => {
+    // The user's own toggle: the next selection leaves this one alone.
+    if (autoOpenedRef.current.has(key)) {
+      const autoOpened = new Map(autoOpenedRef.current)
+      autoOpened.delete(key)
+      autoOpenedRef.current = autoOpened
+    }
     setGroupOpenState((current) => {
       if (current.get(key) === open) return current
       return new Map(current).set(key, open)
@@ -255,6 +299,9 @@ export function useMinimalAnnotationDisplay(args: {
     return false
   }, [groupOpen])
   const collapseAllGroups = useCallback(() => {
+    // Folding back what a selection expanded could reopen a group collapsed
+    // here (one open by default comes back when its key is dropped).
+    autoOpenedRef.current = new Map()
     setGroupOpenState((current) => {
       const next = new Map<string, boolean>()
       const inner = [...current].some(([key, open]) => open && isInnerOpenKey(key))
@@ -272,8 +319,11 @@ export function useMinimalAnnotationDisplay(args: {
 
   // A newly selected annotation (on the canvas, or in a mirror) expands its
   // group and class subgroup so its row is in the list, and for a folded
-  // nucleus its cell's row too. Only on selection changes: reopening the
-  // inspector must not undo a collapse.
+  // nucleus its cell's row too. What the previous selection expanded folds
+  // back to how it was, unless this one needs it too or the user has toggled
+  // it since, so clicking through cells of several classes does not leave
+  // every class open. Only on selection changes: reopening the inspector must
+  // not undo a collapse.
   useEffect(() => {
     if (!selectedAnnotationId) return
     const selected = annotationsRef.current.find(
@@ -288,12 +338,27 @@ export function useMinimalAnnotationDisplay(args: {
     }
     const cellRowId = view?.rowOf.get(selected.id)
     if (cellRowId) keys.push(cellRowOpenKey(cellRowId))
-    setGroupOpenState((current) => {
-      if (keys.every((key) => current.get(key) === true)) return current
-      const next = new Map(current)
-      for (const key of keys) next.set(key, true)
-      return next
-    })
+    const current = groupOpenRef.current
+    const next = new Map(current)
+    const opened = new Map<string, boolean | undefined>()
+    let changed = false
+    for (const [key, before] of autoOpenedRef.current) {
+      if (keys.includes(key)) {
+        opened.set(key, before)
+        continue
+      }
+      if (before === undefined) next.delete(key)
+      else next.set(key, before)
+      changed = true
+    }
+    for (const key of keys) {
+      if (opened.has(key) || current.get(key) === true) continue
+      opened.set(key, current.get(key))
+      next.set(key, true)
+      changed = true
+    }
+    autoOpenedRef.current = opened
+    if (changed) setGroupOpenState(next)
   }, [selectedAnnotationId])
 
   const viewerAnnotations = useMemo(
@@ -302,15 +367,15 @@ export function useMinimalAnnotationDisplay(args: {
         // Whole image nuclei included: their group's Hide is per split too.
         annotationVisibleInDisplay(
           annotation,
-          groupDisplayFor(settings, annotationGroupKey(annotation)),
+          groupDisplayFor(settings, annotationGroupKey(annotation), defaults),
         ),
       ),
-    [annotations, settings],
+    [annotations, defaults, settings],
   )
 
   const styleResolver = useMemo(
-    () => createAnnotationStyleResolver(settings),
-    [settings],
+    () => createAnnotationStyleResolver(settings, defaults),
+    [defaults, settings],
   )
 
   // Hidden things cannot stay selected: deselect when a change hides the
@@ -328,7 +393,7 @@ export function useMinimalAnnotationDisplay(args: {
         selected &&
         !annotationVisibleInDisplay(
           selected,
-          groupDisplayFor(next, annotationGroupKey(selected)),
+          groupDisplayFor(next, annotationGroupKey(selected), defaultsRef.current),
         )
       ) {
         selectAnnotation(null)
@@ -344,7 +409,7 @@ export function useMinimalAnnotationDisplay(args: {
       styled = true,
     ) => {
       const current = settingsRef.current
-      const display = groupDisplayFor(current, groupKey)
+      const display = groupDisplayFor(current, groupKey, defaultsRef.current)
       const next = new Map(current)
       next.set(groupKey, { ...display, ...patch(display) })
       commit(next)
@@ -363,7 +428,7 @@ export function useMinimalAnnotationDisplay(args: {
     )
     if (!selected) return
     const groupKey = annotationGroupKey(selected)
-    const display = groupDisplayFor(settingsRef.current, groupKey)
+    const display = groupDisplayFor(settingsRef.current, groupKey, defaultsRef.current)
     const classKey = annotationClassKey(selected)
     if (!display.hidden && !display.hiddenClasses.has(classKey)) return
     const hiddenClasses = new Set(display.hiddenClasses)
