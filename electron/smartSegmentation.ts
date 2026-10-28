@@ -1,10 +1,7 @@
 import { ipcMain, type WebContents } from 'electron'
 import {
-  downloadSmartSegmentationModel,
-  getSmartSegmentationHardwareProfile,
-  importSmartSegmentationModel,
   listSmartSegmentationModels,
-  removeSmartSegmentationModel,
+  resolveCachedDefaultSmartSegmentationModel,
   resolveSmartSegmentationModel,
   type SmartSegmentationModelStatus,
 } from './smartSegmentationModels'
@@ -48,6 +45,9 @@ const DTYPE_BYTES: Record<SmartSegmentationDtype, number> = {
 
 const sidecar = new SmartSegmentationSidecar()
 let queue: Promise<void> = Promise.resolve()
+let preparationPromise: Promise<void> | null = null
+let modelRequested = false
+let shuttingDown = false
 
 function sendStatus(
   sender: WebContents,
@@ -173,6 +173,12 @@ function validateRequest(
   ) {
     throw new Error('Smart segmentation crop scale is invalid')
   }
+  if (
+    request.retainWorkingMemory !== undefined &&
+    typeof request.retainWorkingMemory !== 'boolean'
+  ) {
+    throw new Error('Smart segmentation memory policy is invalid')
+  }
 }
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -184,56 +190,50 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
+export function prepareSmartSegmentation(): Promise<void> {
+  if (preparationPromise) return preparationPromise
+  if (shuttingDown || modelRequested) return Promise.resolve()
+  // Share the request queue and persistent worker: an early click waits for
+  // this startup instead of spawning a second process or overlapping model use.
+  preparationPromise = enqueue(async () => {
+    if (shuttingDown || modelRequested) return
+    const started = performance.now()
+    const model = await resolveCachedDefaultSmartSegmentationModel()
+    // Verification is asynchronous; a click or quit may have arrived meanwhile.
+    if (!model || shuttingDown || modelRequested) return
+    const ready = await sidecar.start(model)
+    console.info('[smart-segmentation] background preparation ready', {
+      device: ready.device,
+      model: ready.model,
+      startupMs: performance.now() - started,
+      modelLoadMs: ready.modelLoadMs,
+      automaticMethod: ready.automaticMethod,
+    })
+  }).catch((error: unknown) => {
+    // Preparation is best-effort. Normal use retains its consent/download path
+    // and can retry a worker that failed during startup.
+    if (!shuttingDown) {
+      console.warn('[smart-segmentation] background preparation failed', error)
+    }
+  })
+  return preparationPromise
+}
+
 export function registerSmartSegmentationIpc() {
   ipcMain.removeHandler('smart-segmentation:list-models')
-  ipcMain.removeHandler('smart-segmentation:hardware')
-  ipcMain.removeHandler('smart-segmentation:download-model')
-  ipcMain.removeHandler('smart-segmentation:import-model')
-  ipcMain.removeHandler('smart-segmentation:remove-model')
   ipcMain.removeHandler('smart-segmentation:segment')
+  ipcMain.removeHandler('smart-segmentation:release-working-memory')
   ipcMain.handle('smart-segmentation:list-models', () =>
     listSmartSegmentationModels(),
   )
-  ipcMain.handle('smart-segmentation:hardware', () =>
-    getSmartSegmentationHardwareProfile(),
-  )
   ipcMain.handle(
-    'smart-segmentation:download-model',
-    (event, modelId: unknown, requestId: unknown) =>
-      enqueue(async () => {
-        if (typeof modelId !== 'string' || typeof requestId !== 'string') {
-          throw new Error(
-            'Invalid smart-segmentation model download request',
-          )
-        }
-        return downloadSmartSegmentationModel(
-          event.sender,
-          modelId,
-          requestId,
-          sendStatus,
-        )
-      }),
-  )
-  ipcMain.handle('smart-segmentation:import-model', (event) =>
-    enqueue(() => importSmartSegmentationModel(event.sender)),
-  )
-  ipcMain.handle(
-    'smart-segmentation:remove-model',
-    (_event, modelId: unknown) =>
-      enqueue(async () => {
-        if (typeof modelId !== 'string') {
-          throw new Error(
-            'Invalid smart-segmentation model id',
-          )
-        }
-        const result = await removeSmartSegmentationModel(modelId)
-        if (result.removed) sidecar.dispose()
-        return result.models
-      }),
+    'smart-segmentation:release-working-memory',
+    () => enqueue(() => sidecar.releaseWorkingMemory()),
   )
   ipcMain.handle(
     'smart-segmentation:segment',
     (event, request: SmartSegmentationRequest) => {
+      modelRequested = true
       sendStatus(event.sender, request.requestId, {
         stage: 'queued',
         message: 'Queued for smart segmentation...',
@@ -256,17 +256,23 @@ export function registerSmartSegmentationIpc() {
           device: ready.device,
           model: ready.model,
           modelLoadMs: ready.modelLoadMs,
+          automaticMethod: ready.automaticMethod,
         })
         sendStatus(event.sender, request.requestId, {
           stage: 'running-inference',
-          message: 'Segmenting clicked object...',
+          message:
+            request.mode === 'nucleus' && request.boxX0 !== undefined
+              ? 'Segmenting nuclei in the selected area...'
+              : 'Segmenting clicked object...',
         })
         const result = await sidecar.segment(request, pixels)
         return {
           polygon: result.polygon,
           score: result.score,
+          polygons: result.polygons,
           model: result.model,
           device: result.device,
+          automaticMethod: result.automaticMethod,
           needsLargerCrop: result.needsLargerCrop,
           timings: result.timings,
         }
@@ -276,5 +282,6 @@ export function registerSmartSegmentationIpc() {
 }
 
 export function disposeSmartSegmentation() {
+  shuttingDown = true
   sidecar.dispose()
 }

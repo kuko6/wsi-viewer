@@ -55,6 +55,7 @@ export type SmartSegmentationCrop = {
   clickY: number
   sourceScaleX: number
   sourceScaleY: number
+  promptBox?: SmartSegmentationPromptBox
   reachedImageBoundary: boolean
 }
 
@@ -69,6 +70,31 @@ const MODE_FIELD_MICRONS: Record<SmartSegmentationMode, number> = {
 const MODE_FALLBACK_PIXELS: Record<SmartSegmentationMode, number> = {
   nucleus: 512,
   cluster: 2048,
+}
+
+const NUCLEUS_AUTOMATIC_FIELD_MICRONS = 256
+const NUCLEUS_AUTOMATIC_FALLBACK_PIXELS = 1024
+
+/**
+ * Nucleus-mode drag tiling: automatic instance segmentation benefits from a
+ * wider field than a single click while still keeping nuclei large in SAM's
+ * fixed 1024² encoder input. This is deliberately separate from the smaller
+ * single-object crop size.
+ */
+export function nucleusAutomaticFieldSizePx(metadata: unknown): {
+  width: number
+  height: number
+} {
+  const pixelSizeX = physicalPixelSizeMicrons(metadata, 'X')
+  const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
+  return {
+    width: pixelSizeX
+      ? NUCLEUS_AUTOMATIC_FIELD_MICRONS / pixelSizeX
+      : NUCLEUS_AUTOMATIC_FALLBACK_PIXELS,
+    height: pixelSizeY
+      ? NUCLEUS_AUTOMATIC_FIELD_MICRONS / pixelSizeY
+      : NUCLEUS_AUTOMATIC_FALLBACK_PIXELS,
+  }
 }
 
 function throwIfAborted(signal?: AbortSignal) {
@@ -98,6 +124,15 @@ function levelShape(level: PixelLevel) {
     tileWidth: Number.isFinite(tileWidth) && tileWidth > 0 ? tileWidth : 512,
     tileHeight: Number.isFinite(tileHeight) && tileHeight > 0 ? tileHeight : 512,
   }
+}
+
+export function smartSegmentationImageSize(
+  loader: readonly unknown[],
+): { width: number; height: number } {
+  const level = loader[0] as PixelLevel | undefined
+  if (!level) throw new Error('Image has no level-0 loader')
+  const shape = levelShape(level)
+  return { width: shape.imageWidth, height: shape.imageHeight }
 }
 
 function typedPixelsFromSample(
@@ -195,7 +230,7 @@ export async function extractSmartSegmentationCrop(args: {
   const pixelSizeY = physicalPixelSizeMicrons(metadata, 'Y')
   const fallback = MODE_FALLBACK_PIXELS[mode] * multiplier
   const fieldMicrons = MODE_FIELD_MICRONS[mode] * multiplier
-  const promptBox =
+  const requestedBox =
     box &&
     Number.isFinite(box.minX) &&
     Number.isFinite(box.minY) &&
@@ -210,6 +245,29 @@ export async function extractSmartSegmentationCrop(args: {
           maxY: Math.max(0, Math.min(shape.imageHeight, box.maxY)),
         }
       : null
+  const promptBox =
+    requestedBox &&
+    requestedBox.maxX > requestedBox.minX &&
+    requestedBox.maxY > requestedBox.minY
+      ? requestedBox
+      : null
+  if (requestedBox && !promptBox) {
+    throw new Error('The prompt box is outside the image')
+  }
+  const promptPoint: AnnotationPoint = promptBox
+    ? [
+        (promptBox.minX + promptBox.maxX) / 2,
+        (promptBox.minY + promptBox.maxY) / 2,
+      ]
+    : point
+  if (
+    promptPoint[0] < 0 ||
+    promptPoint[0] >= shape.imageWidth ||
+    promptPoint[1] < 0 ||
+    promptPoint[1] >= shape.imageHeight
+  ) {
+    throw new Error('The clicked point is outside the image')
+  }
   const promptBoxWidth = promptBox ? promptBox.maxX - promptBox.minX : 0
   const promptBoxHeight = promptBox ? promptBox.maxY - promptBox.minY : 0
   // Keep level-0 extraction bounded as well as model inference. A 4096-square
@@ -240,12 +298,12 @@ export async function extractSmartSegmentationCrop(args: {
     Math.max(0, Math.min(max - size, start))
 
   let startX = clampStart(
-    Math.floor(point[0] - cropWidth / 2),
+    Math.floor(promptPoint[0] - cropWidth / 2),
     cropWidth,
     shape.imageWidth,
   )
   let startY = clampStart(
-    Math.floor(point[1] - cropHeight / 2),
+    Math.floor(promptPoint[1] - cropHeight / 2),
     cropHeight,
     shape.imageHeight,
   )
@@ -384,10 +442,11 @@ export async function extractSmartSegmentationCrop(args: {
     height: modelHeight,
     originX: startX,
     originY: startY,
-    clickX: (point[0] - startX) / sourceScaleX,
-    clickY: (point[1] - startY) / sourceScaleY,
+    clickX: (promptPoint[0] - startX) / sourceScaleX,
+    clickY: (promptPoint[1] - startY) / sourceScaleY,
     sourceScaleX,
     sourceScaleY,
+    promptBox: promptBox ? { ...promptBox } : undefined,
     reachedImageBoundary:
       startX === 0 ||
       startY === 0 ||

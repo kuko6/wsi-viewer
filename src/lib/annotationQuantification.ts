@@ -4,7 +4,6 @@ import type {
   AnnotationGeometryStats,
 } from '../types'
 import { getDomainMax } from './contrast'
-import type { ChannelHistogram } from './histogram'
 
 type TileShape = {
   imageWidth: number
@@ -44,6 +43,7 @@ type ChannelAccumulator = {
 
 export type AnnotationQuantificationResult = {
   geometry: AnnotationGeometryStats
+  centroid: { x: number; y: number } | null
   channels: AnnotationChannelStats[]
   elapsedMs: number
 }
@@ -70,7 +70,7 @@ function normalizePixelType(pixelType: string | undefined): string {
   return (pixelType ?? '').toLowerCase()
 }
 
-function isFloatPixelType(pixelType: string | undefined): boolean {
+export function isFloatPixelType(pixelType: string | undefined): boolean {
   const t = normalizePixelType(pixelType)
   return t === 'float' || t === 'double' || t === 'float32' || t === 'float64'
 }
@@ -314,108 +314,6 @@ function getInsidePixelsForTile(args: {
   return pixels
 }
 
-export async function computeAnnotationHistogramForChannel(args: {
-  loader: PixelLevel[]
-  points: AnnotationPoint[]
-  channelIndex: number
-  domainMax: number
-  binCount: number
-  integerDomain: boolean
-  signal?: AbortSignal
-  onProgress?: (doneTiles: number, totalTiles: number) => void
-}): Promise<ChannelHistogram> {
-  const {
-    loader,
-    points,
-    channelIndex,
-    domainMax,
-    binCount,
-    integerDomain,
-    signal,
-    onProgress,
-  } = args
-  if (points.length < 3) {
-    throw new Error('Annotation needs at least three vertices')
-  }
-  const level = loader[0]
-  if (!level) throw new Error('Image has no level-0 loader')
-  const range = getAnnotationTileRange({ level, points })
-  const { shape, startX, startY, endX, endY } = range
-
-  const bins = new Uint32Array(binCount)
-  const span = integerDomain ? domainMax + 1 : domainMax
-  const binWidth = span > 0 ? span / binCount : 1
-  const scale = 1 / binWidth
-  const last = binCount - 1
-  let total = 0
-
-  if (endX <= startX || endY <= startY) {
-    onProgress?.(1, 1)
-    return { bins, binCount, domainMax, binWidth, total }
-  }
-
-  const tileCount =
-    (range.lastTileX - range.firstTileX + 1) *
-    (range.lastTileY - range.firstTileY + 1)
-  const totalTiles = Math.max(1, tileCount)
-  let doneTiles = 0
-
-  for (let ty = range.firstTileY; ty <= range.lastTileY; ty++) {
-    for (let tx = range.firstTileX; tx <= range.lastTileX; tx++) {
-      throwIfAborted(signal)
-      const insidePixels = getInsidePixelsForTile({
-        points,
-        shape,
-        tx,
-        ty,
-        startX,
-        startY,
-        endX,
-        endY,
-      })
-      if (insidePixels.length === 0) {
-        doneTiles++
-        onProgress?.(doneTiles, totalTiles)
-        continue
-      }
-
-      let tile: PixelTile
-      try {
-        tile = await level.getTile({
-          x: tx,
-          y: ty,
-          selection: { t: 0, c: channelIndex, z: 0 },
-          signal,
-        })
-      } catch (error) {
-        if (signal?.aborted || isAbortError(error)) throw error
-        throw new Error(
-          `Annotation tile (${tx},${ty}) read failed for channel ${channelIndex}`,
-        )
-      }
-      throwIfAborted(signal)
-      const data = tile.data
-      const tileDataWidth = tile.width ?? shape.tileWidth
-      const tileDataHeight = tile.height ?? shape.tileHeight
-      for (const pixel of insidePixels) {
-        if (pixel.localX >= tileDataWidth || pixel.localY >= tileDataHeight) {
-          continue
-        }
-        const v = data[pixel.localY * tileDataWidth + pixel.localX]
-        let bin = (v * scale) | 0
-        if (bin < 0) bin = 0
-        else if (bin > last) bin = last
-        bins[bin]++
-        total++
-      }
-      doneTiles++
-      onProgress?.(doneTiles, totalTiles)
-    }
-  }
-
-  return { bins, binCount, domainMax, binWidth, total }
-}
-
 export async function quantifyAnnotation(args: {
   loader: PixelLevel[]
   points: AnnotationPoint[]
@@ -442,15 +340,26 @@ export async function quantifyAnnotation(args: {
   if (endX <= startX || endY <= startY) {
     return {
       geometry,
+      centroid: null,
       channels: accumulators.map(finalizeAccumulator),
       elapsedMs: performance.now() - started,
     }
   }
 
   let pixelCount = 0
+  let centroidXSum = 0
+  let centroidYSum = 0
+  let lastYield = performance.now()
 
   for (let ty = range.firstTileY; ty <= range.lastTileY; ty++) {
     for (let tx = range.firstTileX; tx <= range.lastTileX; tx++) {
+      // Large hand-drawn regions may span many tiles, including tiles with
+      // no pixels inside the polygon. Yield even when no channels are active
+      // so navigation and cancellation can still run during geometry work.
+      if (performance.now() - lastYield >= 16) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        lastYield = performance.now()
+      }
       throwIfAborted(signal)
       const insidePixels = getInsidePixelsForTile({
         points,
@@ -464,6 +373,10 @@ export async function quantifyAnnotation(args: {
       })
       if (insidePixels.length === 0) continue
       pixelCount += insidePixels.length
+      for (const pixel of insidePixels) {
+        centroidXSum += tx * shape.tileWidth + pixel.localX + 0.5
+        centroidYSum += ty * shape.tileHeight + pixel.localY + 0.5
+      }
 
       for (const acc of accumulators) {
         throwIfAborted(signal)
@@ -497,6 +410,9 @@ export async function quantifyAnnotation(args: {
 
   return {
     geometry: { ...geometry, pixelCount },
+    centroid: pixelCount > 0
+      ? { x: centroidXSum / pixelCount, y: centroidYSum / pixelCount }
+      : null,
     channels: accumulators.map(finalizeAccumulator),
     elapsedMs: performance.now() - started,
   }

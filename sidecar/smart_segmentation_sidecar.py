@@ -7,9 +7,11 @@ import argparse
 import contextlib
 import gc
 import json
+import os
 import pickle
 import struct
 import sys
+import tempfile
 import time
 import warnings
 from pathlib import Path
@@ -18,7 +20,10 @@ from typing import Any, BinaryIO
 
 MAX_HEADER_BYTES = 1024 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
-SUPPORTED_MODEL_TYPES = {"vit_b", "vit_l", "vit_h"}
+SIDECAR_PROTOCOL_VERSION = 3
+# vit_t (MobileSAM TinyViT) needs the external mobile_sam package; the ViT
+# B/L/H registries come from Meta's segment_anything.
+SUPPORTED_MODEL_TYPES = {"vit_b", "vit_l", "vit_h", "vit_t"}
 
 DTYPES = {
     "uint8": "<u1",
@@ -42,11 +47,36 @@ def read_exact(stream: BinaryIO, size: int) -> bytes:
     return bytes(chunks)
 
 
+# Framed protocol writes go here. run_worker points this at a duplicated
+# original-stdout fd; everything else in the process sees fd 1 redirected to
+# stderr, so no third-party/C-level stdout chatter can ever desync the parser.
+_protocol_out: BinaryIO = sys.stdout.buffer
+
+
+def isolate_protocol_stdout() -> None:
+    """Re-point fd 1 at stderr; reserve the real stdout for framed replies.
+
+    redirect_stdout() around checkpoint loading only covers Python-level
+    prints. A native lib or future dependency writing to fd 1 directly would
+    silently corrupt the length-prefixed stream and manifest as garbled
+    responses. Duplicating the descriptor first keeps the protocol channel
+    alive while fd 1 becomes an alias of stderr for the rest of the process.
+    Must not be installed for --inspect-model/--verify-model, whose plain
+    stdout output Electron parses directly.
+    """
+    global _protocol_out
+    sys.stdout.flush()
+    sys.stderr.flush()
+    protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    _protocol_out = os.fdopen(protocol_fd, "wb", buffering=0)
+
+
 def write_message(message: dict[str, Any]) -> None:
     encoded = json.dumps(message, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(struct.pack(">I", len(encoded)))
-    sys.stdout.buffer.write(encoded)
-    sys.stdout.buffer.flush()
+    _protocol_out.write(struct.pack(">I", len(encoded)))
+    _protocol_out.write(encoded)
+    _protocol_out.flush()
 
 
 def verify_model(path: Path, expected_xxh128: str) -> int:
@@ -66,7 +96,7 @@ def verify_model(path: Path, expected_xxh128: str) -> int:
     return 0
 
 
-def load_checkpoint(
+def load_checkpoint_state(
     torch: Any,
     model_path: Path,
     allow_unsafe_pickle: bool = False,
@@ -106,6 +136,12 @@ def load_checkpoint(
             )
         finally:
             pickle.Unpickler = original_unpickler
+    if not isinstance(state, dict):
+        raise RuntimeError("The checkpoint is not a state dictionary")
+    return state
+
+
+def extract_model_state(state: dict[str, Any]) -> dict[str, Any]:
     model_state = state.get("model_state", state)
     if not isinstance(model_state, dict):
         raise RuntimeError("The SAM checkpoint has no model state")
@@ -116,7 +152,46 @@ def load_checkpoint(
     }
 
 
+def load_checkpoint(
+    torch: Any,
+    model_path: Path,
+    allow_unsafe_pickle: bool = False,
+) -> dict[str, Any]:
+    state = load_checkpoint_state(
+        torch,
+        model_path,
+        allow_unsafe_pickle=allow_unsafe_pickle,
+    )
+    return extract_model_state(state)
+
+
+def load_decoder_checkpoint(torch: Any, decoder_path: Path) -> dict[str, Any]:
+    # Decoder checkpoints are always loaded through the safe weights-only path,
+    # including checksum-pinned built-ins. A combined custom checkpoint stores
+    # the decoder under decoder_state; the official decoder-only files are the
+    # state dictionary directly.
+    state = load_checkpoint_state(torch, decoder_path)
+    decoder_state = state.get("decoder_state", state)
+    if not isinstance(decoder_state, dict) or not decoder_state:
+        raise RuntimeError("The checkpoint has no micro-sam decoder state")
+    return decoder_state
+
+
 def infer_model_type(state: dict[str, Any]) -> str:
+    # MobileSAM's TinyViT encoder nests its stages under
+    # image_encoder.layers.<N>.blocks and uses a sequential patch embed;
+    # SAM ViT-B/L/H use a flat image_encoder.blocks.<N> list with a proj conv.
+    shared_required = {
+        "prompt_encoder.pe_layer.positional_encoding_gaussian_matrix",
+        "mask_decoder.iou_prediction_head.layers.2.weight",
+    }
+    tiny_required = shared_required | {
+        "image_encoder.patch_embed.seq.0.c.weight",
+        "image_encoder.layers.3.blocks.0.attn.qkv.weight",
+        "image_encoder.neck.0.weight",
+    }
+    if tiny_required.issubset(state):
+        return "vit_t"
     block_indices = {
         int(parts[2])
         for key in state
@@ -128,15 +203,13 @@ def infer_model_type(state: dict[str, Any]) -> str:
     }
     block_count = max(block_indices, default=-1) + 1
     model_type = {12: "vit_b", 24: "vit_l", 32: "vit_h"}.get(block_count)
-    required = {
+    required = shared_required | {
         "image_encoder.patch_embed.proj.weight",
-        "prompt_encoder.pe_layer.positional_encoding_gaussian_matrix",
-        "mask_decoder.iou_prediction_head.layers.2.weight",
     }
     if model_type is None or not required.issubset(state):
         raise RuntimeError(
-            "Unsupported checkpoint. Expected a SAM or micro-sam "
-            "ViT-B, ViT-L, or ViT-H model."
+            "Unsupported checkpoint. Expected a SAM, MobileSAM, or "
+            "micro-sam ViT-B, ViT-L, ViT-H, or ViT-T model."
         )
     return model_type
 
@@ -144,9 +217,16 @@ def infer_model_type(state: dict[str, Any]) -> str:
 def inspect_model(path: Path) -> int:
     import torch
 
-    state = load_checkpoint(torch, path)
-    model_type = infer_model_type(state)
-    print(json.dumps({"modelType": model_type}))
+    state = load_checkpoint_state(torch, path)
+    model_type = infer_model_type(extract_model_state(state))
+    print(
+        json.dumps(
+            {
+                "modelType": model_type,
+                "hasDecoder": isinstance(state.get("decoder_state"), dict),
+            }
+        )
+    )
     return 0
 
 
@@ -154,6 +234,7 @@ class PredictorRuntime:
     def __init__(
         self,
         model_path: Path,
+        decoder_path: Path | None,
         model_type: str,
         model_name: str,
         allow_unsafe_pickle: bool,
@@ -161,17 +242,35 @@ class PredictorRuntime:
         if model_type not in SUPPORTED_MODEL_TYPES:
             raise ValueError(f"Unsupported SAM model type: {model_type}")
         self.model_path = model_path
+        self.decoder_path = decoder_path
         self.model_type = model_type
         self.model_name = model_name
         self.allow_unsafe_pickle = allow_unsafe_pickle
         self.predictor: Any = None
+        self.automatic_segmenter: Any = None
+        self.automatic_method = "amg"
         self.device = "cpu"
         self._torch: Any = None
         self._load_best_device()
 
     def _load(self, device: str) -> None:
         import torch
-        from segment_anything import SamPredictor, sam_model_registry
+
+        # torch-em imports matplotlib even though inference does not plot.
+        # Keep its config/cache out of a potentially read-only app directory.
+        os.environ.setdefault(
+            "MPLCONFIGDIR",
+            str(Path(tempfile.gettempdir()) / "wsi-viewer-matplotlib"),
+        )
+        if self.model_type == "vit_t":
+            from mobile_sam import SamPredictor, sam_model_registry
+        else:
+            from segment_anything import SamPredictor, sam_model_registry
+        from micro_sam.instance_segmentation import (
+            AutomaticMaskGenerator,
+            InstanceSegmentationWithDecoder,
+            get_decoder,
+        )
 
         started = time.perf_counter()
         state = load_checkpoint(
@@ -194,6 +293,31 @@ class PredictorRuntime:
         model.to(device=device)
         model.eval()
         self.predictor = SamPredictor(model)
+        # Nucleus drags are automatic instance segmentation, not a box-prompt
+        # task. Microscopy presets ship a matching decoder, so use micro-sam's
+        # decoder + watershed AIS pipeline. Unlike APG, AIS produces one label
+        # image directly instead of accumulating a full 1024-squared SAM mask
+        # for every candidate nucleus. This is both the micro-sam default for
+        # decoder-backed models and avoids MPS's INT_MAX tensor limit in dense
+        # fields. Encoder-only custom/generic SAM checkpoints retain the
+        # official AMG fallback.
+        if self.decoder_path is not None:
+            decoder_state = load_decoder_checkpoint(torch, self.decoder_path)
+            decoder = get_decoder(
+                image_encoder=model.image_encoder,
+                decoder_state=decoder_state,
+                device=device,
+            )
+            del decoder_state
+            gc.collect()
+            self.automatic_segmenter = InstanceSegmentationWithDecoder(
+                self.predictor,
+                decoder,
+            )
+            self.automatic_method = "ais"
+        else:
+            self.automatic_segmenter = AutomaticMaskGenerator(self.predictor)
+            self.automatic_method = "amg"
         self.device = device
         self._torch = torch
         self.model_load_ms = (time.perf_counter() - started) * 1000
@@ -223,6 +347,7 @@ class PredictorRuntime:
         if self.device == "cpu":
             return
         self.predictor = None
+        self.automatic_segmenter = None
         gc.collect()
         if self._torch is not None and hasattr(self._torch, "mps"):
             self._torch.mps.empty_cache()
@@ -231,37 +356,219 @@ class PredictorRuntime:
 
     def segment(self, header: dict[str, Any], payload: bytes) -> dict[str, Any]:
         try:
-            try:
-                return self._segment_once(header, payload)
-            except RuntimeError as error:
-                if self.device != "mps":
-                    raise
-                print(
-                    f"MPS inference failed; retrying on CPU: {error}",
-                    file=sys.stderr,
-                )
-                self._fallback_to_cpu()
-                return self._segment_once(header, payload)
-        finally:
-            self._release_working_memory()
+            return self._segment_once(header, payload)
+        except RuntimeError as error:
+            if self.device != "mps":
+                raise
+            # Torch OOMs surface as bare RuntimeError and cannot be
+            # reliably distinguished from non-GPU bugs, so any RuntimeError
+            # retries on CPU — but the fallback is permanent for the
+            # session, so log it loudly enough to diagnose a healthy-MPS
+            # false downgrade.
+            print(
+                f"MPS inference failed; retrying on CPU: {error}",
+                file=sys.stderr,
+            )
+            self._fallback_to_cpu()
+            print(
+                "Smart-segmentation sidecar downgraded to CPU for the "
+                "rest of this session",
+                file=sys.stderr,
+            )
+            return self._segment_once(header, payload)
 
-    def _release_working_memory(self) -> None:
+    def release_working_memory(self) -> None:
         # The SAM ViT-{B/L/T} image encoder's peak gets parked in the torch caching
         # allocator after set_image and never returned to the OS, pinning the
         # sidecar's RSS at the first-inference peak for the life of the process.
-        # Clicks are seconds apart and each one recomputes the embedding from a
-        # fresh crop anyway, so we drop the predictor's retained embedding and
-        # hand the pool back after every request. The next click re-allocates
-        # from the OS (tens of ms) instead of the warm pool — negligible next to
-        # embedding + inference time, and it keeps the idle footprint near the
-        # model-only baseline instead of the ~4.6GB peak.
+        # Interactive clicks are seconds apart and each recomputes the embedding
+        # from a fresh crop, so their default policy releases after every
+        # request. Batch callers retain the pool between fields and send one
+        # explicit release at the end. That keeps batch throughput warm without
+        # leaving the sidecar at its first-inference peak while idle.
         if self.predictor is not None:
             with contextlib.suppress(Exception):
                 self.predictor.reset_image()
+        if self.automatic_segmenter is not None:
+            with contextlib.suppress(Exception):
+                self.automatic_segmenter.clear_state()
         gc.collect()
-        if self._torch is not None and hasattr(self._torch, "mps"):
+        if (
+            self.device == "mps"
+            and self._torch is not None
+            and hasattr(self._torch, "mps")
+        ):
             with contextlib.suppress(Exception):
                 self._torch.mps.empty_cache()
+
+    def _contour_polygon(
+        self,
+        component: "np.ndarray[Any, Any]",
+        tolerance: float,
+        scale_x: float,
+        scale_y: float,
+        offset_x: int = 0,
+        offset_y: int = 0,
+    ) -> list[list[float]] | None:
+        import numpy as np
+        from skimage.measure import approximate_polygon, find_contours
+
+        # regionprops returns a tight component crop. Pad it so contours remain
+        # closed even though the object necessarily touches that crop's edges.
+        padded = np.pad(component.astype(np.uint8), 1)
+        contours = find_contours(padded, 0.5)
+        if not contours:
+            return None
+        contour = max(contours, key=len)
+        contour -= 1
+        contour = approximate_polygon(contour, tolerance=tolerance)
+        if len(contour) > 1 and np.allclose(contour[0], contour[-1]):
+            contour = contour[:-1]
+        if len(contour) < 3:
+            return None
+        return [
+            [
+                float((column + offset_x) * scale_x),
+                float((row + offset_y) * scale_y),
+            ]
+            for row, column in contour
+        ]
+
+    def _segment_automatic(
+        self,
+        header: dict[str, Any],
+        rgb: "np.ndarray[Any, Any]",
+        prompt_box: "np.ndarray[Any, Any]",
+        width: int,
+        height: int,
+        total_started: float,
+        normalize_ms: float,
+        embedding_ms: float,
+    ) -> dict[str, Any]:
+        import numpy as np
+        from skimage.measure import regionprops
+
+        min_area = 25
+        margin = 2
+        x0, y0, x1, y1 = (float(value) for value in prompt_box)
+        x0, x1 = sorted((max(0.0, x0), min(float(width - 1), x1)))
+        y0, y1 = sorted((max(0.0, y0), min(float(height - 1), y1)))
+        image_embeddings = {
+            "features": self.predictor.features,
+            "input_size": self.predictor.input_size,
+            "original_size": self.predictor.original_size,
+        }
+
+        inference_started = time.perf_counter()
+        with self._torch.inference_mode():
+            self.automatic_segmenter.initialize(
+                image=rgb,
+                image_embeddings=image_embeddings,
+                verbose=False,
+            )
+            if self.automatic_method == "ais":
+                segmentation = self.automatic_segmenter.generate(
+                    min_size=min_area,
+                    center_distance_threshold=0.5,
+                    boundary_distance_threshold=0.5,
+                    foreground_threshold=0.5,
+                    output_mode="instance_segmentation",
+                )
+            else:
+                # These are micro-sam's microscopy-tuned AMG thresholds. AMG
+                # remains the compatible fallback for encoder-only checkpoints.
+                pred_iou = {
+                    "vit_t": 0.6,
+                    "vit_b": 0.65,
+                    "vit_l": 0.65,
+                    "vit_h": 0.65,
+                }[self.model_type]
+                stability = {
+                    "vit_t": 0.65,
+                    "vit_b": 0.7,
+                    "vit_l": 0.73,
+                    "vit_h": 0.7,
+                }[self.model_type]
+                segmentation = self.automatic_segmenter.generate(
+                    pred_iou_thresh=pred_iou,
+                    stability_score_thresh=stability,
+                    # A non-zero value pulls in OpenCV solely to remove tiny
+                    # islands/holes. The sidecar applies its own bounded area
+                    # and exterior-contour filtering below, so avoid that
+                    # redundant heavyweight dependency.
+                    min_mask_region_area=0,
+                    output_mode="instance_segmentation",
+                    with_background=True,
+                )
+        inference_ms = (time.perf_counter() - inference_started) * 1000
+
+        postprocess_started = time.perf_counter()
+        scale_x = float(header["sourceScaleX"])
+        scale_y = float(header["sourceScaleY"])
+        max_area = width * height * 0.25
+        polygons: list[dict[str, Any]] = []
+        edge_touched = False
+        segmentation = np.asarray(segmentation)
+        if segmentation.shape != (height, width):
+            raise RuntimeError(
+                "Automatic segmentation returned an unexpected label shape: "
+                f"{segmentation.shape}"
+            )
+        for region in regionprops(segmentation):
+            area = int(region.area)
+            if area < min_area or area > max_area:
+                continue
+            center_y, center_x = region.centroid
+            if not (
+                np.isfinite(center_x)
+                and np.isfinite(center_y)
+                and x0 <= center_x <= x1
+                and y0 <= center_y <= y1
+            ):
+                continue
+            min_y, min_x, max_y, max_x = region.bbox
+            if (
+                min_y < margin
+                or min_x < margin
+                or max_y > height - margin
+                or max_x > width - margin
+            ):
+                # Retry if any selected nucleus is truncated, even if other
+                # complete nuclei survived, so we never commit a partial box.
+                edge_touched = True
+                continue
+            polygon = self._contour_polygon(
+                region.image,
+                tolerance=1.0,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                offset_x=min_x,
+                offset_y=min_y,
+            )
+            if polygon is None:
+                continue
+            # AIS has no per-instance SAM IoU prediction because it derives
+            # labels directly from the decoder maps. AMG also loses its scores
+            # when requested as a compact label image. The score is provenance
+            # only; selection and ownership do not depend on it.
+            polygons.append({"polygon": polygon, "score": 1.0})
+
+        postprocess_ms = (time.perf_counter() - postprocess_started) * 1000
+        return {
+            "type": "result",
+            "polygons": polygons,
+            "model": self.model_name,
+            "device": self.device,
+            "automaticMethod": self.automatic_method,
+            "needsLargerCrop": edge_touched,
+            "timings": {
+                "normalizeMs": normalize_ms,
+                "embeddingMs": embedding_ms,
+                "inferenceMs": inference_ms,
+                "postprocessMs": postprocess_ms,
+                "totalMs": (time.perf_counter() - total_started) * 1000,
+            },
+        }
 
     def _segment_once(
         self,
@@ -316,6 +623,13 @@ class PredictorRuntime:
 
         click_x = float(header["clickX"])
         click_y = float(header["clickY"])
+        if not (0 <= click_x < width and 0 <= click_y < height):
+            # Reject rather than clamp: a clamped click silently segments
+            # whatever object sits at the crop border, producing a confidently
+            # wrong polygon for coordinates the renderer should never send.
+            raise ValueError(
+                "Click coordinates lie outside the segmentation crop"
+            )
         prompt_box = None
         if all(
             key in header
@@ -330,6 +644,22 @@ class PredictorRuntime:
                 ],
                 dtype=np.float32,
             )
+
+        # A nucleus box means automatic instance segmentation inside the ROI.
+        # Use micro-sam AIS when a matching decoder is available, with the
+        # official AMG implementation as the encoder-only fallback.
+        if header.get("mode") == "nucleus" and prompt_box is not None:
+            return self._segment_automatic(
+                header,
+                rgb,
+                prompt_box,
+                width,
+                height,
+                total_started,
+                normalize_ms,
+                embedding_ms,
+            )
+
         inference_started = time.perf_counter()
         with self._torch.inference_mode():
             masks, scores, _logits = self.predictor.predict(
@@ -424,12 +754,15 @@ class PredictorRuntime:
 
 def run_worker(
     model_path: Path,
+    decoder_path: Path | None,
     model_type: str,
     model_name: str,
     allow_unsafe_pickle: bool,
 ) -> int:
+    isolate_protocol_stdout()
     runtime = PredictorRuntime(
         model_path,
+        decoder_path,
         model_type,
         model_name,
         allow_unsafe_pickle,
@@ -437,9 +770,11 @@ def run_worker(
     write_message(
         {
             "type": "ready",
+            "protocolVersion": SIDECAR_PROTOCOL_VERSION,
             "device": runtime.device,
             "model": runtime.model_name,
             "modelLoadMs": runtime.model_load_ms,
+            "automaticMethod": runtime.automatic_method,
         }
     )
     while True:
@@ -447,26 +782,75 @@ def run_worker(
             raw_length = read_exact(sys.stdin.buffer, 4)
         except EOFError:
             return 0
-        header_length = struct.unpack(">I", raw_length)[0]
-        if header_length <= 0 or header_length > MAX_HEADER_BYTES:
-            raise RuntimeError("Invalid smart-segmentation header length")
-        header = json.loads(
-            read_exact(sys.stdin.buffer, header_length).decode("utf-8")
-        )
-        payload_length = int(header.get("payloadLength", 0))
-        if payload_length <= 0 or payload_length > MAX_PAYLOAD_BYTES:
-            raise RuntimeError("Invalid smart-segmentation payload length")
-        payload = read_exact(sys.stdin.buffer, payload_length)
+        # Header failures are fatal because the raw pixel payload follows the
+        # JSON header without its own frame prefix. Once the header is invalid,
+        # its payload length is unknown and the next frame cannot be recovered.
         try:
-            write_message(runtime.segment(header, payload))
+            header_length = struct.unpack(">I", raw_length)[0]
+            if header_length <= 0 or header_length > MAX_HEADER_BYTES:
+                raise ValueError("Invalid smart-segmentation header length")
+            header = json.loads(
+                read_exact(sys.stdin.buffer, header_length).decode("utf-8")
+            )
+            if not isinstance(header, dict):
+                raise ValueError("Request header is not a JSON object")
+        except Exception as error:
+            print(f"Malformed request header: {error}", file=sys.stderr)
+            write_message(
+                {"type": "error", "message": f"Malformed request: {error}"}
+            )
+            return 1
+        request_type = header.get("type")
+        payload_length = int(header.get("payloadLength", 0))
+        if request_type == "release-working-memory":
+            if payload_length != 0:
+                message = "Memory-release request must not contain a payload"
+                print(message, file=sys.stderr)
+                write_message({"type": "error", "message": message})
+                return 1
+            try:
+                runtime.release_working_memory()
+                write_message({"type": "working-memory-released"})
+            except Exception as error:
+                print(f"Memory release failed: {error}", file=sys.stderr)
+                write_message({"type": "error", "message": str(error)})
+            continue
+        if request_type != "segment":
+            message = "Unknown smart-segmentation request type"
+            print(message, file=sys.stderr)
+            write_message({"type": "error", "message": message})
+            return 1
+        if payload_length <= 0 or payload_length > MAX_PAYLOAD_BYTES:
+            # Unlike a bad header, the announced pixel payload has NOT been
+            # consumed, so frame alignment is unrecoverable. Fail cleanly and
+            # let Electron's lazy restart handle reinitialization.
+            message = "Invalid smart-segmentation payload length"
+            print(message, file=sys.stderr)
+            write_message({"type": "error", "message": message})
+            return 1
+        payload = read_exact(sys.stdin.buffer, payload_length)
+        retain_working_memory = bool(header.get("retainWorkingMemory", False))
+        try:
+            result = runtime.segment(header, payload)
         except Exception as error:
             print(f"Segmentation request failed: {error}", file=sys.stderr)
             write_message({"type": "error", "message": str(error)})
+        else:
+            write_message(result)
+        finally:
+            # Flush the current result before reclaiming MPS memory. The worker
+            # remains sequential, so a following request may enter stdin while
+            # cleanup runs but cannot begin inference until cleanup completes.
+            # Batch requests retain the allocator and release it explicitly
+            # once after their final field.
+            if not retain_working_memory:
+                runtime.release_working_memory()
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path)
+    parser.add_argument("--decoder", type=Path)
     parser.add_argument("--model-type", choices=sorted(SUPPORTED_MODEL_TYPES))
     parser.add_argument("--model-name")
     parser.add_argument("--allow-unsafe-checkpoint", action="store_true")
@@ -492,6 +876,7 @@ def main() -> int:
         raise SystemExit("--model-name is required")
     return run_worker(
         args.model,
+        args.decoder,
         args.model_type,
         args.model_name,
         args.allow_unsafe_checkpoint,
@@ -499,4 +884,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # PyInstaller replaces this no-op-on-POSIX helper with a dispatcher for
+    # multiprocessing resource-tracker and worker invocations. It must run
+    # before argparse sees the helper process's -B/-S/-I/-c arguments.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     raise SystemExit(main())

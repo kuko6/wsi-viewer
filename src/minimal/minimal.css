@@ -1,0 +1,2976 @@
+/* WSI Viewer design system (https://claude.ai/artifact/4PLiiE9VqrnjDBgi4qWSNK).
+   Every rule below reads these tokens; names match tokens.json. The design's
+   previews use wsi-* classes, the app keeps its minimal-* names (see the
+   system's "From the current code" page for the mapping). */
+:root {
+  color-scheme: dark;
+
+  /* Color: chrome is built from surface, surface-raised and line only. All
+     surfaces are solid: translucency over a bright slide hurts legibility
+     and costs GPU time the image needs. */
+  --surface: #151517;
+  --surface-raised: #202125;
+  --surface-inset: #050506;
+  --surface-stage: #000000;
+  --line: #303136;
+  --fill-pressed: #303136;
+  --scrim: rgba(0, 0, 0, 0.14);
+  --text: #f1f1f3;
+  --text-secondary: #a0a1a8;
+  --text-muted: #8f8f96;
+  --text-disabled: #58585d;
+  --accent: #8ee2fa;
+  --accent-selected: #203138;
+  --on-accent: #071114;
+  --focus-ring: var(--accent);
+  --danger: #f87171;
+  --danger-text: #fca5a5;
+  --danger-fill: rgba(127, 29, 29, 0.24);
+  --danger-surface: #450a0a;
+  --warning: #facc15;
+
+  /* Canvas colors. deck.gl layers cannot read CSS, so the viewer keeps the
+     same values in TypeScript; they are listed here so the token set is
+     complete and the UI can show matching swatches. */
+  --selection: #ffeb00;
+  --handle: #149eff;
+  --handle-fill: #ffffff;
+  --annotation-default: var(--accent);
+  --segmentation-default: #4ade80;
+  --annotation-preset-1: var(--accent);
+  --annotation-preset-2: #ffeb00;
+  --annotation-preset-3: #4ade80;
+  --annotation-preset-4: #fb923c;
+  --annotation-preset-5: #f87171;
+  --annotation-preset-6: #f472b6;
+  --annotation-preset-7: #a78bfa;
+  --annotation-preset-8: #ffffff;
+  --channel-1: #0000ff;
+  --channel-2: #00ff00;
+  --channel-3: #ff00ff;
+  --channel-4: #ffff00;
+  --channel-5: #ff8000;
+  --channel-6: #00ffff;
+  --channel-7: #ffffff;
+  --channel-8: #ff0000;
+
+  /* Type: the operating system's own interface font. Keep the order:
+     -apple-system and BlinkMacSystemFont before any Windows name, and
+     "Segoe UI Variable Text" before system-ui (Chromium maps system-ui on
+     Windows to the older Segoe UI). Only weights 400 and 600, no letter
+     spacing, nothing below caption. Sizes follow the organoid app: body 13,
+     label 12, caption 11, and its 15px panel heading for inspector titles
+     (title); section headings (heading) are body size in bold. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+    "Segoe UI", system-ui, sans-serif;
+  --type-title: 600 15px/20px var(--font-sans);
+  --type-heading: 600 13px/18px var(--font-sans);
+  --type-body: 400 13px/18px var(--font-sans);
+  --type-body-strong: 600 13px/18px var(--font-sans);
+  --type-label: 400 12px/16px var(--font-sans);
+  --type-caption-size: 11px;
+  --type-caption: 400 var(--type-caption-size)/14px var(--font-sans);
+
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-24: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-full: 999px;
+
+  /* VS Code's title bar height: room around the traffic lights. */
+  --titlebar-height: 35px;
+  --tabbar-height: 28px;
+  /* How much of --surface the tab bar keeps while it is not in use. */
+  --tabbar-rest-opacity: 60%;
+  --tab-max-width: 200px;
+  /* Past this the tabs scroll sideways instead of shrinking further. */
+  --tab-min-width: 140px;
+  --rail-width: 40px;
+  --rail-button: 30px;
+  --inspector-width: 288px;
+  /* Measurements card and class legend (.minimal-corner-card). */
+  --corner-card-width: 280px;
+  --row-height: 26px;
+  --toolbar-height: 36px;
+  --toolbar-item: 28px;
+  --control-sm: 14px;
+  --icon-md: 16px;
+  --icon-sm: 14px;
+
+  --shadow-inspector: 0 14px 34px rgba(0, 0, 0, 0.34);
+  --shadow-menu: 0 16px 38px rgba(0, 0, 0, 0.48);
+  --shadow-notice: 0 8px 24px rgba(0, 0, 0, 0.34);
+
+  --opacity-hidden-row: 0.58;
+  --opacity-dragging: 0.4;
+  --opacity-fill: 0.31;
+
+  --z-chrome: 40;
+  --z-inspector: 1000;
+  --z-menu: 1200;
+  --z-notice: 1400;
+  --z-popover: 1500;
+
+  /* Component dimensions. These come from the system's component styles
+     (bundle.css) rather than tokens.json, so they are named once here.
+     Sizes, type and these dimensions are a compact step below the design
+     system's values: at its full scale the chrome crowded the slides. */
+  --popover-width: 240px;
+  --empty-state-width: 240px;
+  --menu-min-width: 180px;
+  --error-max-width: 320px;
+  --notice-max-width: 440px;
+  --legend-max-height: 300px;
+  --icon-button: 24px;
+  --icon-button-sm: 20px;
+  --segment-height: 22px;
+  --setting-label-width: 72px;
+  --progress-height: 4px;
+  --slider-track: 4px;
+  --slider-thumb: 12px;
+  --slider-value-width: 36px;
+  /* Room left of the title for the macOS traffic lights (electron/main.ts
+     trafficLightPosition). macOS 26 draws them larger and further apart
+     than earlier releases, so this clears the wider set plus a gap. */
+  --traffic-lights-inset: 96px;
+  --chip-size: 8px;
+  --chip-overlap: 2px;
+  --preset-swatch: 16px;
+  --class-swatch: 14px;
+  /* A faint ring keeps black, white and dark class colors (QuPath's
+     Necrosis is #323232) visible on surface. */
+  --swatch-ring: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+
+  --motion-hover: 120ms ease-out;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* One keyboard focus treatment for every control, inset so it never
+   collides with a neighbor in lists and bars. */
+:is(button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* Workspace frame -------------------------------------------------------- */
+/* Fixed chrome: the title bar across the top and the tool rail on the right.
+   Their sizes never change at runtime, so the Viv stages size once; floating
+   inspectors and the toolbar never resize them. */
+
+.minimal-workspace {
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.minimal-titlebar {
+  display: grid;
+  min-width: 0;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  user-select: none;
+}
+
+.minimal-titlebar-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8) 0 var(--space-12);
+}
+
+/* The Open image cell is the top of the rail column: same width, same left
+   rule, so its button sits right above the rail's buttons. */
+.minimal-titlebar-rail {
+  display: grid;
+  place-items: center;
+  border-left: 1px solid var(--line);
+}
+
+/* macOS has no native title bar here (electron/main.ts): the whole bar moves
+   the window, leaves room for the inset traffic lights, and every control
+   inside opts out of the drag region. Other platforms keep their frame. */
+.minimal-titlebar.inset {
+  -webkit-app-region: drag;
+}
+
+.minimal-titlebar.inset .minimal-titlebar-main {
+  padding-left: var(--traffic-lights-inset);
+}
+
+.minimal-titlebar.inset button {
+  -webkit-app-region: no-drag;
+}
+
+.minimal-titlebar-title {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+.minimal-titlebar :is(.minimal-titlebar-actions, .minimal-titlebar-rail)
+  .minimal-icon-button {
+  width: var(--icon-button);
+  height: var(--icon-button);
+}
+
+.minimal-app {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-inset);
+}
+
+.minimal-tool-rail-strip {
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.minimal-pane-position,
+.minimal-pane-divider-position {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* A background tab sits at its split's rect, hidden (MinimalPaneLayout).
+   Descendants can turn `visibility` back on (a tab's close button does), so
+   opacity hides them for good; the element is also `inert`, which no
+   descendant can undo, so nothing in it takes clicks or focus. */
+.minimal-pane-position.parked,
+.minimal-pane-position.background,
+.minimal-pane-position.closing {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.minimal-pane {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column;
+}
+
+.minimal-pane:focus {
+  outline: none;
+}
+
+.minimal-pane:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.minimal-stage {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface-stage);
+}
+
+.minimal-viewer {
+  position: absolute;
+  inset: 0;
+}
+
+/* The annotate-vs-pan cursor lives here, not in deck: VivViewer hardcodes
+   getCursor after spreading deckProps, so a getCursor passed in is ignored. */
+.minimal-viewer canvas {
+  cursor: grab !important;
+}
+
+.minimal-viewer.annotating canvas {
+  cursor: crosshair !important;
+}
+
+.minimal-viewer canvas:active {
+  cursor: grabbing !important;
+}
+
+.minimal-viewer.annotating canvas:active {
+  cursor: crosshair !important;
+}
+
+.minimal-viewer.editing-annotation-body canvas,
+.minimal-viewer.editing-annotation-body canvas:active {
+  cursor: move !important;
+}
+
+.minimal-viewer.editing-annotation-vertex canvas,
+.minimal-viewer.editing-annotation-vertex canvas:active {
+  cursor: pointer !important;
+}
+
+.minimal-file-input {
+  display: none;
+}
+
+/* Tab bar (one per split) ----------------------------------------------- */
+
+/* The bar floats over the top of the slide, which runs full bleed under it,
+   and is see-through until it is used: hovered, keyboard focused, its split menu open
+   or its tab dragged. Only colors change, never its size or the stage's, so
+   revealing it does not resize the Viv canvas or refetch tiles. At rest it
+   is a translucent tint of its surface (no blur), dark enough to keep its
+   text readable on bright slides. */
+.minimal-tabbar {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  height: var(--tabbar-height);
+  align-items: stretch;
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--surface) var(--tabbar-rest-opacity), transparent);
+  transition:
+    background-color var(--motion-hover),
+    border-color var(--motion-hover);
+}
+
+.minimal-tabbar:hover,
+.minimal-tabbar:has(:focus-visible),
+.minimal-tabbar.is-revealed {
+  border-bottom-color: var(--line);
+  background: var(--surface);
+}
+
+/* The tabs scroll sideways (wheel or trackpad, no scrollbar) once they
+   reach their minimum width; + and the split menu stay put beside them. */
+.minimal-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.minimal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.minimal-tab {
+  position: relative;
+  display: flex;
+  width: var(--tab-max-width);
+  min-width: var(--tab-min-width);
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-6) 0 var(--space-12);
+  color: var(--text-secondary);
+  font: var(--type-label);
+  cursor: default;
+  user-select: none;
+  transition: color var(--motion-hover);
+}
+
+.minimal-tab:hover {
+  color: var(--text);
+}
+
+.minimal-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.minimal-tab.is-failed .name {
+  color: var(--danger-text);
+}
+
+/* A cut-off tab's full name, under the tab after a short hover. It wraps
+   rather than leaving the split. Annotation group names use the same
+   tooltip (.minimal-name-tooltip). */
+.minimal-tab-tooltip,
+.minimal-name-tooltip {
+  position: absolute;
+  z-index: var(--z-popover);
+  top: calc(100% + var(--space-4));
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* A cut-off annotation group name in full (AnnotationGroup), placed from
+   script under its row. Shifted by its padding and border so its text
+   starts where the name does. */
+.minimal-name-tooltip {
+  position: fixed;
+  margin-top: var(--space-4);
+  transform: translateX(calc(-1 * (var(--space-8) + 1px)));
+}
+
+/* Where a dragged tab would land in this bar. */
+.minimal-tab.drop-before::after,
+.minimal-tab.drop-after::after {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: var(--space-2);
+  background: var(--accent);
+  content: '';
+}
+
+.minimal-tab.drop-before::after {
+  left: 0;
+}
+
+.minimal-tab.drop-after::after {
+  right: 0;
+}
+
+.minimal-tab .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-tab.is-active {
+  color: var(--text);
+  transition: background-color var(--motion-hover);
+}
+
+.minimal-tabbar:hover .minimal-tab.is-active,
+.minimal-tabbar:has(:focus-visible) .minimal-tab.is-active,
+.minimal-tabbar.is-revealed .minimal-tab.is-active {
+  background: var(--surface-raised);
+}
+
+/* The active tab's marker: accent only in the focused split. */
+.minimal-tab.is-active::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--space-2);
+  background: var(--text-secondary);
+  content: '';
+}
+
+.minimal-tabbar.is-focused .minimal-tab.is-active::before {
+  background: var(--accent);
+}
+
+.minimal-tab.is-dragging {
+  opacity: var(--opacity-dragging);
+}
+
+.minimal-tab-anchor {
+  flex: none;
+  color: var(--accent);
+}
+
+.minimal-tab .minimal-tab-close {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  visibility: hidden;
+}
+
+.minimal-tab:hover .minimal-tab-close,
+.minimal-tab.is-active .minimal-tab-close,
+.minimal-tab-close:focus-visible {
+  visibility: visible;
+}
+
+.minimal-tabbar-add,
+.minimal-tabbar-more {
+  align-self: center;
+}
+
+.minimal-tabbar-add {
+  margin-left: var(--space-4);
+}
+
+.minimal-tabbar-more {
+  margin-right: var(--space-4);
+  margin-left: auto;
+}
+
+.minimal-pane-drop-overlay {
+  position: absolute;
+  z-index: calc(var(--z-chrome) + 1);
+  inset: 0;
+  background: var(--scrim);
+  pointer-events: none;
+}
+
+.minimal-pane-drop-preview {
+  position: absolute;
+  margin: var(--space-6);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.minimal-pane-drop-preview.top {
+  inset: 0 0 50%;
+}
+
+.minimal-pane-drop-preview.right {
+  inset: 0 0 0 50%;
+}
+
+.minimal-pane-drop-preview.bottom {
+  inset: 50% 0 0;
+}
+
+.minimal-pane-drop-preview.left {
+  inset: 0 50% 0 0;
+}
+
+.minimal-pane-drop-preview.center {
+  inset: 0;
+}
+
+html.minimal-pane-dragging .minimal-floating-chrome {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.minimal-pane-dragging .minimal-floating-chrome * {
+  pointer-events: none;
+}
+
+.minimal-pane-divider-position {
+  z-index: var(--z-chrome);
+}
+
+.minimal-pane-divider {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.minimal-pane-divider.row {
+  cursor: col-resize;
+}
+
+.minimal-pane-divider.column {
+  cursor: row-resize;
+}
+
+.minimal-pane-divider::before {
+  position: absolute;
+  background: var(--line);
+  content: '';
+  transition: background-color var(--motion-hover);
+}
+
+.minimal-pane-divider.row::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+}
+
+.minimal-pane-divider.column::before {
+  right: 0;
+  bottom: 50%;
+  left: 0;
+  height: 1px;
+  transform: translateY(0.5px);
+}
+
+.minimal-pane-divider.row:hover::before,
+.minimal-pane-divider.row:active::before {
+  width: 2px;
+  background: var(--accent);
+  transform: translateX(-1px);
+}
+
+.minimal-pane-divider.column:hover::before,
+.minimal-pane-divider.column:active::before {
+  height: 2px;
+  background: var(--accent);
+  transform: translateY(1px);
+}
+
+/* Shared controls -------------------------------------------------------- */
+
+.minimal-icon-button {
+  display: inline-grid;
+  width: var(--icon-button-sm);
+  height: var(--icon-button-sm);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-icon-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-icon-button.selected {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-icon-button:disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-button {
+  display: inline-flex;
+  height: var(--row-height);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  font: var(--type-body);
+  white-space: nowrap;
+  transition: background-color var(--motion-hover), filter var(--motion-hover);
+}
+
+.minimal-button:hover:not(:disabled) {
+  background: var(--line);
+}
+
+.minimal-button.primary {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+  font: var(--type-body-strong);
+}
+
+.minimal-button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.minimal-button.danger {
+  border-color: transparent;
+  color: var(--danger-text);
+  background: transparent;
+}
+
+.minimal-button.danger:hover:not(:disabled) {
+  background: var(--danger-fill);
+}
+
+.minimal-button:disabled {
+  border-color: var(--line);
+  color: var(--text-disabled);
+  background: transparent;
+  filter: none;
+}
+
+.minimal-button.compact {
+  height: var(--icon-button);
+  padding: 0 var(--space-8);
+}
+
+.minimal-link {
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  transition: color var(--motion-hover);
+}
+
+.minimal-link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.minimal-link.accent {
+  color: var(--accent);
+}
+
+/* A text toggle that is on (the histogram's Log). Its padding comes from
+   where it sits, the same on or off, so turning it on only fills it in. */
+.minimal-link[aria-pressed="true"],
+.minimal-link[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-link:disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-caption {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-caption.error {
+  color: var(--danger-text);
+}
+
+.minimal-h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-heading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-h3.spaced {
+  margin-top: var(--space-16);
+}
+
+.minimal-list-empty {
+  margin: 0;
+  padding: var(--space-12);
+  color: var(--text-muted);
+  font: var(--type-caption);
+  list-style: none;
+}
+
+/* Checkbox: a native input stretched invisibly over the drawn box. */
+.minimal-check {
+  position: relative;
+  display: inline-grid;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  place-items: center;
+  border: 1.5px solid var(--text-muted);
+  border-radius: var(--radius-sm);
+  color: var(--on-accent);
+}
+
+.minimal-check input {
+  position: absolute;
+  inset: -1.5px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.minimal-check svg {
+  visibility: hidden;
+}
+
+.minimal-check:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.minimal-check:has(input:checked) svg {
+  visibility: visible;
+}
+
+.minimal-check:has(input:disabled) {
+  border-color: var(--text-disabled);
+}
+
+.minimal-check:has(input:disabled) input {
+  cursor: default;
+}
+
+.minimal-check:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Color swatch: clicking opens the system picker through a hidden input. */
+.minimal-swatch {
+  position: relative;
+  display: inline-block;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--swatch-ring);
+}
+
+.minimal-swatch input,
+.minimal-color-presets input,
+.minimal-class-swatch input,
+.minimal-annotation-swatch input,
+.minimal-annotation-quick-color input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.minimal-swatch:has(input:focus-visible),
+.minimal-color-presets label:has(input:focus-visible),
+.minimal-class-swatch:has(input:focus-visible),
+.minimal-annotation-swatch:has(input:focus-visible),
+.minimal-annotation-quick-color:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Fields: caption labels above native inputs and selects. */
+.minimal-field {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-field small {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-8);
+}
+
+.minimal-fields .wide {
+  grid-column: 1 / -1;
+}
+
+.minimal-input,
+.minimal-select {
+  width: 100%;
+  height: var(--row-height);
+  min-width: 0;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-select {
+  padding-right: calc(var(--space-8) * 2 + var(--icon-sm));
+  overflow: hidden;
+  background: var(--surface-raised);
+  text-overflow: ellipsis;
+  appearance: none;
+}
+
+.minimal-select:disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-select-wrap {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.minimal-select-wrap svg {
+  position: absolute;
+  top: 50%;
+  right: var(--space-8);
+  color: var(--text-secondary);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.minimal-search {
+  display: flex;
+  height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+}
+
+.minimal-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+}
+
+/* The field draws the focus ring; the bare input inside it must not draw a
+   second one. */
+.minimal-search input:focus-visible {
+  outline: none;
+}
+
+.minimal-search input::placeholder {
+  color: var(--text-muted);
+}
+
+.minimal-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.minimal-search:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.minimal-progress {
+  height: var(--progress-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--line);
+}
+
+.minimal-progress > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.minimal-progress.indeterminate > span {
+  width: 30%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .minimal-progress.indeterminate > span {
+    animation: minimal-progress-sweep 1.2s ease-in-out infinite;
+  }
+}
+
+/* Rows (lists and menus) -------------------------------------------------- */
+
+.minimal-row {
+  display: flex;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: var(--type-body);
+  transition: background-color var(--motion-hover);
+}
+
+.minimal-row:hover {
+  background: var(--surface-raised);
+}
+
+.minimal-row.is-selected {
+  background: var(--accent-selected);
+}
+
+.minimal-row.is-on {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-row.is-dim {
+  opacity: var(--opacity-hidden-row);
+}
+
+.minimal-row .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-row .num,
+.minimal-row .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* text-muted drops below 4.5:1 on accent-selected. */
+.minimal-row.is-selected :is(.num, .count) {
+  color: var(--text-secondary);
+}
+
+.minimal-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.minimal-menu-sep {
+  height: 1px;
+  margin: var(--space-6) var(--space-12);
+  background: var(--line);
+}
+
+/* Floating menus and popovers -------------------------------------------- */
+
+.minimal-menu {
+  display: grid;
+  min-width: var(--menu-min-width);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.minimal-menu .minimal-row {
+  width: 100%;
+  margin: 0;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.minimal-menu .minimal-row:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.minimal-menu .minimal-row.is-on {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-menu .minimal-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.minimal-menu-sep {
+  margin: var(--space-4) var(--space-6);
+}
+
+.minimal-popover {
+  display: grid;
+  width: min(var(--popover-width), calc(100vw - var(--space-16)));
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.minimal-popover header {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.minimal-popover header strong {
+  font: var(--type-heading);
+}
+
+.minimal-popover header span {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+/* Tool rail ------------------------------------------------------------- */
+/* The buttons over the rail strip, rendered by the focused split's chrome. */
+
+.minimal-tool-rail {
+  position: fixed;
+  z-index: var(--z-inspector);
+  top: var(--titlebar-height);
+  right: 0;
+  display: flex;
+  width: var(--rail-width);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-6);
+}
+
+.minimal-tool-rail::after {
+  width: var(--rail-button);
+  height: 1px;
+  margin-top: var(--space-4);
+  background: var(--line);
+  content: '';
+}
+
+.minimal-tool-rail button {
+  display: grid;
+  width: var(--rail-button);
+  height: var(--rail-button);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-tool-rail button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-tool-rail button.selected,
+.minimal-tool-rail button.selected:hover {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-tool-rail button:disabled {
+  color: var(--text-disabled);
+}
+
+/* Inspector -------------------------------------------------------------- */
+/* Every inspector is one solid card, space-12 left of the rail and below
+   the focused split's tab bar, at most reaching space-12 above its bottom
+   (or the whole split area when that split is too short). It overlays the slide and
+   never resizes the stage (that would refetch tiles). */
+
+.minimal-floating-chrome {
+  position: fixed;
+  z-index: var(--z-inspector);
+  top: calc(var(--titlebar-height) + var(--space-12));
+  right: calc(var(--rail-width) + var(--space-12));
+  bottom: var(--space-12);
+  display: flex;
+  width: min(
+    var(--inspector-width),
+    calc(100vw - var(--rail-width) - var(--space-16) * 2)
+  );
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.minimal-floating-chrome.on-split {
+  top: calc(var(--split-top) + var(--tabbar-height) + var(--space-12));
+  bottom: auto;
+  height: calc(var(--split-height) - var(--tabbar-height) - var(--space-12) * 2);
+}
+
+/* The card is as tall as its content, top aligned, and grows at most to
+   space-12 from the bottom of its area; past that the body scrolls inside
+   it. Top alignment keeps the header still when the content changes size. */
+.minimal-tool-surface {
+  display: flex;
+  min-height: 0;
+  max-height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+  pointer-events: auto;
+}
+
+.minimal-tool-panel {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.minimal-tool-heading {
+  min-width: 0;
+  flex: none;
+  padding: var(--space-12) var(--space-12) var(--space-8);
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-tool-heading .top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.minimal-tool-heading h2 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-tool-heading .links {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+/* The full file name, wrapped rather than cut. */
+.minimal-tool-heading .file {
+  margin: var(--space-6) 0 0;
+  color: var(--text);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+
+.minimal-tool-heading .sub {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-tool-section {
+  flex: none;
+  padding: var(--space-12) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-tool-section:last-child {
+  border-bottom: 0;
+}
+
+.minimal-tool-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-8);
+}
+
+/* A body followed by another block ends at a rule. */
+.minimal-tool-body:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-tool-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-secondary);
+}
+
+.minimal-tool-footer button {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: var(--type-body);
+  white-space: nowrap;
+  transition: color var(--motion-hover);
+}
+
+.minimal-tool-footer button:only-child:not(.danger) {
+  margin-right: auto;
+}
+
+.minimal-tool-footer button:only-child.danger {
+  margin-left: auto;
+}
+
+.minimal-tool-footer button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.minimal-tool-footer button.danger {
+  color: var(--danger-text);
+}
+
+.minimal-tool-footer button.danger:hover:not(:disabled) {
+  color: var(--danger-text);
+  text-decoration: underline;
+}
+
+.minimal-tool-footer button:disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-inline-error {
+  flex: none;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  color: var(--danger-text);
+  background: var(--danger-fill);
+  font: var(--type-label);
+}
+
+/* Info inspector --------------------------------------------------------- */
+
+.minimal-kv {
+  margin: 0;
+}
+
+.minimal-kv > div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-kv > div:last-child {
+  border-bottom: 0;
+}
+
+.minimal-kv dt {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.minimal-kv dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-kv.compact > div {
+  padding: var(--space-4) 0;
+  border-bottom: 0;
+}
+
+.minimal-kv.compact dd {
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-info-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-6) var(--space-12) var(--space-8);
+}
+
+/* Pane inspector and right click menu ------------------------------------ */
+
+.minimal-pane-actions {
+  display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-8);
+}
+
+.minimal-pane-action {
+  display: flex;
+  width: 100%;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+  text-align: left;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-pane-action svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.minimal-pane-action .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-pane-action:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.minimal-pane-action.active:not(:disabled),
+.minimal-pane-action.active:not(:disabled) svg {
+  color: var(--accent);
+}
+
+.minimal-pane-action.active:not(:disabled) {
+  background: var(--accent-selected);
+}
+
+.minimal-pane-action.destructive:hover:not(:disabled),
+.minimal-pane-action.destructive:hover:not(:disabled) svg {
+  color: var(--danger-text);
+}
+
+.minimal-pane-action.destructive:hover:not(:disabled) {
+  background: var(--danger-fill);
+}
+
+.minimal-pane-action:disabled,
+.minimal-pane-action:disabled svg {
+  color: var(--text-disabled);
+}
+
+.minimal-pane-context-menu {
+  position: fixed;
+  z-index: var(--z-menu);
+  min-width: var(--menu-min-width);
+  max-height: calc(100vh - var(--space-16));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.minimal-pane-actions.context {
+  max-height: calc(100vh - var(--space-16));
+  padding: var(--space-4);
+}
+
+.minimal-pane-actions.context .minimal-pane-action {
+  margin: 0;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+}
+
+/* A roll-down row's current choice, at the row's end (Segmentation's Show). */
+.minimal-pane-action .detail {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-12);
+  color: var(--text-muted);
+}
+
+/* The choices such a row rolls down, their checks under its label. */
+.minimal-pane-actions.context .minimal-pane-action.nested {
+  padding-left: calc(2 * var(--space-8) + var(--icon-sm));
+}
+
+.minimal-pane-actions.context .minimal-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.minimal-menu-sep {
+  margin: var(--space-4) var(--space-6);
+}
+
+/* Channels inspector ----------------------------------------------------- */
+
+.minimal-contrast-editor {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.minimal-contrast-editor > header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.minimal-contrast-editor > header .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Log, Auto and Reset as pills of one size: Log fills in when on, the
+   others only on hover, so nothing moves as Log toggles. */
+.minimal-contrast-editor > header .actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.minimal-contrast-editor > header .actions .minimal-link {
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-md);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-contrast-editor > header .actions .minimal-link:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--surface-raised);
+}
+
+.minimal-contrast-editor .fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-12);
+}
+
+.minimal-contrast-editor .source {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-channel-histogram {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-stage);
+}
+
+.minimal-channel-histogram canvas {
+  display: block;
+}
+
+.minimal-channel-histogram.interactive canvas {
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* The Channels and Annotations inspectors' search fields. */
+.minimal-channel-search,
+.minimal-annotation-search {
+  flex: none;
+  padding: var(--space-8) var(--space-8) var(--space-4);
+}
+
+/* The annotation search shares its row with Collapse all. */
+.minimal-annotation-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.minimal-annotation-search .minimal-search {
+  min-width: 0;
+  flex: 1;
+}
+
+.minimal-channel-warning {
+  margin: var(--space-6) var(--space-12);
+  color: var(--warning);
+  font: var(--type-caption);
+}
+
+.minimal-channel-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.minimal-channel-row .name {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.minimal-channel-row .num {
+  width: var(--control-sm);
+  flex: none;
+}
+
+.minimal-channel-row .name:focus-visible {
+  outline-offset: 2px;
+}
+
+/* Annotation inspector --------------------------------------------------- */
+
+.minimal-annotation-list-content > .minimal-task {
+  margin: var(--space-6) 0 var(--space-8);
+}
+
+.minimal-annotation-group + .minimal-annotation-group {
+  margin-top: var(--space-2);
+}
+
+.minimal-group-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: var(--row-height);
+  align-items: center;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font: var(--type-body);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-group-head:hover,
+.minimal-group-head:focus-within {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-group-toggle {
+  display: grid;
+  grid-template-columns: var(--control-sm) auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.minimal-group-toggle .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-group-toggle .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-group-head .actions {
+  display: flex;
+  padding-right: var(--space-2);
+}
+
+/* Hover actions take no room at rest: up to three hidden buttons left the
+   name about 100px. They cover the count on hover or keyboard focus
+   instead, on the row's own (transitioning) background, faded in over the
+   end of the name. A row with an action that stays shown (eye-off on a
+   hidden group, settings open) keeps them in the row, as an overlay would
+   cover its count for good. */
+.minimal-group-head:not(.is-hidden, .settings-open) .actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  align-items: center;
+  padding-left: var(--space-12);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background-color: inherit;
+  /* A mask reads only alpha, so black here is not a color on screen. */
+  mask-image: linear-gradient(to right, transparent, black var(--space-12));
+  visibility: hidden;
+}
+
+.minimal-group-head:hover .actions,
+.minimal-group-head:focus-within .actions {
+  visibility: visible;
+}
+
+/* Actions stay out of the way until hover or keyboard focus. */
+.minimal-group-head .actions .reveal {
+  visibility: hidden;
+}
+
+.minimal-group-head:hover .actions .reveal,
+.minimal-group-head:focus-within .actions .reveal {
+  visibility: visible;
+}
+
+.minimal-group-head.is-hidden :is(.name, .count, .minimal-group-chips) {
+  opacity: var(--opacity-hidden-row);
+}
+
+.minimal-annotation-group.hidden > :is(
+  .minimal-annotation-list-rows,
+  .minimal-annotation-virtual-scroller
+) {
+  opacity: var(--opacity-hidden-row);
+}
+
+.minimal-group-chips {
+  display: inline-flex;
+  align-items: center;
+  padding-left: var(--chip-overlap);
+}
+
+.minimal-group-chips i {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  margin-left: calc(var(--chip-overlap) * -1);
+  border-radius: var(--radius-full);
+  /* The surface gap keeps neighboring chips apart; the ring keeps dark
+     class colors visible. */
+  box-shadow: 0 0 0 2px var(--surface), var(--swatch-ring);
+}
+
+.minimal-group-chips i.ring {
+  border: 2px solid currentColor;
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.minimal-group-sub-rows {
+  padding-left: var(--space-16);
+}
+
+.minimal-group-sub-rows .minimal-annotation-group {
+  margin: 0;
+}
+
+.minimal-class-more {
+  display: flex;
+  width: 100%;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-12) 0 calc(var(--space-12) + var(--space-16));
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  background: transparent;
+  font: var(--type-label);
+  text-align: left;
+}
+
+.minimal-class-more:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-class-more:disabled {
+  color: var(--text-disabled);
+}
+
+/* Annotation rows sit on a 30px pitch: flex column, so the 2px margins
+   above and below each 26px row do not collapse. VirtualAnnotationList
+   relies on that pitch. */
+.minimal-annotation-list-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0 0 var(--space-8);
+  list-style: none;
+}
+
+.minimal-annotation-list-rows li {
+  display: grid;
+  min-height: var(--row-height);
+  flex: none;
+  grid-template-columns: var(--icon-sm) minmax(0, 1fr) var(--icon-button-sm);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border-radius: var(--radius-md);
+  transition: background-color var(--motion-hover);
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-height);
+}
+
+.minimal-annotation-list-rows li:hover {
+  background: var(--surface-raised);
+}
+
+/* Imported cells: a chevron column to show the nucleus row under the cell.
+   The nucleus row leaves that column empty, so its icon sits under the
+   cell's icon. */
+.minimal-annotation-list-rows li.has-toggle {
+  grid-template-columns:
+    var(--control-sm) var(--icon-sm) minmax(0, 1fr) var(--icon-button-sm);
+  padding-left: var(--space-2);
+}
+
+.minimal-annotation-list-rows li.nested {
+  padding-left: calc(var(--space-2) + var(--control-sm) + var(--space-8));
+}
+
+.minimal-annotation-row-toggle {
+  display: grid;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.minimal-annotation-row-toggle:hover {
+  color: var(--text);
+}
+
+.minimal-annotation-list-rows li.selected {
+  background: var(--accent-selected);
+}
+
+.minimal-annotation-list-rows li.virtual-spacer {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.minimal-annotation-virtual-scroller {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.minimal-annotation-swatch {
+  position: relative;
+  display: grid;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  place-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.minimal-annotation-swatch svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* The outline inherits the row's annotation color (set as `color`). */
+.minimal-annotation-swatch path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* A folded nucleus inside its cell's icon: a finer line in its own color. */
+.minimal-annotation-swatch path.nucleus {
+  stroke-width: 1.25;
+}
+
+.minimal-annotation-name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-annotation-name:focus-visible {
+  outline-offset: 2px;
+}
+
+.minimal-annotation-name-input {
+  min-width: 0;
+  height: calc(var(--row-height) - var(--space-8));
+  padding: 0 var(--space-6);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+}
+
+.minimal-annotation-delete {
+  display: grid;
+  width: var(--icon-button-sm);
+  height: var(--icon-button-sm);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  visibility: hidden;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-annotation-list-rows li:hover .minimal-annotation-delete,
+.minimal-annotation-list-rows li:focus-within .minimal-annotation-delete,
+.minimal-annotation-list-rows li.selected .minimal-annotation-delete {
+  visibility: visible;
+}
+
+.minimal-annotation-delete:hover {
+  color: var(--danger-text);
+  background: var(--danger-fill);
+}
+
+/* Selected annotation measurements: a card in the focused split's
+   bottom-left corner, stacked above the class legend (.minimal-stage-corner).
+   It floats over the slide and never resizes the Viv stage. */
+/* The cards in a split's bottom-left corner (measurements, class legend)
+   share one shape: the same width, header, close button and padding, so the
+   stack reads as one column. */
+.minimal-corner-card {
+  display: flex;
+  width: min(var(--corner-card-width), 100%);
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+  font: var(--type-label);
+}
+
+.minimal-corner-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-corner-card-swatch {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  flex: none;
+  border-radius: var(--radius-full);
+}
+
+.minimal-corner-card-head .title {
+  min-width: 0;
+  flex: 1;
+}
+
+.minimal-corner-card-head h2,
+.minimal-corner-card-head p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-corner-card-head h2 {
+  font: var(--type-body-strong);
+}
+
+.minimal-corner-card-head p {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-corner-card-body {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.minimal-measurements-body {
+  display: grid;
+  gap: var(--space-8);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-measurements-body .minimal-caption.error {
+  margin: 0;
+}
+
+/* Geometry as two columns of label and value pairs, one line each. */
+.minimal-measurements-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+}
+
+.minimal-measurements-grid div {
+  display: contents;
+}
+
+.minimal-measurements-grid dt {
+  color: var(--text-muted);
+}
+
+.minimal-measurements-grid dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The centroid takes a row of its own, x above y. The axis letters get a
+   column of their own so both values start at the same place. */
+.minimal-measurements-grid .wide dt {
+  grid-column: 1;
+}
+
+.minimal-measurements-grid .wide dd {
+  grid-column: 2 / -1;
+}
+
+.minimal-measurements-grid .centroid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+}
+
+.minimal-measurements-grid .centroid > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.minimal-measurements-grid .axis {
+  color: var(--text-muted);
+}
+
+.minimal-measurements-grid[aria-busy='true'] dd {
+  color: var(--text-muted);
+}
+
+/* One row per visible channel. Numbers always show in full; the channel
+   name takes the room left and truncates. */
+.minimal-measurements-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.minimal-measurements-table th,
+.minimal-measurements-table td {
+  padding: var(--space-2) 0 var(--space-2) var(--space-8);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.minimal-measurements-table thead th {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.minimal-measurements-table tbody tr:first-child > * {
+  padding-top: var(--space-4);
+}
+
+.minimal-measurements-table th:first-child {
+  width: 100%;
+  max-width: 0;
+  padding-left: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.minimal-measurements-table tbody th {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+/* Long running work (whole image segmentation) and its setup. */
+.minimal-task {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.minimal-annotation-group > .minimal-task {
+  margin: var(--space-4) 0 var(--space-8) var(--space-12);
+}
+
+.minimal-task .line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.minimal-task .line:has(button) {
+  align-items: center;
+}
+
+.minimal-task .line strong {
+  min-width: 0;
+  font: var(--type-body-strong);
+}
+
+.minimal-task .line > span {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-whole-slide-setup {
+  gap: var(--space-12);
+}
+
+.minimal-whole-slide-setup .minimal-select {
+  background: var(--surface);
+}
+
+/* Annotation display settings -------------------------------------------- */
+
+.minimal-display-settings {
+  container-type: inline-size;
+}
+
+.minimal-display-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-8) -2px;
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: none;
+  font: var(--type-label);
+  transition: color var(--motion-hover);
+}
+
+.minimal-display-back:hover {
+  color: var(--text);
+}
+
+.minimal-display-settings-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-settings {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.minimal-settings:last-child {
+  border-bottom: 0;
+}
+
+.minimal-setting {
+  display: grid;
+  grid-template-columns: var(--setting-label-width) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.minimal-setting > span:first-child {
+  color: var(--text-muted);
+}
+
+.minimal-setting-hint {
+  margin: calc(var(--space-12) * -1 + var(--space-2)) 0 0
+    calc(var(--setting-label-width) + var(--space-12));
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+/* A narrow window squeezes the inspector: labels go above their controls. */
+@container (max-width: 299px) {
+  .minimal-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .minimal-setting > span:first-child {
+    font: var(--type-caption);
+  }
+
+  .minimal-setting-hint {
+    margin: 0;
+  }
+}
+
+.minimal-segmented {
+  display: grid;
+  width: 100%;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+
+.minimal-segmented button {
+  min-width: 0;
+  height: var(--segment-height);
+  padding: 0 var(--space-6);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-segmented button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.minimal-segmented button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.minimal-segmented button:disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-slider-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--slider-value-width);
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.minimal-slider-row output,
+.minimal-slider-value-input {
+  color: var(--text);
+  font: var(--type-label);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.minimal-slider-row output.disabled {
+  color: var(--text-disabled);
+}
+
+.minimal-slider-value-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--icon-button-sm);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+}
+
+.minimal-slider {
+  --val: 50%;
+  width: 100%;
+  height: var(--control-sm);
+  margin: 0;
+  appearance: none;
+  background: transparent;
+}
+
+.minimal-slider::-webkit-slider-runnable-track {
+  height: var(--slider-track);
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    to right,
+    var(--accent) var(--val),
+    var(--line) var(--val)
+  );
+}
+
+.minimal-slider::-webkit-slider-thumb {
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: calc((var(--slider-track) - var(--slider-thumb)) / 2);
+  appearance: none;
+  border-radius: var(--radius-full);
+  background: var(--text);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--surface-stage) 50%, transparent);
+}
+
+.minimal-slider:disabled::-webkit-slider-runnable-track {
+  background: var(--line);
+}
+
+.minimal-slider:focus-visible {
+  outline: none;
+}
+
+.minimal-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus-ring);
+}
+
+.minimal-color-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.minimal-color-presets button,
+.minimal-color-presets label {
+  position: relative;
+  width: var(--preset-swatch);
+  height: var(--preset-swatch);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+.minimal-color-presets button[aria-pressed="true"],
+.minimal-color-presets label.selected {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+}
+
+.minimal-color-presets label {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+
+.minimal-class-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-12) var(--space-6);
+}
+
+.minimal-class-head strong {
+  font: var(--type-body-strong);
+}
+
+.minimal-class-head span {
+  display: flex;
+  gap: var(--space-12);
+}
+
+.minimal-class-search {
+  margin: 0 var(--space-12) var(--space-6);
+}
+
+.minimal-class-list {
+  margin: 0;
+  padding: 0 var(--space-8) var(--space-6);
+  list-style: none;
+}
+
+/* Sized like the annotation list's class rows (.minimal-group-head): the
+   same row height and margin, so both lists keep one pitch. */
+.minimal-class-row {
+  display: grid;
+  grid-template-columns: var(--class-swatch) minmax(0, 1fr) auto var(--icon-button-sm);
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border-radius: var(--radius-md);
+  transition: background-color var(--motion-hover);
+}
+
+.minimal-class-row:hover {
+  background: var(--surface-raised);
+}
+
+.minimal-class-row .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-class-row .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-class-row .edited {
+  margin-left: var(--space-6);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.minimal-class-row.is-hidden :is(.name, .count, .minimal-class-swatch) {
+  opacity: var(--opacity-hidden-row);
+}
+
+/* The class color as the list's dot (chip-size), centered in a larger
+   target that opens the color picker. */
+.minimal-class-swatch {
+  position: relative;
+  display: grid;
+  width: var(--class-swatch);
+  height: var(--class-swatch);
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+}
+
+.minimal-class-swatch::before {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  border-radius: var(--radius-full);
+  background: currentColor;
+  box-shadow: var(--swatch-ring);
+  content: '';
+}
+
+/* Class legend on the slide ---------------------------------------------- */
+
+/* The split's bottom-left corner: the measurements card above the class
+   legend, both as tall as their content and sharing the height between the
+   tab bar and the bottom (each scrolls inside past that). */
+.minimal-stage-corner {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: calc(var(--tabbar-height) + var(--space-12));
+  right: var(--space-12);
+  bottom: var(--space-12);
+  left: var(--space-12);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: var(--space-8);
+  pointer-events: none;
+}
+
+.minimal-stage-corner > * {
+  pointer-events: auto;
+}
+
+.minimal-class-legend {
+  max-height: min(50%, var(--legend-max-height));
+}
+
+.minimal-class-legend ul {
+  list-style: none;
+}
+
+/* The header's title folds and unfolds the list. */
+.minimal-class-legend-toggle {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.minimal-class-legend-toggle:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.minimal-class-legend.collapsed .minimal-corner-card-head {
+  border-bottom: 0;
+}
+
+.minimal-class-legend li button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: var(--chip-size) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 1px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.minimal-class-legend li button:hover .name {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.minimal-class-legend i {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+.minimal-class-legend .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minimal-class-legend .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-class-legend li button.is-hidden {
+  opacity: var(--opacity-hidden-row);
+  text-decoration: line-through;
+}
+
+/* Annotation toolbar ----------------------------------------------------- */
+
+/* Always at the bottom center of the split area (left of the tool rail),
+   whichever split is focused, so it never jumps when focus moves. */
+.minimal-annotation-toolbar {
+  /* Sized like the rest of the chrome: rail-sized tools, label text. */
+  position: fixed;
+  z-index: var(--z-inspector);
+  bottom: var(--space-12);
+  left: calc((100vw - var(--rail-width)) / 2);
+  display: flex;
+  height: var(--toolbar-height);
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button
+) {
+  display: flex;
+  height: var(--toolbar-item);
+  flex: none;
+  align-items: center;
+  gap: var(--space-6);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button
+):hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button
+).selected,
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button
+).selected:hover {
+  color: var(--accent);
+  background: var(--fill-pressed);
+}
+
+.minimal-annotation-toolbar :is(
+  .minimal-annotation-tool-button,
+  .minimal-annotation-list-button
+):disabled {
+  color: var(--text-disabled);
+  background: transparent;
+}
+
+.minimal-annotation-toolbar .minimal-annotation-list-button {
+  width: var(--toolbar-item);
+  justify-content: center;
+  padding: 0;
+}
+
+.minimal-annotation-separator {
+  width: 1px;
+  height: var(--icon-md);
+  flex: none;
+  margin: 0 var(--space-4);
+  background: var(--line);
+}
+
+.minimal-smart-click-picker,
+.minimal-shape-picker {
+  position: relative;
+}
+
+.minimal-shape-menu {
+  position: absolute;
+  /* Above the bar, not above the tool button inside it. */
+  bottom: calc(
+    100% + var(--space-8) + (var(--toolbar-height) - var(--toolbar-item)) / 2
+  );
+  left: 50%;
+  translate: -50% 0;
+}
+
+.minimal-smart-click-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+}
+
+.minimal-smart-click-status {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  color: var(--text);
+  font: var(--type-label);
+}
+
+.minimal-smart-click-error {
+  margin: 0;
+  color: var(--danger-text);
+  font: var(--type-label);
+}
+
+/* Below 680px the labels hide and tools become square. */
+@media (max-width: 680px) {
+  .minimal-annotation-toolbar {
+    max-width: calc(100vw - var(--space-16));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .minimal-annotation-toolbar .minimal-annotation-tool-button {
+    width: var(--toolbar-item);
+    justify-content: center;
+    padding: 0;
+  }
+
+  .minimal-annotation-toolbar .minimal-annotation-tool-button > span {
+    display: none;
+  }
+}
+
+/* Selected annotation quick actions on the slide ------------------------- */
+
+.minimal-annotation-quick-actions {
+  position: absolute;
+  z-index: var(--z-chrome);
+  display: flex;
+  height: calc(var(--row-height) + var(--space-2));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.minimal-annotation-quick-actions button,
+.minimal-annotation-quick-color {
+  position: relative;
+  display: grid;
+  width: var(--rail-button);
+  height: 100%;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.minimal-annotation-quick-actions button {
+  border-left: 1px solid var(--line);
+}
+
+.minimal-annotation-quick-actions button:hover,
+.minimal-annotation-quick-color:hover {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.minimal-annotation-quick-actions button:hover {
+  color: var(--danger);
+}
+
+/* A color set by the annotation's group only shows here (ownColor). */
+.minimal-annotation-quick-color:has(input:disabled):hover {
+  background: transparent;
+}
+
+.minimal-annotation-quick-color input:disabled,
+.minimal-annotation-swatch input:disabled {
+  cursor: default;
+}
+
+.minimal-annotation-quick-color span {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+/* Feedback: empty split, errors, notices --------------------------------- */
+
+.minimal-empty-state {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: min(var(--empty-state-width), calc(100% - var(--space-16) * 2));
+  justify-items: center;
+  gap: var(--space-6);
+  padding: var(--space-16);
+  transform: translate(-50%, -50%);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  text-align: center;
+  transition: border-color var(--motion-hover);
+}
+
+.minimal-empty-state:hover {
+  border-color: var(--accent);
+}
+
+.minimal-empty-state > svg {
+  margin-bottom: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.minimal-empty-state strong {
+  font: var(--type-heading);
+}
+
+.minimal-empty-state > span:not(.minimal-button) {
+  color: var(--text-muted);
+  font: var(--type-label);
+}
+
+.minimal-empty-state .minimal-button {
+  margin-top: var(--space-12);
+}
+
+.minimal-empty-state:hover .minimal-button.primary {
+  filter: brightness(1.08);
+}
+
+.minimal-error {
+  position: absolute;
+  z-index: var(--z-chrome);
+  right: var(--space-16);
+  bottom: var(--space-16);
+  display: grid;
+  max-width: min(var(--error-max-width), calc(100% - var(--space-16) * 2));
+  gap: var(--space-6);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--danger-surface);
+}
+
+.minimal-error strong {
+  font: var(--type-body-strong);
+}
+
+.minimal-error > span {
+  color: var(--danger-text);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+
+.minimal-error .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-6);
+}
+
+.minimal-workspace-notice {
+  position: fixed;
+  z-index: var(--z-notice);
+  bottom: var(--space-16);
+  left: calc((100vw - var(--rail-width)) / 2);
+  display: inline-flex;
+  max-width: min(var(--notice-max-width), calc(100vw - var(--space-16) * 2));
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-notice);
+  font: var(--type-label);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Motion ----------------------------------------------------------------- */
+/* Floating surfaces fade and rise 3px over 120ms; menus scale from 98.5% over
+   90ms. Nothing animates on close. `translate` and `scale` compose with the
+   centering transforms above instead of replacing them. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .minimal-tool-surface,
+  .minimal-popover,
+  .minimal-annotation-toolbar,
+  .minimal-workspace-notice {
+    animation: minimal-enter 120ms ease-out;
+  }
+
+  .minimal-pane-context-menu,
+  .minimal-shape-menu,
+  .minimal-annotation-quick-actions {
+    animation: minimal-menu-enter 90ms ease-out;
+  }
+}
+
+@keyframes minimal-enter {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes minimal-menu-enter {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes minimal-progress-sweep {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 340% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    transition: none !important;
+  }
+}

@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { ResolvedSmartSegmentationModel } from './smartSegmentationModels'
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const SIDECAR_PROTOCOL_VERSION = 3
 const SIDECAR_START_TIMEOUT_MS = 3 * 60 * 1000
 const SEGMENTATION_TIMEOUT_MS = 2 * 60 * 1000
 
@@ -26,19 +27,26 @@ export type SidecarSegmentRequest = {
   sourceScaleX: number
   sourceScaleY: number
   attempt: number
+  retainWorkingMemory?: boolean
 }
 
 export type SidecarReady = {
   type: 'ready'
+  protocolVersion: number
   device: string
   model: string
   modelLoadMs: number
+  automaticMethod: 'ais' | 'amg'
 }
 
 export type SidecarResult = {
   type: 'result'
-  polygon: [number, number][]
-  score: number
+  /** Single-object path (point prompt or cluster mode). */
+  polygon?: [number, number][]
+  score?: number
+  /** Multi-nucleus path (nucleus mode with a dragged box). */
+  polygons?: { polygon: [number, number][]; score: number }[]
+  automaticMethod?: 'ais' | 'amg'
   model: string
   device: string
   needsLargerCrop: boolean
@@ -51,12 +59,17 @@ export type SidecarResult = {
   }
 }
 
+type SidecarWorkingMemoryReleased = {
+  type: 'working-memory-released'
+}
+
 type SidecarError = {
   type: 'error'
   message: string
 }
 
-type SidecarMessage = SidecarReady | SidecarResult | SidecarError
+type SidecarResponse = SidecarResult | SidecarWorkingMemoryReleased
+type SidecarMessage = SidecarReady | SidecarResponse | SidecarError
 
 export function smartSegmentationSidecarPath(): string {
   const configured = process.env.SMART_SEGMENTATION_SIDECAR
@@ -84,7 +97,7 @@ export class SmartSegmentationSidecar {
   private stdout = Buffer.alloc(0)
   private readyResolve: ((message: SidecarReady) => void) | null = null
   private readyReject: ((error: Error) => void) | null = null
-  private responseResolve: ((message: SidecarResult) => void) | null = null
+  private responseResolve: ((message: SidecarResponse) => void) | null = null
   private responseReject: ((error: Error) => void) | null = null
   private readyTimeout: ReturnType<typeof setTimeout> | null = null
   private responseTimeout: ReturnType<typeof setTimeout> | null = null
@@ -114,6 +127,9 @@ export class SmartSegmentationSidecar {
       '--model-name',
       model.name,
     ]
+    if (model.decoderPath) {
+      args.push('--decoder', model.decoderPath)
+    }
     // Only the checksum-pinned built-in preset may use PyTorch's legacy
     // pickle loader. User checkpoints must remain weights_only=True.
     if (model.allowUnsafeCheckpoint) {
@@ -162,27 +178,8 @@ export class SmartSegmentationSidecar {
     request: SidecarSegmentRequest,
     pixels: Buffer,
   ): Promise<SidecarResult> {
-    if (!this.process || !this.startPromise) {
-      throw new Error('Smart-segmentation sidecar has not been started')
-    }
-    await this.startPromise
-    if (this.responseResolve) {
-      throw new Error(
-        'Smart-segmentation sidecar received concurrent requests',
-      )
-    }
-    const child = this.process
-    if (!child) {
-      throw new Error(
-        'Smart-segmentation sidecar stopped before inference',
-      )
-    }
-    const response = new Promise<SidecarResult>((resolve, reject) => {
-      this.responseResolve = resolve
-      this.responseReject = reject
-    })
-    const header = Buffer.from(
-      JSON.stringify({
+    const response = await this.sendRequest(
+      {
         type: 'segment',
         requestId: request.requestId,
         mode: request.mode,
@@ -199,27 +196,30 @@ export class SmartSegmentationSidecar {
         sourceScaleX: request.sourceScaleX,
         sourceScaleY: request.sourceScaleY,
         attempt: request.attempt,
+        retainWorkingMemory: request.retainWorkingMemory ?? false,
         payloadLength: pixels.byteLength,
-      }),
-      'utf8',
-    )
-    const length = Buffer.allocUnsafe(4)
-    length.writeUInt32BE(header.byteLength)
-    this.responseTimeout = setTimeout(() => {
-      this.failProcess(
-        child,
-        new Error('Smart-segmentation inference timed out'),
-      )
-    }, SEGMENTATION_TIMEOUT_MS)
-    child.stdin.write(
-      Buffer.concat([length, header, pixels]),
-      (error) => {
-        if (error && this.process === child) {
-          this.failProcess(child, error)
-        }
       },
+      pixels,
+      'Smart-segmentation inference timed out',
     )
+    if (response.type !== 'result') {
+      throw new Error('Smart-segmentation sidecar returned an invalid result')
+    }
     return response
+  }
+
+  async releaseWorkingMemory(): Promise<void> {
+    if (!this.process || !this.startPromise) return
+    const response = await this.sendRequest(
+      { type: 'release-working-memory', payloadLength: 0 },
+      Buffer.alloc(0),
+      'Releasing smart-segmentation working memory timed out',
+    )
+    if (response.type !== 'working-memory-released') {
+      throw new Error(
+        'Smart-segmentation sidecar did not acknowledge memory release',
+      )
+    }
   }
 
   dispose() {
@@ -280,8 +280,60 @@ export class SmartSegmentationSidecar {
     }
   }
 
+  private async sendRequest(
+    headerValue: Record<string, unknown>,
+    payload: Buffer,
+    timeoutMessage: string,
+  ): Promise<SidecarResponse> {
+    if (!this.process || !this.startPromise) {
+      throw new Error('Smart-segmentation sidecar has not been started')
+    }
+    await this.startPromise
+    if (this.responseResolve) {
+      throw new Error(
+        'Smart-segmentation sidecar received concurrent requests',
+      )
+    }
+    const child = this.process
+    if (!child) {
+      throw new Error(
+        'Smart-segmentation sidecar stopped before request',
+      )
+    }
+    const response = new Promise<SidecarResponse>((resolve, reject) => {
+      this.responseResolve = resolve
+      this.responseReject = reject
+    })
+    const header = Buffer.from(JSON.stringify(headerValue), 'utf8')
+    const length = Buffer.allocUnsafe(4)
+    length.writeUInt32BE(header.byteLength)
+    this.responseTimeout = setTimeout(() => {
+      this.failProcess(child, new Error(timeoutMessage))
+    }, SEGMENTATION_TIMEOUT_MS)
+    child.stdin.write(
+      Buffer.concat([length, header, payload]),
+      (error) => {
+        if (error && this.process === child) {
+          this.failProcess(child, error)
+        }
+      },
+    )
+    return response
+  }
+
   private handleMessage(message: SidecarMessage) {
     if (message.type === 'ready') {
+      if (message.protocolVersion !== SIDECAR_PROTOCOL_VERSION) {
+        if (this.process) {
+          this.failProcess(
+            this.process,
+            new Error(
+              'Smart-segmentation sidecar is out of date; rebuild it with "npm run build:sidecar"',
+            ),
+          )
+        }
+        return
+      }
       if (this.readyTimeout) clearTimeout(this.readyTimeout)
       this.readyTimeout = null
       this.readyResolve?.(message)

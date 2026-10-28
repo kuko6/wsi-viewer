@@ -17,6 +17,7 @@ pinned to CPython 3.11.9 in `.python-version` and to the exact package versions
 in:
 
 - `requirements-macos-arm64.txt`
+- `requirements-microsam-runtime-macos-arm64.txt`
 - `requirements-open-slide-macos-arm64.txt`
 
 The build script rejects other operating systems, architectures, and Python
@@ -30,7 +31,7 @@ From the repository root, run:
 npm run build:sidecar
 ```
 
-The script creates or reuses `sidecar/.venv`, installs both dependency sets,
+The script creates or reuses `sidecar/.venv`, installs the dependency sets,
 and builds two PyInstaller `onedir` artifacts:
 
 ```text
@@ -69,20 +70,28 @@ forward all command-line arguments to its worker.
 
 The Electron renderer sends a bounded, single-channel level-0 crop, not the
 whole-slide path, to `smart_segmentation_sidecar.py`. The worker normalizes the
-crop, runs the selected SAM checkpoint with one positive point, isolates the
-connected component containing the click, and returns one editable exterior
-polygon.
+crop and runs the selected SAM checkpoint. Point and clump-box prompts return
+one editable exterior polygon. Nucleus boxes use micro-sam 1.8.10 automatic
+instance segmentation and may return several nucleus polygons. Large nucleus
+selections use overlapping inference fields with disjoint ownership regions,
+so border nuclei have context but are emitted only once.
 
-The built-in model is the microscopy-tuned micro-sam `vit_b_lm` checkpoint.
-Imported SAM or micro-sam ViT-B, ViT-L, and ViT-H checkpoints are supported;
-the sidecar inspects imported files to identify their architecture before
-Electron adds them to the model library. MobileSAM/ViT-T, SAM 2, Cellpose, and
-checkpoints requiring custom Python code are not supported.
+The default model is the microscopy-tuned micro-sam `vit_t_lm` checkpoint,
+loaded through MobileSAM. Its matching decoder drives micro-sam's automatic
+instance segmentation (AIS) label pipeline for nucleus boxes. AIS derives one
+compact instance-label image from the decoder maps instead of retaining a
+full-size SAM mask for every candidate nucleus. Encoder-only imported
+checkpoints fall back to micro-sam's Automatic Mask Generator (AMG). Imported
+MobileSAM/micro-sam ViT-T and SAM/micro-sam ViT-B, ViT-L, and ViT-H checkpoints
+are supported; the sidecar inspects imported files before Electron adds them
+to the model library. SAM 2, Cellpose, and checkpoints requiring custom Python
+code are not supported.
 
 Model weights are intentionally not packaged. On first use, Electron asks for
-consent before downloading the official BioImage.IO `diplomatic-bug` v1.2
-`vit_b.pt`, verifies micro-sam's pinned XXH128 checksum, and stores the model
-plus a SHA-256 manifest under the app's user-data directory.
+consent before downloading the selected official checkpoint, verifies its
+pinned XXH128 checksum, and stores it plus a SHA-256 manifest under the app's
+user-data directory. Microscopy presets download and verify both the encoder
+and matching decoder.
 
 User-imported checkpoints are copied into `userData/models/custom`, hashed, and
 selected from the Smart Segment controls; the original path is not retained.

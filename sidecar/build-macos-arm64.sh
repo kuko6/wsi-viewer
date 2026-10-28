@@ -42,12 +42,24 @@ if command -v uv >/dev/null 2>&1; then
     --python "${VENV_DIR}/bin/python" \
     -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
     -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
+  uv pip install \
+    --python "${VENV_DIR}/bin/python" \
+    --no-deps \
+    -r "${SCRIPT_DIR}/requirements-microsam-runtime-macos-arm64.txt"
 else
   "${VENV_DIR}/bin/python" -m pip install --upgrade pip
   "${VENV_DIR}/bin/python" -m pip install \
     -r "${SCRIPT_DIR}/requirements-macos-arm64.txt" \
     -r "${SCRIPT_DIR}/requirements-open-slide-macos-arm64.txt"
+  "${VENV_DIR}/bin/python" -m pip install \
+    --no-deps \
+    -r "${SCRIPT_DIR}/requirements-microsam-runtime-macos-arm64.txt"
 fi
+
+# PyInstaller can bundle native extensions that the host cannot load. Catch
+# SciPy/skimage binary incompatibilities before producing a broken sidecar.
+"${VENV_DIR}/bin/python" -c \
+  'import scipy.sparse.linalg; import skimage.measure; print("Native segmentation imports OK")'
 
 cd "${PROJECT_DIR}"
 "${VENV_DIR}/bin/pyinstaller" \

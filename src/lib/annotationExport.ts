@@ -18,6 +18,15 @@ const IMPORT_COLORS: [number, number, number][] = [
   [248, 113, 113],
   [192, 132, 252],
 ]
+const EXPORT_CHUNK_CHARACTER_LIMIT = 256 * 1024
+
+function importedColor(value: unknown): [number, number, number] | null {
+  if (!Array.isArray(value) || value.length !== 3 ||
+      !value.every((channel) => typeof channel === 'number' && Number.isFinite(channel) && channel >= 0 && channel <= 255)) {
+    return null
+  }
+  return [value[0], value[1], value[2]]
+}
 
 function openRing(coordinates: number[][]): AnnotationPoint[] | null {
   const points: AnnotationPoint[] = []
@@ -66,9 +75,14 @@ export function annotationsFromGeoJson(
           typeof sourceName === 'string' && sourceName.trim()
             ? sourceName
             : `Annotation ${index + 1}`,
+        collectionId:
+          typeof feature.properties?.annotationCollection === 'string'
+            ? feature.properties.annotationCollection
+            : undefined,
         tool: 'polygon',
         points,
-        color: IMPORT_COLORS[index % IMPORT_COLORS.length],
+        color: importedColor(feature.properties?.annotationColor) ??
+          IMPORT_COLORS[index % IMPORT_COLORS.length],
         createdAt: Date.now(),
         quantification: { status: 'pending', visibleChannels: [] },
         smartSegmentation:
@@ -76,6 +90,7 @@ export function annotationsFromGeoJson(
           typeof feature.properties.smartSegmentation === 'object'
             ? feature.properties.smartSegmentation as ImageAnnotation['smartSegmentation']
             : undefined,
+        sourceProperties: feature.properties,
       })
     }
   }
@@ -89,7 +104,7 @@ export function annotationsFromGeoJson(
 // our tools (freehand, rectangle, polygon, ellipse) produce closed regions — so
 // a single closed Polygon covers all of them. Coordinates stay in image-pixel
 // [x, y], the same space QuPath uses, so a round-trip lines up with the image.
-function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
+export function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
   const ring = annotation.points.map((p) => [p[0], p[1]] as [number, number])
   if (ring.length > 0) {
     const first = ring[0]
@@ -101,8 +116,17 @@ function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
   // has been quantified, so the export is self-contained without diverging from
   // the format QuPath itself writes.
   const properties: Record<string, unknown> = {
+    ...annotation.sourceProperties,
     objectType: 'annotation',
     name: annotation.name,
+    annotationColor: annotation.color,
+  }
+  if (annotation.sourceProperties?.objectType &&
+      annotation.sourceProperties.objectType !== 'annotation') {
+    properties.sourceObjectType = annotation.sourceProperties.objectType
+  }
+  if (annotation.collectionId) {
+    properties.annotationCollection = annotation.collectionId
   }
   if (annotation.smartSegmentation) {
     properties.smartSegmentation = annotation.smartSegmentation
@@ -128,7 +152,9 @@ function annotationToFeature(annotation: ImageAnnotation): Feature<Polygon> {
 
   return {
     type: 'Feature',
-    id: crypto.randomUUID(),
+    // The document owns annotation identity. Reusing it means repeated exports
+    // can be diffed or round-tripped without every feature appearing new.
+    id: annotation.id,
     geometry: { type: 'Polygon', coordinates: [ring] },
     properties,
   }
@@ -146,7 +172,7 @@ export function annotationsToGeoJson(
 
 // "<image>-annotations.geojson", stripping the (possibly doubled) image
 // extension so the suggested name reads cleanly in the save dialog.
-function exportFileName(imageName?: string): string {
+export function annotationExportFileName(imageName?: string): string {
   const base = (imageName ?? 'annotations')
     .replace(/\.ome\.tiff?$/i, '')
     .replace(/\.tiff?$/i, '')
@@ -155,23 +181,86 @@ function exportFileName(imageName?: string): string {
   return `${base || 'annotations'}-annotations.geojson`
 }
 
-// Serialize the annotations and hand the blob to an anchor download. Electron
+// Serialize the features and hand the blob to an anchor download. Electron
 // has no path set on the download, so it falls back to a native Save As dialog
-// pre-filled with `exportFileName` — no extra IPC round-trip to main needed.
+// pre-filled with `exportFileName`, no extra IPC round-trip to main needed.
 export function downloadAnnotationsGeoJson(
-  annotations: ImageAnnotation[],
+  features: Feature[],
   imageName?: string,
 ): void {
-  if (annotations.length === 0) return
-  const json = JSON.stringify(annotationsToGeoJson(annotations), null, 2)
+  const collection: FeatureCollection = { type: 'FeatureCollection', features }
+  const json = JSON.stringify(collection, null, 2)
   const blob = new Blob([json], { type: 'application/geo+json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = exportFileName(imageName)
+  a.download = annotationExportFileName(imageName)
   document.body.appendChild(a)
   a.click()
   a.remove()
   // Revoke on the next tick so the download has a chance to start first.
   setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+// Electron uses a native Save As dialog so export feels like an optional,
+// explicit action. The regular browser build keeps a download fallback.
+// Callers turn annotations into features (`annotationToFeature`, or a format
+// of their own such as regrouped segmentation objects).
+export async function saveAnnotationsGeoJson(
+  features: Iterable<Feature>,
+  imageName?: string,
+): Promise<boolean> {
+  if (typeof window !== 'undefined' && window.ipcRenderer?.invoke) {
+    const exportId = await window.ipcRenderer.invoke<string | null>(
+      'annotations:stream-start',
+      { defaultPath: annotationExportFileName(imageName) },
+    )
+    if (!exportId) return false
+
+    let pending = ''
+    let firstFeature = true
+    const flush = async (force = false) => {
+      while (
+        pending.length >= EXPORT_CHUNK_CHARACTER_LIMIT ||
+        (force && pending.length > 0)
+      ) {
+        const length = force
+          ? Math.min(pending.length, EXPORT_CHUNK_CHARACTER_LIMIT)
+          : EXPORT_CHUNK_CHARACTER_LIMIT
+        const chunk = pending.slice(0, length)
+        pending = pending.slice(length)
+        await window.ipcRenderer.invoke(
+          'annotations:stream-append',
+          exportId,
+          chunk,
+        )
+      }
+    }
+
+    try {
+      for (const feature of features) {
+        pending += `${firstFeature ? '' : ','}${JSON.stringify(feature)}`
+        firstFeature = false
+        await flush()
+      }
+      await flush(true)
+      await window.ipcRenderer.invoke(
+        'annotations:stream-finish',
+        exportId,
+      )
+      return true
+    } catch (error) {
+      try {
+        await window.ipcRenderer.invoke(
+          'annotations:stream-abort',
+          exportId,
+        )
+      } catch {
+        // Preserve the original serialization/write failure.
+      }
+      throw error
+    }
+  }
+  downloadAnnotationsGeoJson(Array.from(features), imageName)
+  return true
 }
