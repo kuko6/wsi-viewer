@@ -3,7 +3,7 @@ import type { PaneDropZone } from '../types'
 export type LayoutDirection = 'row' | 'column'
 // A leaf is one split on screen. `tabs` lists every pane (one image each) in
 // that split, in tab order; `paneId` is the tab in front, the only one laid
-// out visibly. The others stay mounted but hidden (see MinimalPaneLayout), so
+// out visibly. The others stay mounted but hidden (see PaneLayout), so
 // each keeps its own view, channels and annotation state.
 export type LayoutLeaf = { type: 'pane'; paneId: string; tabs: string[] }
 export type LayoutNode =

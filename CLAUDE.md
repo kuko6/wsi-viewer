@@ -53,10 +53,12 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 An Electron + React + Vite desktop app that renders whole-slide microscopy
 images (OME-TIFF / plain TIFF, OME-Zarr, OpenSlide formats) from **local disk**
 using [Viv](https://github.com/hms-dbmi/viv) (deck.gl + luma.gl under the
-hood). There is **one renderer**, under `src/minimal/` (the name is historical:
-it began as a rewrite next to a legacy UI, which was removed in Oct 2026 —
-recover it from git history if a removed feature such as morphology,
-thresholding, view snapshots or the model library is needed as reference).
+hood). There is **one renderer**, under `src/app/`. It began as a rewrite
+named `src/minimal/` next to a legacy UI, which was removed in Oct 2026, and
+was renamed to `src/app/` (classes `app-*`, no `Minimal` prefixes) once it
+was the only one. Recover the legacy UI from git history if a removed feature
+such as morphology, thresholding, view snapshots or the model library is
+needed as reference.
 Shared, UI-independent code lives in `src/lib/` (loaders, contrast/color,
 GeoJSON parsing and class helpers, pane-layout transforms, smart-segmentation
 crop/IPC) and `src/types.ts`.
@@ -68,7 +70,7 @@ https://claude.ai/artifact/4PLiiE9VqrnjDBgi4qWSNK
 Read its README first, then the guidelines of each component you touch.
 Use its token names for CSS variables (for example --surface, --accent,
 --radius-md) instead of hard-coded values. Its previews use wsi-* class
-names; keep the existing minimal-* names in code and map them using the
+names; keep the existing app-* names in code and map them using the
 "From the current code" section.
 
 ## Commands
@@ -110,19 +112,19 @@ usually touches all three:
   Vite renderer Node polyfill** (it injects `__require("child_process")` shims
   that crash at runtime — see the comment in `vite.config.ts`).
 
-### Native menu bridge (`src/minimal/nativeMenu.ts`)
+### Native menu bridge (`src/app/nativeMenu.ts`)
 
 The menu is native (main process) but its enabled/checked state depends on
 renderer state (is an image loaded? can panes link? is this pane the anchor?).
 
 - **main → renderer**: menu clicks are sent as `menu:*` IPC;
-  `subscribeMinimalMenu` maps each channel onto a workspace handler (one row
+  `subscribeNativeMenu` maps each channel onto a workspace handler (one row
   per item in `MENU_EVENT_HANDLERS`).
-- **renderer → main**: `MinimalWorkspace` reports the active pane's state via
-  `reportMinimalMenuState`, sent as `menu:state`; main rebuilds the whole
+- **renderer → main**: `Workspace` reports the active pane's state via
+  `reportMenuState`, sent as `menu:state`; main rebuilds the whole
   menu from that object (`RendererMenuState` in `electron/main.ts`).
-- `reportMinimalMenuState` **deduplicates** content-equal states. Preserve
-  this when adding fields (extend `minimalMenuStatesEqual`): effects re-run
+- `reportMenuState` **deduplicates** content-equal states. Preserve
+  this when adding fields (extend `menuStatesEqual`): effects re-run
   with fresh objects, and rebuilding the macOS menu every frame makes the
   menubar visibly blink.
 - Keep the standard Edit menu (`role: "editMenu"`): on macOS, Cmd+A/C/V/X/Z
@@ -149,32 +151,32 @@ raw paths out of protocol URLs and generic renderer IPC.
 
 ## Renderer architecture
 
-`src/main.tsx` mounts `src/minimal/MinimalApp.tsx` with `minimal.css`.
+`src/main.tsx` mounts `src/app/App.tsx` with `app.css`.
 
-### Component tree (`src/minimal/`)
+### Component tree (`src/app/`)
 
 ```
-MinimalApp
- └─ MinimalWorkspace (window grid, active pane, native-menu coordination, linking)
+App
+ └─ Workspace (window grid, active pane, native-menu coordination, linking)
      ├─ TitleBar (layout actions for the focused split)
-     └─ MinimalPaneLayout (recursive split geometry + parked pane rendering)
-         └─ MinimalPane (pane-local channels, annotations, file drop, chrome)
+     └─ PaneLayout (recursive split geometry + parked pane rendering)
+         └─ Pane (pane-local channels, annotations, file drop, chrome)
              ├─ TabBar (the split's tabs: switch, drag, close, +, split menu)
-             ├─ MinimalVivViewer (persistent Viv/deck canvas + annotation layers)
-             ├─ MinimalViewerChrome (focused split's rail buttons, inspector, toolbar)
+             ├─ SlideViewer (persistent Viv/deck canvas + annotation layers)
+             ├─ ViewerChrome (focused split's rail buttons, inspector, toolbar)
              └─ PaneMenuPopup (the PaneMenu at the pointer: right click and the split menu)
 ```
 
 #### Pane, image-session, and layout ownership
 
-- `MinimalWorkspace.tsx` owns the logical `LayoutNode`, active pane, view
+- `Workspace.tsx` owns the logical `LayoutNode`, active pane, view
   anchor, delta synchronization, and the one floating tool selection. It reuses
   the pure transforms in `lib/paneLayout.ts` for split, resize, tabs, and
   edge docking. Never make the viewer canvas draggable because that would
   steal Viv pan gestures; tabs are the drag handles.
 - **Tabs are panes.** A layout leaf is one split: `tabs` lists its panes (one
   image each) in order and `paneId` is the one in front. Background tabs stay
-  mounted, laid out hidden at their split's rect (`MinimalPaneLayout`), so
+  mounted, laid out hidden at their split's rect (`PaneLayout`), so
   each keeps its own view, channels, display type, and annotation state, keeps
   loading at the right size, and switching is only a layout change: no
   session is released or reopened. "Visible" panes (`paneIdsInLayout`) are
@@ -194,7 +196,7 @@ MinimalApp
   their native registrations released before any loading begins. Keep
   `commitLayout()` before `openSource()` for new pane IDs: the pool rejects
   sources for panes not yet in a split.
-- `useMinimalPanePool.ts` owns physical pane runtimes and async generations.
+- `usePanePool.ts` owns physical pane runtimes and async generations.
   Closed panes are **parked offscreen, not unmounted**, then reused by later
   splits and tabs. This intentionally bounds Deck/WebGL contexts by the concurrent-pane
   high-water mark and avoids repeatedly exercising the luma 9.2 canvas-observer
@@ -210,12 +212,12 @@ MinimalApp
 - View matching copies **position and zoom** from the chosen anchor but leaves
   pane-specific rotation alone. Live synchronization applies pan/zoom deltas
   from whichever pane moves, preserving pre-existing pane offsets. View updates
-  travel through imperative `MinimalViewportController`s instead of forcing a
+  travel through imperative `ViewportController`s instead of forcing a
   full React workspace render on every pointer frame.
 
 #### Channels and viewer
 
-- `useMinimalChannels.ts` owns state per pane, even when mirrored panes share
+- `useChannels.ts` owns state per pane, even when mirrored panes share
   an image session. Automatic contrast work is cached per `ImageSession`, while
   each pane keeps independently editable visibility, colors, and limits.
 - The Channels inspector has one histogram editor at the top for the
@@ -247,14 +249,14 @@ MinimalApp
   Hiding or recoloring a loaded channel must stay a uniform-only update; it
   must not remove its selection and trigger a tile reload. A new channel can
   replace only a hidden loaded slot when all ten slots are occupied.
-- `MinimalVivViewer.tsx` keeps one Viv canvas mounted per physical pane, uses
+- `SlideViewer.tsx` keeps one Viv canvas mounted per physical pane, uses
   `useDevicePixels={false}`, and caps the image tile cache at 64. Its view state
   is local/imperative; `initialViewState` is not a general controlled prop.
 
 #### Chrome and pane interactions
 
 - The UI follows the design system (see "Design system" above). Styling lives
-  in `minimal.css`, which defines every token on `:root`; rules use tokens,
+  in `app.css`, which defines every token on `:root`; rules use tokens,
   never literal colors, and surfaces are solid (no backdrop blur).
 - The window is a fixed frame: a 35px `TitleBar` (on macOS the native title
   bar is hidden with `titleBarStyle: 'hiddenInset'` and the bar is the drag
@@ -265,15 +267,15 @@ MinimalApp
   so revealing one never resizes the Viv stage). There are no pane borders;
   the accent marker on the focused split's tab is the focus signal.
 - The rail strip is a workspace grid column; the active pane's
-  `MinimalViewerChrome` portals the rail buttons over it, plus the one open
+  `ViewerChrome` portals the rail buttons over it, plus the one open
   inspector (Info, Pane, Channels, Annotations) and the annotation toolbar.
   Inspectors are positioned from the focused split's window rect
-  (`--split-*` CSS variables from `MinimalPaneLayout`) and sit 12px under its
+  (`--split-*` CSS variables from `PaneLayout`) and sit 12px under its
   tab bar, as tall as their content up to 12px above its bottom; the
   annotation toolbar always sits at the bottom center of the whole split
   area. The selected annotation's measurements are a separate card in the
   focused split's bottom-left corner (`AnnotationMeasurementDetails`),
-  stacked above the class legend in `.minimal-stage-corner`, shown whenever
+  stacked above the class legend in `.app-stage-corner`, shown whenever
   something is selected and closable per selection. All of these overlay the
   image and must not resize the Viv stage or cause tile refetches. The rail
   has no hide button.
@@ -300,7 +302,7 @@ MinimalApp
   Rectangle/Ellipse use drag-to-create with Shift constraining to a
   square/circle.
 - Smart Click accepts a point or dragged box plus a Nucleus/Clump mode and
-  raw source channel. `useMinimalSmartSegmentation.ts` owns its pane-local
+  raw source channel. `useSmartSegmentation.ts` owns its pane-local
   UI/generation state and uses the renderer-global lock plus the shared
   `smartSegmentationExecution.ts` crop/inference path. Successful results are
   committed as ordinary editable polygon annotations (see "Prompt-based smart
@@ -331,7 +333,7 @@ MinimalApp
   branch; transient geometry previews/cancelled drags do not.
 - Group display settings (Show cells/nuclei, Outline/Filled, opacity, Color
   by, class colors and visibility) are **per pane**, like channels:
-  `useMinimalAnnotationDisplay.ts` owns them, `model/annotationDisplay.ts`
+  `useAnnotationDisplay.ts` owns them, `model/annotationDisplay.ts`
   resolves per-annotation styles by reusing `enumerateSegmentationClasses` /
   `makeSegmentationColorAccessor` from `lib/geojson.ts`. They never
   touch the session document or exports. The style resolver's identity
@@ -339,15 +341,15 @@ MinimalApp
   keep it independent of document edits. Imported groups with classes split
   into class subgroups in the list; a ClassLegend shows for the most recently
   styled class-colored group. It folds to its header (pane state in
-  `MinimalPane`) and can hide or show every class at once (`hideAllClasses`
+  `Pane`) and can hide or show every class at once (`hideAllClasses`
   / `showAllClasses`), as the settings' Classes section can. Hovering or
   focusing a legend row picks its class out on the slide
-  (`highlightedIds` in `useMinimalAnnotationLayers`): every other annotation
+  (`highlightedIds` in `useAnnotationLayers`): every other annotation
   fades through the layers' `opacity`, a uniform that rebuilds no
   attributes, and one small layer redraws just that class. Keep it that way;
   restyling tens of thousands of cells per hover would stall. The whole image nuclei are a `'model'` group
   with the same settings (Outline/Filled, opacity, One color or Per nucleus):
-  `useMinimalWholeSlideSegmentationLayers` styles the chunk layers from it,
+  `useWholeSlideSegmentationLayers` styles the chunk layers from it,
   and `modelNucleusColor` keys Per nucleus hues by the run ordinal so
   chunked and editable nuclei match. Their visibility is that group's
   per-pane Hide, like any group: mirrors share the nuclei but can each hide
@@ -358,7 +360,7 @@ MinimalApp
   cell row also matches by its folded nucleus and is shown expanded. While
   searching, matching groups show open without touching `groupOpen`.
 - Which groups are expanded in the list is also pane state in
-  `useMinimalAnnotationDisplay` (`groupOpen`), because the list unmounts
+  `useAnnotationDisplay` (`groupOpen`), because the list unmounts
   whenever the inspector closes or focus moves; only a new selection expands
   a group on its own, and it folds back what the previous selection expanded
   (`autoOpenedRef`; keys the user toggled since are left alone). Collapse
@@ -399,9 +401,9 @@ Organoid** modes and a single source-channel selector.
 
 The request path crosses all three process boundaries:
 
-1. `useMinimalAnnotationInteraction.ts` reports the point or dragged box in
+1. `useAnnotationInteraction.ts` reports the point or dragged box in
    level-0 image coordinates.
-2. `useMinimalSmartSegmentation.ts` calls `executeSmartSegmentation`
+2. `useSmartSegmentation.ts` calls `executeSmartSegmentation`
    (`lib/smartSegmentationExecution.ts`), which uses
    `lib/smartSegmentationCrop.ts` to read a bounded crop from the session's raw
    loader (never the pane's display-type wrapper). Metadata-aware fields are ~128 µm for nuclei and ~1 mm for
@@ -514,13 +516,13 @@ are intentionally omitted because the editor supports one exterior ring.
   point `SMART_SEGMENTATION_SIDECAR` at the `.venv` python + source — before
   they take effect.)
 
-### GeoJSON import (`lib/geojson.ts`, `useMinimalAnnotationImport.ts`)
+### GeoJSON import (`lib/geojson.ts`, `useAnnotationImport.ts`)
 
 QuPath-style GeoJSON → `partitionGeoJsonFeatures` splits `objectType:
 "annotation"` features (ordinary annotations, plus the whole-slide nuclei
 collection) from the rest. Polygon segmentation features become **editable
 polygon annotations** via `importedSegmentationItems`
-(`minimal/lib/importedSegmentationAnnotations.ts`): cells and their
+(`app/lib/importedSegmentationAnnotations.ts`): cells and their
 `nucleusGeometry` go into paired `imported-segmentation:cell|nucleus:` collections
 that keep the source properties (including `classification`), so class
 display, deletion of a cell with its nucleus, and re-export all work on the
@@ -547,7 +549,7 @@ WSI loaders are large and leaks are real; this code fights them deliberately:
   `afterViewerDiff()` (two `requestAnimationFrame`s, `model/retireSession.ts`)
   so deck.gl finalizes layer state through the working *finalize-on-diff* path
   before the session is released. Keep this two-phase pattern in
-  `useMinimalPanePool.ts`.
+  `usePanePool.ts`.
 - Per-pane async generations invalidate in-flight loads when a newer
   load/close supersedes them.
 
@@ -557,7 +559,7 @@ WSI loaders are large and leaks are real; this code fights them deliberately:
   in its shaders and throws past that (still `MAX_CHANNELS = 10` in
   `@vivjs/constants@0.22.x`, verified after the Aug 2026 upgrade).
   Multiplex files (e.g. 18-channel) must be down-selected.
-  `useMinimalChannels` keeps a stable set of "loaded slots" separate from
+  `useChannels` keeps a stable set of "loaded slots" separate from
   visibility: hiding a
   channel is a shader-uniform flip (no tile reload); only loading a *new*
   channel into a slot refetches tiles. Preserve this split.
@@ -573,8 +575,8 @@ WSI loaders are large and leaks are real; this code fights them deliberately:
   capped at 8.
 - Annotations carry **image-pixel coordinates**; mirrors share them, and any
   future cross-image copy assumes the images are registered to the same frame.
-- The annotate-vs-pan cursor is driven from **CSS** (`.minimal-viewer canvas`
-  rules in `minimal.css`), not deck — `VivViewer` hardcodes `getCursor` after spreading
+- The annotate-vs-pan cursor is driven from **CSS** (`.app-viewer canvas`
+  rules in `app.css`), not deck — `VivViewer` hardcodes `getCursor` after spreading
   `deckProps`, so a `getCursor` passed in is ignored.
 
 ### deck.gl 9.3 stack quirks (Aug 2026 upgrade)
@@ -588,8 +590,8 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
   OrthographicView view states to carry `zoomX`/`zoomY` and to *ignore* scalar
   `zoom` when those fields are present. Every view state crossing the deck
   boundary is normalized back to scalar zoom via `normalizeOrthoViewState()` in
-  `MinimalVivViewer`'s `onViewStateChange`. The sync layer
-  (`src/minimal/model/viewport.ts`) speaks scalar zoom; skipping normalization silently kills zoom sync while panning still
+  `SlideViewer`'s `onViewStateChange`. The sync layer
+  (`src/app/model/viewport.ts`) speaks scalar zoom; skipping normalization silently kills zoom sync while panning still
   works.
 - **Click delay workaround**: deck.gl ≥9.3.4 delays `onClick` by the
   double-click recognition window (visgl/deck.gl#10384) — every canvas click
@@ -598,7 +600,7 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
   Double-click uses a separate recognizer and still works; re-verify if you
   ever remove this.
 - **React `<StrictMode>` must stay OFF** (`src/main.tsx` has the full note):
-  its dev-only double-mount violates `useMinimalPanePool`'s single-mount
+  its dev-only double-mount violates `usePanePool`'s single-mount
   teardown contract — the unmount cleanup marks every pane runtime dead and
   surviving refs never re-provision, so opening images fails with "target pane
   is no longer available". Production never double-mounts, so leaving it off

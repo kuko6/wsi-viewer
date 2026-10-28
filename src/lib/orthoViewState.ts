@@ -1,7 +1,7 @@
 // deck.gl 9.3 changed OrthographicView view states to carry per-axis
 // `zoomX`/`zoomY` and to ignore the scalar `zoom` field whenever those are
 // present. Our viewport/sync code (pane linking in App, delta sync in
-// src/minimal/model/viewport.ts) speaks scalar zoom, so every view state
+// src/app/model/viewport.ts) speaks scalar zoom, so every view state
 // crossing the deck boundary is normalized here: read the effective zoom
 // back out and strip the per-axis fields so deck's controller re-derives
 // them from our scalar on the way back in.

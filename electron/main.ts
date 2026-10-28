@@ -277,7 +277,7 @@ function releaseLocalResourcesForOwner(ownerId: number) {
 }
 
 // Mirror of what the renderer reports via 'menu:state' (see
-// src/minimal/nativeMenu.ts). The menu is rebuilt from this object every time
+// src/app/nativeMenu.ts). The menu is rebuilt from this object every time
 // it changes so checkmarks and enabled/disabled states stay in sync. Fields
 // describe the *active* pane, except canClosePane.
 type RendererMenuState = {
@@ -551,7 +551,7 @@ function createWindow() {
     width: 1200,
     height: 800,
     icon: path.join(process.env.VITE_PUBLIC, "electron-vite.svg"),
-    // macOS: the renderer draws its own 35px title bar (src/minimal TitleBar,
+    // macOS: the renderer draws its own 35px title bar (src/app TitleBar,
     // --titlebar-height) with the traffic lights inset into it, centered
     // vertically. Windows and Linux keep the native frame; the renderer's bar
     // then only carries the layout actions.

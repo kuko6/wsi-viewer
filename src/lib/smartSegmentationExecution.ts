@@ -754,8 +754,8 @@ export async function executeWholeSlideNucleusSegmentation({
 /**
  * Runs the renderer-side part of a Smart Segment request against raw image
  * pixels. Callers retain ownership of the global request lock and of stale
- * result checks because those lifecycles differ between the legacy and minimal
- * pane implementations.
+ * result checks, which follow their own lifecycle (a pane's Smart Click in
+ * useSmartSegmentation).
  */
 export async function executeSmartSegmentation({
   loader,
