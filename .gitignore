@@ -8,6 +8,7 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+release
 dist
 dist-electron
 dist-ssr
@@ -31,3 +32,5 @@ __pycache__/
 *.njsproj
 *.sln
 *.sw?
+
+design*

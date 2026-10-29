@@ -3,7 +3,9 @@ import type {
   SmartSegmentationMode,
 } from '../types'
 
-export const DEFAULT_SMART_SEGMENTATION_MODEL_ID = 'builtin:vit_b_lm'
+// TinyViT model: lowest latency and memory on supported hardware; the
+// catalog keeps ViT-B/L/H selectable for accuracy-critical work.
+export const DEFAULT_SMART_SEGMENTATION_MODEL_ID = 'builtin:vit_t_lm'
 
 export type SmartSegmentationStage =
   | 'queued'
@@ -30,31 +32,42 @@ export type SmartSegmentationRequest = {
   dtype: SmartSegmentationDtype
   clickX: number
   clickY: number
+  boxX0?: number
+  boxY0?: number
+  boxX1?: number
+  boxY1?: number
   sourceScaleX: number
   sourceScaleY: number
   attempt: number
+  /** Keep the model allocator warm until an explicit batch release. */
+  retainWorkingMemory?: boolean
   pixels: ArrayBuffer
 }
 
 export type SmartSegmentationModel = {
   id: string
   name: string
-  modelType: 'vit_b' | 'vit_l' | 'vit_h'
+  modelType: 'vit_b' | 'vit_l' | 'vit_h' | 'vit_t'
   source: 'download' | 'custom'
   available: boolean
+  description?: string
+  recommendation: {
+    level: 'recommended' | 'compatible' | 'caution'
+    label: string
+    detail: string
+  }
   downloadUrl?: string
 }
 
-export type SmartSegmentationModelImportResult = {
-  models: SmartSegmentationModel[]
-  selectedModelId: string | null
-}
-
 export type SmartSegmentationResponse = {
-  polygon: AnnotationPoint[]
-  score: number
+  /** Single-object path (point prompt or cluster mode). */
+  polygon?: AnnotationPoint[]
+  score?: number
+  /** Multi-nucleus path (nucleus mode with a dragged box). */
+  polygons?: { polygon: AnnotationPoint[]; score: number }[]
   model: string
   device: string
+  automaticMethod?: 'ais' | 'amg'
   needsLargerCrop: boolean
   timings: {
     normalizeMs: number
@@ -77,7 +90,6 @@ export type SmartSegmentationDtype =
 
 const statusTarget = new EventTarget()
 const busyTarget = new EventTarget()
-const modelTarget = new EventTarget()
 const ipc = typeof window !== 'undefined' ? window.ipcRenderer : undefined
 let globallyBusy = false
 
@@ -136,52 +148,14 @@ export async function requestSmartSegmentation(
   )
 }
 
+export async function releaseSmartSegmentationWorkingMemory(): Promise<void> {
+  if (!ipc) return
+  await ipc.invoke('smart-segmentation:release-working-memory')
+}
+
 export async function listSmartSegmentationModels(): Promise<
   SmartSegmentationModel[]
 > {
   if (!ipc) return []
   return ipc.invoke<SmartSegmentationModel[]>('smart-segmentation:list-models')
-}
-
-export function onSmartSegmentationModelsChange(
-  handler: (models: SmartSegmentationModel[]) => void,
-): () => void {
-  const listener = (event: Event) => {
-    handler((event as CustomEvent<SmartSegmentationModel[]>).detail)
-  }
-  modelTarget.addEventListener('models', listener)
-  return () => modelTarget.removeEventListener('models', listener)
-}
-
-export async function importSmartSegmentationModel(): Promise<
-  SmartSegmentationModelImportResult
-> {
-  if (!ipc) {
-    throw new Error('Smart segmentation is available only in Electron')
-  }
-  const result = await ipc.invoke<SmartSegmentationModelImportResult>(
-    'smart-segmentation:import-model',
-  )
-  modelTarget.dispatchEvent(
-    new CustomEvent<SmartSegmentationModel[]>('models', {
-      detail: result.models,
-    }),
-  )
-  return result
-}
-
-export async function removeSmartSegmentationModel(
-  modelId: string,
-): Promise<SmartSegmentationModel[]> {
-  if (!ipc) {
-    throw new Error('Smart segmentation is available only in Electron')
-  }
-  const models = await ipc.invoke<SmartSegmentationModel[]>(
-    'smart-segmentation:remove-model',
-    modelId,
-  )
-  modelTarget.dispatchEvent(
-    new CustomEvent<SmartSegmentationModel[]>('models', { detail: models }),
-  )
-  return models
 }

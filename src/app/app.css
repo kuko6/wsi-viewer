@@ -1,0 +1,2976 @@
+/* WSI Viewer design system (https://claude.ai/artifact/4PLiiE9VqrnjDBgi4qWSNK).
+   Every rule below reads these tokens; names match tokens.json. The design's
+   previews use wsi-* classes, the app its own app-* names (see the system's
+   "From the current code" page for the mapping). */
+:root {
+  color-scheme: dark;
+
+  /* Color: chrome is built from surface, surface-raised and line only. All
+     surfaces are solid: translucency over a bright slide hurts legibility
+     and costs GPU time the image needs. */
+  --surface: #151517;
+  --surface-raised: #202125;
+  --surface-inset: #050506;
+  --surface-stage: #000000;
+  --line: #303136;
+  --fill-pressed: #303136;
+  --scrim: rgba(0, 0, 0, 0.14);
+  --text: #f1f1f3;
+  --text-secondary: #a0a1a8;
+  --text-muted: #8f8f96;
+  --text-disabled: #58585d;
+  --accent: #8ee2fa;
+  --accent-selected: #203138;
+  --on-accent: #071114;
+  --focus-ring: var(--accent);
+  --danger: #f87171;
+  --danger-text: #fca5a5;
+  --danger-fill: rgba(127, 29, 29, 0.24);
+  --danger-surface: #450a0a;
+  --warning: #facc15;
+
+  /* Canvas colors. deck.gl layers cannot read CSS, so the viewer keeps the
+     same values in TypeScript; they are listed here so the token set is
+     complete and the UI can show matching swatches. */
+  --selection: #ffeb00;
+  --handle: #149eff;
+  --handle-fill: #ffffff;
+  --annotation-default: var(--accent);
+  --segmentation-default: #4ade80;
+  --annotation-preset-1: var(--accent);
+  --annotation-preset-2: #ffeb00;
+  --annotation-preset-3: #4ade80;
+  --annotation-preset-4: #fb923c;
+  --annotation-preset-5: #f87171;
+  --annotation-preset-6: #f472b6;
+  --annotation-preset-7: #a78bfa;
+  --annotation-preset-8: #ffffff;
+  --channel-1: #0000ff;
+  --channel-2: #00ff00;
+  --channel-3: #ff00ff;
+  --channel-4: #ffff00;
+  --channel-5: #ff8000;
+  --channel-6: #00ffff;
+  --channel-7: #ffffff;
+  --channel-8: #ff0000;
+
+  /* Type: the operating system's own interface font. Keep the order:
+     -apple-system and BlinkMacSystemFont before any Windows name, and
+     "Segoe UI Variable Text" before system-ui (Chromium maps system-ui on
+     Windows to the older Segoe UI). Only weights 400 and 600, no letter
+     spacing, nothing below caption. Sizes follow the organoid app: body 13,
+     label 12, caption 11, and its 15px panel heading for inspector titles
+     (title); section headings (heading) are body size in bold. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+    "Segoe UI", system-ui, sans-serif;
+  --type-title: 600 15px/20px var(--font-sans);
+  --type-heading: 600 13px/18px var(--font-sans);
+  --type-body: 400 13px/18px var(--font-sans);
+  --type-body-strong: 600 13px/18px var(--font-sans);
+  --type-label: 400 12px/16px var(--font-sans);
+  --type-caption-size: 11px;
+  --type-caption: 400 var(--type-caption-size)/14px var(--font-sans);
+
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-24: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-full: 999px;
+
+  /* VS Code's title bar height: room around the traffic lights. */
+  --titlebar-height: 35px;
+  --tabbar-height: 28px;
+  /* How much of --surface the tab bar keeps while it is not in use. */
+  --tabbar-rest-opacity: 60%;
+  --tab-max-width: 200px;
+  /* Past this the tabs scroll sideways instead of shrinking further. */
+  --tab-min-width: 140px;
+  --rail-width: 40px;
+  --rail-button: 30px;
+  --inspector-width: 288px;
+  /* Measurements card and class legend (.app-corner-card). */
+  --corner-card-width: 280px;
+  --row-height: 26px;
+  --toolbar-height: 36px;
+  --toolbar-item: 28px;
+  --control-sm: 14px;
+  --icon-md: 16px;
+  --icon-sm: 14px;
+
+  --shadow-inspector: 0 14px 34px rgba(0, 0, 0, 0.34);
+  --shadow-menu: 0 16px 38px rgba(0, 0, 0, 0.48);
+  --shadow-notice: 0 8px 24px rgba(0, 0, 0, 0.34);
+
+  --opacity-hidden-row: 0.58;
+  --opacity-dragging: 0.4;
+  --opacity-fill: 0.31;
+
+  --z-chrome: 40;
+  --z-inspector: 1000;
+  --z-menu: 1200;
+  --z-notice: 1400;
+  --z-popover: 1500;
+
+  /* Component dimensions. These come from the system's component styles
+     (bundle.css) rather than tokens.json, so they are named once here.
+     Sizes, type and these dimensions are a compact step below the design
+     system's values: at its full scale the chrome crowded the slides. */
+  --popover-width: 240px;
+  --empty-state-width: 240px;
+  --menu-min-width: 180px;
+  --error-max-width: 320px;
+  --notice-max-width: 440px;
+  --legend-max-height: 300px;
+  --icon-button: 24px;
+  --icon-button-sm: 20px;
+  --segment-height: 22px;
+  --setting-label-width: 72px;
+  --progress-height: 4px;
+  --slider-track: 4px;
+  --slider-thumb: 12px;
+  --slider-value-width: 36px;
+  /* Room left of the title for the macOS traffic lights (electron/main.ts
+     trafficLightPosition). macOS 26 draws them larger and further apart
+     than earlier releases, so this clears the wider set plus a gap. */
+  --traffic-lights-inset: 96px;
+  --chip-size: 8px;
+  --chip-overlap: 2px;
+  --preset-swatch: 16px;
+  --class-swatch: 14px;
+  /* A faint ring keeps black, white and dark class colors (QuPath's
+     Necrosis is #323232) visible on surface. */
+  --swatch-ring: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+
+  --motion-hover: 120ms ease-out;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* One keyboard focus treatment for every control, inset so it never
+   collides with a neighbor in lists and bars. */
+:is(button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* Workspace frame -------------------------------------------------------- */
+/* Fixed chrome: the title bar across the top and the tool rail on the right.
+   Their sizes never change at runtime, so the Viv stages size once; floating
+   inspectors and the toolbar never resize them. */
+
+.app-workspace {
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.app-titlebar {
+  display: grid;
+  min-width: 0;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  user-select: none;
+}
+
+.app-titlebar-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8) 0 var(--space-12);
+}
+
+/* The Open image cell is the top of the rail column: same width, same left
+   rule, so its button sits right above the rail's buttons. */
+.app-titlebar-rail {
+  display: grid;
+  place-items: center;
+  border-left: 1px solid var(--line);
+}
+
+/* macOS has no native title bar here (electron/main.ts): the whole bar moves
+   the window, leaves room for the inset traffic lights, and every control
+   inside opts out of the drag region. Other platforms keep their frame. */
+.app-titlebar.inset {
+  -webkit-app-region: drag;
+}
+
+.app-titlebar.inset .app-titlebar-main {
+  padding-left: var(--traffic-lights-inset);
+}
+
+.app-titlebar.inset button {
+  -webkit-app-region: no-drag;
+}
+
+.app-titlebar-title {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+.app-titlebar :is(.app-titlebar-actions, .app-titlebar-rail)
+  .app-icon-button {
+  width: var(--icon-button);
+  height: var(--icon-button);
+}
+
+.app-pane-layout {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-inset);
+}
+
+.app-tool-rail-strip {
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.app-pane-position,
+.app-pane-divider-position {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* A background tab sits at its split's rect, hidden (PaneLayout).
+   Descendants can turn `visibility` back on (a tab's close button does), so
+   opacity hides them for good; the element is also `inert`, which no
+   descendant can undo, so nothing in it takes clicks or focus. */
+.app-pane-position.parked,
+.app-pane-position.background,
+.app-pane-position.closing {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app-pane {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column;
+}
+
+.app-pane:focus {
+  outline: none;
+}
+
+.app-pane:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.app-stage {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface-stage);
+}
+
+.app-viewer {
+  position: absolute;
+  inset: 0;
+}
+
+/* The annotate-vs-pan cursor lives here, not in deck: VivViewer hardcodes
+   getCursor after spreading deckProps, so a getCursor passed in is ignored. */
+.app-viewer canvas {
+  cursor: grab !important;
+}
+
+.app-viewer.annotating canvas {
+  cursor: crosshair !important;
+}
+
+.app-viewer canvas:active {
+  cursor: grabbing !important;
+}
+
+.app-viewer.annotating canvas:active {
+  cursor: crosshair !important;
+}
+
+.app-viewer.editing-annotation-body canvas,
+.app-viewer.editing-annotation-body canvas:active {
+  cursor: move !important;
+}
+
+.app-viewer.editing-annotation-vertex canvas,
+.app-viewer.editing-annotation-vertex canvas:active {
+  cursor: pointer !important;
+}
+
+.app-file-input {
+  display: none;
+}
+
+/* Tab bar (one per split) ----------------------------------------------- */
+
+/* The bar floats over the top of the slide, which runs full bleed under it,
+   and is see-through until it is used: hovered, keyboard focused, its split menu open
+   or its tab dragged. Only colors change, never its size or the stage's, so
+   revealing it does not resize the Viv canvas or refetch tiles. At rest it
+   is a translucent tint of its surface (no blur), dark enough to keep its
+   text readable on bright slides. */
+.app-tabbar {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  height: var(--tabbar-height);
+  align-items: stretch;
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--surface) var(--tabbar-rest-opacity), transparent);
+  transition:
+    background-color var(--motion-hover),
+    border-color var(--motion-hover);
+}
+
+.app-tabbar:hover,
+.app-tabbar:has(:focus-visible),
+.app-tabbar.is-revealed {
+  border-bottom-color: var(--line);
+  background: var(--surface);
+}
+
+/* The tabs scroll sideways (wheel or trackpad, no scrollbar) once they
+   reach their minimum width; + and the split menu stay put beside them. */
+.app-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.app-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.app-tab {
+  position: relative;
+  display: flex;
+  width: var(--tab-max-width);
+  min-width: var(--tab-min-width);
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-6) 0 var(--space-12);
+  color: var(--text-secondary);
+  font: var(--type-label);
+  cursor: default;
+  user-select: none;
+  transition: color var(--motion-hover);
+}
+
+.app-tab:hover {
+  color: var(--text);
+}
+
+.app-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.app-tab.is-failed .name {
+  color: var(--danger-text);
+}
+
+/* A cut-off tab's full name, under the tab after a short hover. It wraps
+   rather than leaving the split. Annotation group names use the same
+   tooltip (.app-name-tooltip). */
+.app-tab-tooltip,
+.app-name-tooltip {
+  position: absolute;
+  z-index: var(--z-popover);
+  top: calc(100% + var(--space-4));
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* A cut-off annotation group name in full (AnnotationGroup), placed from
+   script under its row. Shifted by its padding and border so its text
+   starts where the name does. */
+.app-name-tooltip {
+  position: fixed;
+  margin-top: var(--space-4);
+  transform: translateX(calc(-1 * (var(--space-8) + 1px)));
+}
+
+/* Where a dragged tab would land in this bar. */
+.app-tab.drop-before::after,
+.app-tab.drop-after::after {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: var(--space-2);
+  background: var(--accent);
+  content: '';
+}
+
+.app-tab.drop-before::after {
+  left: 0;
+}
+
+.app-tab.drop-after::after {
+  right: 0;
+}
+
+.app-tab .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-tab.is-active {
+  color: var(--text);
+  transition: background-color var(--motion-hover);
+}
+
+.app-tabbar:hover .app-tab.is-active,
+.app-tabbar:has(:focus-visible) .app-tab.is-active,
+.app-tabbar.is-revealed .app-tab.is-active {
+  background: var(--surface-raised);
+}
+
+/* The active tab's marker: accent only in the focused split. */
+.app-tab.is-active::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--space-2);
+  background: var(--text-secondary);
+  content: '';
+}
+
+.app-tabbar.is-focused .app-tab.is-active::before {
+  background: var(--accent);
+}
+
+.app-tab.is-dragging {
+  opacity: var(--opacity-dragging);
+}
+
+.app-tab-anchor {
+  flex: none;
+  color: var(--accent);
+}
+
+.app-tab .app-tab-close {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  visibility: hidden;
+}
+
+.app-tab:hover .app-tab-close,
+.app-tab.is-active .app-tab-close,
+.app-tab-close:focus-visible {
+  visibility: visible;
+}
+
+.app-tabbar-add,
+.app-tabbar-more {
+  align-self: center;
+}
+
+.app-tabbar-add {
+  margin-left: var(--space-4);
+}
+
+.app-tabbar-more {
+  margin-right: var(--space-4);
+  margin-left: auto;
+}
+
+.app-pane-drop-overlay {
+  position: absolute;
+  z-index: calc(var(--z-chrome) + 1);
+  inset: 0;
+  background: var(--scrim);
+  pointer-events: none;
+}
+
+.app-pane-drop-preview {
+  position: absolute;
+  margin: var(--space-6);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.app-pane-drop-preview.top {
+  inset: 0 0 50%;
+}
+
+.app-pane-drop-preview.right {
+  inset: 0 0 0 50%;
+}
+
+.app-pane-drop-preview.bottom {
+  inset: 50% 0 0;
+}
+
+.app-pane-drop-preview.left {
+  inset: 0 50% 0 0;
+}
+
+.app-pane-drop-preview.center {
+  inset: 0;
+}
+
+html.app-pane-dragging .app-floating-chrome {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.app-pane-dragging .app-floating-chrome * {
+  pointer-events: none;
+}
+
+.app-pane-divider-position {
+  z-index: var(--z-chrome);
+}
+
+.app-pane-divider {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.app-pane-divider.row {
+  cursor: col-resize;
+}
+
+.app-pane-divider.column {
+  cursor: row-resize;
+}
+
+.app-pane-divider::before {
+  position: absolute;
+  background: var(--line);
+  content: '';
+  transition: background-color var(--motion-hover);
+}
+
+.app-pane-divider.row::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+}
+
+.app-pane-divider.column::before {
+  right: 0;
+  bottom: 50%;
+  left: 0;
+  height: 1px;
+  transform: translateY(0.5px);
+}
+
+.app-pane-divider.row:hover::before,
+.app-pane-divider.row:active::before {
+  width: 2px;
+  background: var(--accent);
+  transform: translateX(-1px);
+}
+
+.app-pane-divider.column:hover::before,
+.app-pane-divider.column:active::before {
+  height: 2px;
+  background: var(--accent);
+  transform: translateY(1px);
+}
+
+/* Shared controls -------------------------------------------------------- */
+
+.app-icon-button {
+  display: inline-grid;
+  width: var(--icon-button-sm);
+  height: var(--icon-button-sm);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-icon-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-icon-button.selected {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-icon-button:disabled {
+  color: var(--text-disabled);
+}
+
+.app-button {
+  display: inline-flex;
+  height: var(--row-height);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface-raised);
+  font: var(--type-body);
+  white-space: nowrap;
+  transition: background-color var(--motion-hover), filter var(--motion-hover);
+}
+
+.app-button:hover:not(:disabled) {
+  background: var(--line);
+}
+
+.app-button.primary {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+  font: var(--type-body-strong);
+}
+
+.app-button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.app-button.danger {
+  border-color: transparent;
+  color: var(--danger-text);
+  background: transparent;
+}
+
+.app-button.danger:hover:not(:disabled) {
+  background: var(--danger-fill);
+}
+
+.app-button:disabled {
+  border-color: var(--line);
+  color: var(--text-disabled);
+  background: transparent;
+  filter: none;
+}
+
+.app-button.compact {
+  height: var(--icon-button);
+  padding: 0 var(--space-8);
+}
+
+.app-link {
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  transition: color var(--motion-hover);
+}
+
+.app-link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.app-link.accent {
+  color: var(--accent);
+}
+
+/* A text toggle that is on (the histogram's Log). Its padding comes from
+   where it sits, the same on or off, so turning it on only fills it in. */
+.app-link[aria-pressed="true"],
+.app-link[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-link:disabled {
+  color: var(--text-disabled);
+}
+
+.app-caption {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-caption.error {
+  color: var(--danger-text);
+}
+
+.app-h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-heading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-h3.spaced {
+  margin-top: var(--space-16);
+}
+
+.app-list-empty {
+  margin: 0;
+  padding: var(--space-12);
+  color: var(--text-muted);
+  font: var(--type-caption);
+  list-style: none;
+}
+
+/* Checkbox: a native input stretched invisibly over the drawn box. */
+.app-check {
+  position: relative;
+  display: inline-grid;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  place-items: center;
+  border: 1.5px solid var(--text-muted);
+  border-radius: var(--radius-sm);
+  color: var(--on-accent);
+}
+
+.app-check input {
+  position: absolute;
+  inset: -1.5px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.app-check svg {
+  visibility: hidden;
+}
+
+.app-check:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.app-check:has(input:checked) svg {
+  visibility: visible;
+}
+
+.app-check:has(input:disabled) {
+  border-color: var(--text-disabled);
+}
+
+.app-check:has(input:disabled) input {
+  cursor: default;
+}
+
+.app-check:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Color swatch: clicking opens the system picker through a hidden input. */
+.app-swatch {
+  position: relative;
+  display: inline-block;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--swatch-ring);
+}
+
+.app-swatch input,
+.app-color-presets input,
+.app-class-swatch input,
+.app-annotation-swatch input,
+.app-annotation-quick-color input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.app-swatch:has(input:focus-visible),
+.app-color-presets label:has(input:focus-visible),
+.app-class-swatch:has(input:focus-visible),
+.app-annotation-swatch:has(input:focus-visible),
+.app-annotation-quick-color:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Fields: caption labels above native inputs and selects. */
+.app-field {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-field small {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-8);
+}
+
+.app-fields .wide {
+  grid-column: 1 / -1;
+}
+
+.app-input,
+.app-select {
+  width: 100%;
+  height: var(--row-height);
+  min-width: 0;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-select {
+  padding-right: calc(var(--space-8) * 2 + var(--icon-sm));
+  overflow: hidden;
+  background: var(--surface-raised);
+  text-overflow: ellipsis;
+  appearance: none;
+}
+
+.app-select:disabled {
+  color: var(--text-disabled);
+}
+
+.app-select-wrap {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.app-select-wrap svg {
+  position: absolute;
+  top: 50%;
+  right: var(--space-8);
+  color: var(--text-secondary);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.app-search {
+  display: flex;
+  height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+}
+
+.app-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+}
+
+/* The field draws the focus ring; the bare input inside it must not draw a
+   second one. */
+.app-search input:focus-visible {
+  outline: none;
+}
+
+.app-search input::placeholder {
+  color: var(--text-muted);
+}
+
+.app-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.app-search:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.app-progress {
+  height: var(--progress-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--line);
+}
+
+.app-progress > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.app-progress.indeterminate > span {
+  width: 30%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-progress.indeterminate > span {
+    animation: app-progress-sweep 1.2s ease-in-out infinite;
+  }
+}
+
+/* Rows (lists and menus) -------------------------------------------------- */
+
+.app-row {
+  display: flex;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: var(--type-body);
+  transition: background-color var(--motion-hover);
+}
+
+.app-row:hover {
+  background: var(--surface-raised);
+}
+
+.app-row.is-selected {
+  background: var(--accent-selected);
+}
+
+.app-row.is-on {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-row.is-dim {
+  opacity: var(--opacity-hidden-row);
+}
+
+.app-row .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-row .num,
+.app-row .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* text-muted drops below 4.5:1 on accent-selected. */
+.app-row.is-selected :is(.num, .count) {
+  color: var(--text-secondary);
+}
+
+.app-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.app-menu-sep {
+  height: 1px;
+  margin: var(--space-6) var(--space-12);
+  background: var(--line);
+}
+
+/* Floating menus and popovers -------------------------------------------- */
+
+.app-menu {
+  display: grid;
+  min-width: var(--menu-min-width);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.app-menu .app-row {
+  width: 100%;
+  margin: 0;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.app-menu .app-row:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.app-menu .app-row.is-on {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-menu .app-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.app-menu-sep {
+  margin: var(--space-4) var(--space-6);
+}
+
+.app-popover {
+  display: grid;
+  width: min(var(--popover-width), calc(100vw - var(--space-16)));
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.app-popover header {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.app-popover header strong {
+  font: var(--type-heading);
+}
+
+.app-popover header span {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+/* Tool rail ------------------------------------------------------------- */
+/* The buttons over the rail strip, rendered by the focused split's chrome. */
+
+.app-tool-rail {
+  position: fixed;
+  z-index: var(--z-inspector);
+  top: var(--titlebar-height);
+  right: 0;
+  display: flex;
+  width: var(--rail-width);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-6);
+}
+
+.app-tool-rail::after {
+  width: var(--rail-button);
+  height: 1px;
+  margin-top: var(--space-4);
+  background: var(--line);
+  content: '';
+}
+
+.app-tool-rail button {
+  display: grid;
+  width: var(--rail-button);
+  height: var(--rail-button);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-tool-rail button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-tool-rail button.selected,
+.app-tool-rail button.selected:hover {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-tool-rail button:disabled {
+  color: var(--text-disabled);
+}
+
+/* Inspector -------------------------------------------------------------- */
+/* Every inspector is one solid card, space-12 left of the rail and below
+   the focused split's tab bar, at most reaching space-12 above its bottom
+   (or the whole split area when that split is too short). It overlays the slide and
+   never resizes the stage (that would refetch tiles). */
+
+.app-floating-chrome {
+  position: fixed;
+  z-index: var(--z-inspector);
+  top: calc(var(--titlebar-height) + var(--space-12));
+  right: calc(var(--rail-width) + var(--space-12));
+  bottom: var(--space-12);
+  display: flex;
+  width: min(
+    var(--inspector-width),
+    calc(100vw - var(--rail-width) - var(--space-16) * 2)
+  );
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.app-floating-chrome.on-split {
+  top: calc(var(--split-top) + var(--tabbar-height) + var(--space-12));
+  bottom: auto;
+  height: calc(var(--split-height) - var(--tabbar-height) - var(--space-12) * 2);
+}
+
+/* The card is as tall as its content, top aligned, and grows at most to
+   space-12 from the bottom of its area; past that the body scrolls inside
+   it. Top alignment keeps the header still when the content changes size. */
+.app-tool-surface {
+  display: flex;
+  min-height: 0;
+  max-height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+  pointer-events: auto;
+}
+
+.app-tool-panel {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.app-tool-heading {
+  min-width: 0;
+  flex: none;
+  padding: var(--space-12) var(--space-12) var(--space-8);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-tool-heading .top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.app-tool-heading h2 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-tool-heading .links {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+/* The full file name, wrapped rather than cut. */
+.app-tool-heading .file {
+  margin: var(--space-6) 0 0;
+  color: var(--text);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+
+.app-tool-heading .sub {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-tool-section {
+  flex: none;
+  padding: var(--space-12) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-tool-section:last-child {
+  border-bottom: 0;
+}
+
+.app-tool-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-8);
+}
+
+/* A body followed by another block ends at a rule. */
+.app-tool-body:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+
+.app-tool-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-secondary);
+}
+
+.app-tool-footer button {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: var(--type-body);
+  white-space: nowrap;
+  transition: color var(--motion-hover);
+}
+
+.app-tool-footer button:only-child:not(.danger) {
+  margin-right: auto;
+}
+
+.app-tool-footer button:only-child.danger {
+  margin-left: auto;
+}
+
+.app-tool-footer button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.app-tool-footer button.danger {
+  color: var(--danger-text);
+}
+
+.app-tool-footer button.danger:hover:not(:disabled) {
+  color: var(--danger-text);
+  text-decoration: underline;
+}
+
+.app-tool-footer button:disabled {
+  color: var(--text-disabled);
+}
+
+.app-inline-error {
+  flex: none;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  color: var(--danger-text);
+  background: var(--danger-fill);
+  font: var(--type-label);
+}
+
+/* Info inspector --------------------------------------------------------- */
+
+.app-kv {
+  margin: 0;
+}
+
+.app-kv > div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-kv > div:last-child {
+  border-bottom: 0;
+}
+
+.app-kv dt {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.app-kv dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-kv.compact > div {
+  padding: var(--space-4) 0;
+  border-bottom: 0;
+}
+
+.app-kv.compact dd {
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-info-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-6) var(--space-12) var(--space-8);
+}
+
+/* Pane inspector and right click menu ------------------------------------ */
+
+.app-pane-actions {
+  display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-8);
+}
+
+.app-pane-action {
+  display: flex;
+  width: 100%;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+  text-align: left;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-pane-action svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.app-pane-action .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-pane-action:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.app-pane-action.active:not(:disabled),
+.app-pane-action.active:not(:disabled) svg {
+  color: var(--accent);
+}
+
+.app-pane-action.active:not(:disabled) {
+  background: var(--accent-selected);
+}
+
+.app-pane-action.destructive:hover:not(:disabled),
+.app-pane-action.destructive:hover:not(:disabled) svg {
+  color: var(--danger-text);
+}
+
+.app-pane-action.destructive:hover:not(:disabled) {
+  background: var(--danger-fill);
+}
+
+.app-pane-action:disabled,
+.app-pane-action:disabled svg {
+  color: var(--text-disabled);
+}
+
+.app-pane-context-menu {
+  position: fixed;
+  z-index: var(--z-menu);
+  min-width: var(--menu-min-width);
+  max-height: calc(100vh - var(--space-16));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.app-pane-actions.context {
+  max-height: calc(100vh - var(--space-16));
+  padding: var(--space-4);
+}
+
+.app-pane-actions.context .app-pane-action {
+  margin: 0;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+}
+
+/* A roll-down row's current choice, at the row's end (Segmentation's Show). */
+.app-pane-action .detail {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-12);
+  color: var(--text-muted);
+}
+
+/* The choices such a row rolls down, their checks under its label. */
+.app-pane-actions.context .app-pane-action.nested {
+  padding-left: calc(2 * var(--space-8) + var(--icon-sm));
+}
+
+.app-pane-actions.context .app-menu-heading {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-icon-blank {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.app-menu-sep {
+  margin: var(--space-4) var(--space-6);
+}
+
+/* Channels inspector ----------------------------------------------------- */
+
+.app-contrast-editor {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.app-contrast-editor > header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.app-contrast-editor > header .name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Log, Auto and Reset as pills of one size: Log fills in when on, the
+   others only on hover, so nothing moves as Log toggles. */
+.app-contrast-editor > header .actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.app-contrast-editor > header .actions .app-link {
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-md);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-contrast-editor > header .actions .app-link:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--surface-raised);
+}
+
+.app-contrast-editor .fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-12);
+}
+
+.app-contrast-editor .source {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-channel-histogram {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-stage);
+}
+
+.app-channel-histogram canvas {
+  display: block;
+}
+
+.app-channel-histogram.interactive canvas {
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* The Channels and Annotations inspectors' search fields. */
+.app-channel-search,
+.app-annotation-search {
+  flex: none;
+  padding: var(--space-8) var(--space-8) var(--space-4);
+}
+
+/* The annotation search shares its row with Collapse all. */
+.app-annotation-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.app-annotation-search .app-search {
+  min-width: 0;
+  flex: 1;
+}
+
+.app-channel-warning {
+  margin: var(--space-6) var(--space-12);
+  color: var(--warning);
+  font: var(--type-caption);
+}
+
+.app-channel-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-channel-row .name {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.app-channel-row .num {
+  width: var(--control-sm);
+  flex: none;
+}
+
+.app-channel-row .name:focus-visible {
+  outline-offset: 2px;
+}
+
+/* Annotation inspector --------------------------------------------------- */
+
+.app-annotation-list-content > .app-task {
+  margin: var(--space-6) 0 var(--space-8);
+}
+
+.app-annotation-group + .app-annotation-group {
+  margin-top: var(--space-2);
+}
+
+.app-group-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: var(--row-height);
+  align-items: center;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font: var(--type-body);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-group-head:hover,
+.app-group-head:focus-within {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-group-toggle {
+  display: grid;
+  grid-template-columns: var(--control-sm) auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.app-group-toggle .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-group-toggle .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-group-head .actions {
+  display: flex;
+  padding-right: var(--space-2);
+}
+
+/* Hover actions take no room at rest: up to three hidden buttons left the
+   name about 100px. They cover the count on hover or keyboard focus
+   instead, on the row's own (transitioning) background, faded in over the
+   end of the name. A row with an action that stays shown (eye-off on a
+   hidden group, settings open) keeps them in the row, as an overlay would
+   cover its count for good. */
+.app-group-head:not(.is-hidden, .settings-open) .actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  align-items: center;
+  padding-left: var(--space-12);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background-color: inherit;
+  /* A mask reads only alpha, so black here is not a color on screen. */
+  mask-image: linear-gradient(to right, transparent, black var(--space-12));
+  visibility: hidden;
+}
+
+.app-group-head:hover .actions,
+.app-group-head:focus-within .actions {
+  visibility: visible;
+}
+
+/* Actions stay out of the way until hover or keyboard focus. */
+.app-group-head .actions .reveal {
+  visibility: hidden;
+}
+
+.app-group-head:hover .actions .reveal,
+.app-group-head:focus-within .actions .reveal {
+  visibility: visible;
+}
+
+.app-group-head.is-hidden :is(.name, .count, .app-group-chips) {
+  opacity: var(--opacity-hidden-row);
+}
+
+.app-annotation-group.hidden > :is(
+  .app-annotation-list-rows,
+  .app-annotation-virtual-scroller
+) {
+  opacity: var(--opacity-hidden-row);
+}
+
+.app-group-chips {
+  display: inline-flex;
+  align-items: center;
+  padding-left: var(--chip-overlap);
+}
+
+.app-group-chips i {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  margin-left: calc(var(--chip-overlap) * -1);
+  border-radius: var(--radius-full);
+  /* The surface gap keeps neighboring chips apart; the ring keeps dark
+     class colors visible. */
+  box-shadow: 0 0 0 2px var(--surface), var(--swatch-ring);
+}
+
+.app-group-chips i.ring {
+  border: 2px solid currentColor;
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.app-group-sub-rows {
+  padding-left: var(--space-16);
+}
+
+.app-group-sub-rows .app-annotation-group {
+  margin: 0;
+}
+
+.app-class-more {
+  display: flex;
+  width: 100%;
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-12) 0 calc(var(--space-12) + var(--space-16));
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  background: transparent;
+  font: var(--type-label);
+  text-align: left;
+}
+
+.app-class-more:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-class-more:disabled {
+  color: var(--text-disabled);
+}
+
+/* Annotation rows sit on a 30px pitch: flex column, so the 2px margins
+   above and below each 26px row do not collapse. VirtualAnnotationList
+   relies on that pitch. */
+.app-annotation-list-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0 0 var(--space-8);
+  list-style: none;
+}
+
+.app-annotation-list-rows li {
+  display: grid;
+  min-height: var(--row-height);
+  flex: none;
+  grid-template-columns: var(--icon-sm) minmax(0, 1fr) var(--icon-button-sm);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border-radius: var(--radius-md);
+  transition: background-color var(--motion-hover);
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-height);
+}
+
+.app-annotation-list-rows li:hover {
+  background: var(--surface-raised);
+}
+
+/* Imported cells: a chevron column to show the nucleus row under the cell.
+   The nucleus row leaves that column empty, so its icon sits under the
+   cell's icon. */
+.app-annotation-list-rows li.has-toggle {
+  grid-template-columns:
+    var(--control-sm) var(--icon-sm) minmax(0, 1fr) var(--icon-button-sm);
+  padding-left: var(--space-2);
+}
+
+.app-annotation-list-rows li.nested {
+  padding-left: calc(var(--space-2) + var(--control-sm) + var(--space-8));
+}
+
+.app-annotation-row-toggle {
+  display: grid;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.app-annotation-row-toggle:hover {
+  color: var(--text);
+}
+
+.app-annotation-list-rows li.selected {
+  background: var(--accent-selected);
+}
+
+.app-annotation-list-rows li.virtual-spacer {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.app-annotation-virtual-scroller {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.app-annotation-swatch {
+  position: relative;
+  display: grid;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  place-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.app-annotation-swatch svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* The outline inherits the row's annotation color (set as `color`). */
+.app-annotation-swatch path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* A folded nucleus inside its cell's icon: a finer line in its own color. */
+.app-annotation-swatch path.nucleus {
+  stroke-width: 1.25;
+}
+
+.app-annotation-name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  font: var(--type-body);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-annotation-name:focus-visible {
+  outline-offset: 2px;
+}
+
+.app-annotation-name-input {
+  min-width: 0;
+  height: calc(var(--row-height) - var(--space-8));
+  padding: 0 var(--space-6);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-inset);
+  font: var(--type-body);
+}
+
+.app-annotation-delete {
+  display: grid;
+  width: var(--icon-button-sm);
+  height: var(--icon-button-sm);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  visibility: hidden;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-annotation-list-rows li:hover .app-annotation-delete,
+.app-annotation-list-rows li:focus-within .app-annotation-delete,
+.app-annotation-list-rows li.selected .app-annotation-delete {
+  visibility: visible;
+}
+
+.app-annotation-delete:hover {
+  color: var(--danger-text);
+  background: var(--danger-fill);
+}
+
+/* Selected annotation measurements: a card in the focused split's
+   bottom-left corner, stacked above the class legend (.app-stage-corner).
+   It floats over the slide and never resizes the Viv stage. */
+/* The cards in a split's bottom-left corner (measurements, class legend)
+   share one shape: the same width, header, close button and padding, so the
+   stack reads as one column. */
+.app-corner-card {
+  display: flex;
+  width: min(var(--corner-card-width), 100%);
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+  font: var(--type-label);
+}
+
+.app-corner-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-corner-card-swatch {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  flex: none;
+  border-radius: var(--radius-full);
+}
+
+.app-corner-card-head .title {
+  min-width: 0;
+  flex: 1;
+}
+
+.app-corner-card-head h2,
+.app-corner-card-head p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-corner-card-head h2 {
+  font: var(--type-body-strong);
+}
+
+.app-corner-card-head p {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-corner-card-body {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.app-measurements-body {
+  display: grid;
+  gap: var(--space-8);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-measurements-body .app-caption.error {
+  margin: 0;
+}
+
+/* Geometry as two columns of label and value pairs, one line each. */
+.app-measurements-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+}
+
+.app-measurements-grid div {
+  display: contents;
+}
+
+.app-measurements-grid dt {
+  color: var(--text-muted);
+}
+
+.app-measurements-grid dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The centroid takes a row of its own, x above y. The axis letters get a
+   column of their own so both values start at the same place. */
+.app-measurements-grid .wide dt {
+  grid-column: 1;
+}
+
+.app-measurements-grid .wide dd {
+  grid-column: 2 / -1;
+}
+
+.app-measurements-grid .centroid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+}
+
+.app-measurements-grid .centroid > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-measurements-grid .axis {
+  color: var(--text-muted);
+}
+
+.app-measurements-grid[aria-busy='true'] dd {
+  color: var(--text-muted);
+}
+
+/* One row per visible channel. Numbers always show in full; the channel
+   name takes the room left and truncates. */
+.app-measurements-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.app-measurements-table th,
+.app-measurements-table td {
+  padding: var(--space-2) 0 var(--space-2) var(--space-8);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.app-measurements-table thead th {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.app-measurements-table tbody tr:first-child > * {
+  padding-top: var(--space-4);
+}
+
+.app-measurements-table th:first-child {
+  width: 100%;
+  max-width: 0;
+  padding-left: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.app-measurements-table tbody th {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+/* Long running work (whole image segmentation) and its setup. */
+.app-task {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.app-annotation-group > .app-task {
+  margin: var(--space-4) 0 var(--space-8) var(--space-12);
+}
+
+.app-task .line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.app-task .line:has(button) {
+  align-items: center;
+}
+
+.app-task .line strong {
+  min-width: 0;
+  font: var(--type-body-strong);
+}
+
+.app-task .line > span {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-whole-slide-setup {
+  gap: var(--space-12);
+}
+
+.app-whole-slide-setup .app-select {
+  background: var(--surface);
+}
+
+/* Annotation display settings -------------------------------------------- */
+
+.app-display-settings {
+  container-type: inline-size;
+}
+
+.app-display-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-8) -2px;
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: none;
+  font: var(--type-label);
+  transition: color var(--motion-hover);
+}
+
+.app-display-back:hover {
+  color: var(--text);
+}
+
+.app-display-settings-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-settings {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-settings:last-child {
+  border-bottom: 0;
+}
+
+.app-setting {
+  display: grid;
+  grid-template-columns: var(--setting-label-width) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.app-setting > span:first-child {
+  color: var(--text-muted);
+}
+
+.app-setting-hint {
+  margin: calc(var(--space-12) * -1 + var(--space-2)) 0 0
+    calc(var(--setting-label-width) + var(--space-12));
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+/* A narrow window squeezes the inspector: labels go above their controls. */
+@container (max-width: 299px) {
+  .app-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .app-setting > span:first-child {
+    font: var(--type-caption);
+  }
+
+  .app-setting-hint {
+    margin: 0;
+  }
+}
+
+.app-segmented {
+  display: grid;
+  width: 100%;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+
+.app-segmented button {
+  min-width: 0;
+  height: var(--segment-height);
+  padding: 0 var(--space-6);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-segmented button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.app-segmented button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-selected);
+}
+
+.app-segmented button:disabled {
+  color: var(--text-disabled);
+}
+
+.app-slider-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--slider-value-width);
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.app-slider-row output,
+.app-slider-value-input {
+  color: var(--text);
+  font: var(--type-label);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.app-slider-row output.disabled {
+  color: var(--text-disabled);
+}
+
+.app-slider-value-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--icon-button-sm);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+}
+
+.app-slider {
+  --val: 50%;
+  width: 100%;
+  height: var(--control-sm);
+  margin: 0;
+  appearance: none;
+  background: transparent;
+}
+
+.app-slider::-webkit-slider-runnable-track {
+  height: var(--slider-track);
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    to right,
+    var(--accent) var(--val),
+    var(--line) var(--val)
+  );
+}
+
+.app-slider::-webkit-slider-thumb {
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: calc((var(--slider-track) - var(--slider-thumb)) / 2);
+  appearance: none;
+  border-radius: var(--radius-full);
+  background: var(--text);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--surface-stage) 50%, transparent);
+}
+
+.app-slider:disabled::-webkit-slider-runnable-track {
+  background: var(--line);
+}
+
+.app-slider:focus-visible {
+  outline: none;
+}
+
+.app-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus-ring);
+}
+
+.app-color-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.app-color-presets button,
+.app-color-presets label {
+  position: relative;
+  width: var(--preset-swatch);
+  height: var(--preset-swatch);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+.app-color-presets button[aria-pressed="true"],
+.app-color-presets label.selected {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+}
+
+.app-color-presets label {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+
+.app-class-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-12) var(--space-6);
+}
+
+.app-class-head strong {
+  font: var(--type-body-strong);
+}
+
+.app-class-head span {
+  display: flex;
+  gap: var(--space-12);
+}
+
+.app-class-search {
+  margin: 0 var(--space-12) var(--space-6);
+}
+
+.app-class-list {
+  margin: 0;
+  padding: 0 var(--space-8) var(--space-6);
+  list-style: none;
+}
+
+/* Sized like the annotation list's class rows (.app-group-head): the
+   same row height and margin, so both lists keep one pitch. */
+.app-class-row {
+  display: grid;
+  grid-template-columns: var(--class-swatch) minmax(0, 1fr) auto var(--icon-button-sm);
+  min-height: var(--row-height);
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-2) 0;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border-radius: var(--radius-md);
+  transition: background-color var(--motion-hover);
+}
+
+.app-class-row:hover {
+  background: var(--surface-raised);
+}
+
+.app-class-row .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-class-row .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-class-row .edited {
+  margin-left: var(--space-6);
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.app-class-row.is-hidden :is(.name, .count, .app-class-swatch) {
+  opacity: var(--opacity-hidden-row);
+}
+
+/* The class color as the list's dot (chip-size), centered in a larger
+   target that opens the color picker. */
+.app-class-swatch {
+  position: relative;
+  display: grid;
+  width: var(--class-swatch);
+  height: var(--class-swatch);
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+}
+
+.app-class-swatch::before {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  border-radius: var(--radius-full);
+  background: currentColor;
+  box-shadow: var(--swatch-ring);
+  content: '';
+}
+
+/* Class legend on the slide ---------------------------------------------- */
+
+/* The split's bottom-left corner: the measurements card above the class
+   legend, both as tall as their content and sharing the height between the
+   tab bar and the bottom (each scrolls inside past that). */
+.app-stage-corner {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: calc(var(--tabbar-height) + var(--space-12));
+  right: var(--space-12);
+  bottom: var(--space-12);
+  left: var(--space-12);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: var(--space-8);
+  pointer-events: none;
+}
+
+.app-stage-corner > * {
+  pointer-events: auto;
+}
+
+.app-class-legend {
+  max-height: min(50%, var(--legend-max-height));
+}
+
+.app-class-legend ul {
+  list-style: none;
+}
+
+/* The header's title folds and unfolds the list. */
+.app-class-legend-toggle {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.app-class-legend-toggle:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-class-legend.collapsed .app-corner-card-head {
+  border-bottom: 0;
+}
+
+.app-class-legend li button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: var(--chip-size) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 1px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.app-class-legend li button:hover .name {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.app-class-legend i {
+  width: var(--chip-size);
+  height: var(--chip-size);
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+.app-class-legend .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-class-legend .count {
+  color: var(--text-muted);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-class-legend li button.is-hidden {
+  opacity: var(--opacity-hidden-row);
+  text-decoration: line-through;
+}
+
+/* Annotation toolbar ----------------------------------------------------- */
+
+/* Always at the bottom center of the split area (left of the tool rail),
+   whichever split is focused, so it never jumps when focus moves. */
+.app-annotation-toolbar {
+  /* Sized like the rest of the chrome: rail-sized tools, label text. */
+  position: fixed;
+  z-index: var(--z-inspector);
+  bottom: var(--space-12);
+  left: calc((100vw - var(--rail-width)) / 2);
+  display: flex;
+  height: var(--toolbar-height);
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.app-annotation-toolbar :is(
+  .app-annotation-tool-button,
+  .app-annotation-list-button
+) {
+  display: flex;
+  height: var(--toolbar-item);
+  flex: none;
+  align-items: center;
+  gap: var(--space-6);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--type-label);
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-annotation-toolbar :is(
+  .app-annotation-tool-button,
+  .app-annotation-list-button
+):hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-annotation-toolbar :is(
+  .app-annotation-tool-button,
+  .app-annotation-list-button
+).selected,
+.app-annotation-toolbar :is(
+  .app-annotation-tool-button,
+  .app-annotation-list-button
+).selected:hover {
+  color: var(--accent);
+  background: var(--fill-pressed);
+}
+
+.app-annotation-toolbar :is(
+  .app-annotation-tool-button,
+  .app-annotation-list-button
+):disabled {
+  color: var(--text-disabled);
+  background: transparent;
+}
+
+.app-annotation-toolbar .app-annotation-list-button {
+  width: var(--toolbar-item);
+  justify-content: center;
+  padding: 0;
+}
+
+.app-annotation-separator {
+  width: 1px;
+  height: var(--icon-md);
+  flex: none;
+  margin: 0 var(--space-4);
+  background: var(--line);
+}
+
+.app-smart-click-picker,
+.app-shape-picker {
+  position: relative;
+}
+
+.app-shape-menu {
+  position: absolute;
+  /* Above the bar, not above the tool button inside it. */
+  bottom: calc(
+    100% + var(--space-8) + (var(--toolbar-height) - var(--toolbar-item)) / 2
+  );
+  left: 50%;
+  translate: -50% 0;
+}
+
+.app-smart-click-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+}
+
+.app-smart-click-status {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  color: var(--text);
+  font: var(--type-label);
+}
+
+.app-smart-click-error {
+  margin: 0;
+  color: var(--danger-text);
+  font: var(--type-label);
+}
+
+/* Below 680px the labels hide and tools become square. */
+@media (max-width: 680px) {
+  .app-annotation-toolbar {
+    max-width: calc(100vw - var(--space-16));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .app-annotation-toolbar .app-annotation-tool-button {
+    width: var(--toolbar-item);
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app-annotation-toolbar .app-annotation-tool-button > span {
+    display: none;
+  }
+}
+
+/* Selected annotation quick actions on the slide ------------------------- */
+
+.app-annotation-quick-actions {
+  position: absolute;
+  z-index: var(--z-chrome);
+  display: flex;
+  height: calc(var(--row-height) + var(--space-2));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-inspector);
+}
+
+.app-annotation-quick-actions button,
+.app-annotation-quick-color {
+  position: relative;
+  display: grid;
+  width: var(--rail-button);
+  height: 100%;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+
+.app-annotation-quick-actions button {
+  border-left: 1px solid var(--line);
+}
+
+.app-annotation-quick-actions button:hover,
+.app-annotation-quick-color:hover {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.app-annotation-quick-actions button:hover {
+  color: var(--danger);
+}
+
+/* A color set by the annotation's group only shows here (ownColor). */
+.app-annotation-quick-color:has(input:disabled):hover {
+  background: transparent;
+}
+
+.app-annotation-quick-color input:disabled,
+.app-annotation-swatch input:disabled {
+  cursor: default;
+}
+
+.app-annotation-quick-color span {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-full);
+  box-shadow: var(--swatch-ring);
+}
+
+/* Feedback: empty split, errors, notices --------------------------------- */
+
+.app-empty-state {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: min(var(--empty-state-width), calc(100% - var(--space-16) * 2));
+  justify-items: center;
+  gap: var(--space-6);
+  padding: var(--space-16);
+  transform: translate(-50%, -50%);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  background: var(--surface);
+  text-align: center;
+  transition: border-color var(--motion-hover);
+}
+
+.app-empty-state:hover {
+  border-color: var(--accent);
+}
+
+.app-empty-state > svg {
+  margin-bottom: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.app-empty-state strong {
+  font: var(--type-heading);
+}
+
+.app-empty-state > span:not(.app-button) {
+  color: var(--text-muted);
+  font: var(--type-label);
+}
+
+.app-empty-state .app-button {
+  margin-top: var(--space-12);
+}
+
+.app-empty-state:hover .app-button.primary {
+  filter: brightness(1.08);
+}
+
+.app-error {
+  position: absolute;
+  z-index: var(--z-chrome);
+  right: var(--space-16);
+  bottom: var(--space-16);
+  display: grid;
+  max-width: min(var(--error-max-width), calc(100% - var(--space-16) * 2));
+  gap: var(--space-6);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--danger-surface);
+}
+
+.app-error strong {
+  font: var(--type-body-strong);
+}
+
+.app-error > span {
+  color: var(--danger-text);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+
+.app-error .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-6);
+}
+
+.app-workspace-notice {
+  position: fixed;
+  z-index: var(--z-notice);
+  bottom: var(--space-16);
+  left: calc((100vw - var(--rail-width)) / 2);
+  display: inline-flex;
+  max-width: min(var(--notice-max-width), calc(100vw - var(--space-16) * 2));
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-notice);
+  font: var(--type-label);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Motion ----------------------------------------------------------------- */
+/* Floating surfaces fade and rise 3px over 120ms; menus scale from 98.5% over
+   90ms. Nothing animates on close. `translate` and `scale` compose with the
+   centering transforms above instead of replacing them. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-tool-surface,
+  .app-popover,
+  .app-annotation-toolbar,
+  .app-workspace-notice {
+    animation: app-enter 120ms ease-out;
+  }
+
+  .app-pane-context-menu,
+  .app-shape-menu,
+  .app-annotation-quick-actions {
+    animation: app-menu-enter 90ms ease-out;
+  }
+}
+
+@keyframes app-enter {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes app-menu-enter {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes app-progress-sweep {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 340% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    transition: none !important;
+  }
+}

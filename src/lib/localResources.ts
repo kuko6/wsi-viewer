@@ -54,10 +54,16 @@ export function attachLocalResourceReleases(
   Object.defineProperty(disposableLoader, 'dispose', {
     configurable: true,
     value() {
-      previousDispose?.call(disposableLoader)
-      if (released) return
-      released = true
-      for (const id of registrationIds) releaseLocalResource(id)
+      try {
+        return previousDispose?.call(disposableLoader)
+      } finally {
+        // A prior disposer is third-party code and may throw synchronously.
+        // The capability still belongs to this loader and must be released.
+        if (!released) {
+          released = true
+          for (const id of registrationIds) releaseLocalResource(id)
+        }
+      }
     },
   })
 }

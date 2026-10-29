@@ -1,48 +1,37 @@
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 
+// Keep these lists to what the renderer actually uses; every entry is
+// surface the isolated renderer can reach in the main process.
 const RECEIVE_CHANNELS = new Set([
-  'menu:clear-annotation-selection',
   'menu:close-image',
   'menu:close-pane',
-  'menu:close-segmentation',
-  'menu:copy-all-annotation-histograms',
-  'menu:copy-image-annotation-histograms',
-  'menu:copy-annotations-to-panes',
-  'menu:copy-selected-annotation-histogram',
-  'menu:delete-selected-annotation',
-  'menu:export-annotations',
-  'menu:export-view-options',
-  'menu:match-to-first',
+  'menu:match-to-anchor',
   'menu:mirror',
-  'menu:morphology',
-  'menu:open-channel-histogram',
+  'menu:next-tab',
   'menu:open-image',
-  'menu:open-segmentation',
-  'menu:open-selected-annotation-channel-histogram',
-  'menu:set-annotation-tool',
-  'menu:set-freehand-mode',
-  'menu:set-type',
+  'menu:open-images',
+  'menu:previous-tab',
+  'menu:set-sync-anchor',
   'menu:split-below',
   'menu:split-right',
-  'menu:thresholding',
   'menu:toggle-sync',
-  'menu:undo-annotation-action',
   'smart-segmentation:status',
 ])
 
 const SEND_CHANNELS = new Set([
-  'image:pick-zarr',
   'menu:state',
 ])
 
 const INVOKE_CHANNELS = new Set([
+  'annotations:stream-abort',
+  'annotations:stream-append',
+  'annotations:stream-finish',
+  'annotations:stream-start',
   'image:close-slide',
   'image:open-slide',
-  'smart-segmentation:import-model',
   'smart-segmentation:list-models',
-  'smart-segmentation:remove-model',
+  'smart-segmentation:release-working-memory',
   'smart-segmentation:segment',
-  'snapshot:save',
 ])
 
 function assertAllowed(channels: Set<string>, channel: string) {

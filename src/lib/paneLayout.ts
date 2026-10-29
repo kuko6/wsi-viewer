@@ -1,8 +1,13 @@
 import type { PaneDropZone } from '../types'
 
 export type LayoutDirection = 'row' | 'column'
+// A leaf is one split on screen. `tabs` lists every pane (one image each) in
+// that split, in tab order; `paneId` is the tab in front, the only one laid
+// out visibly. The others stay mounted but hidden (see PaneLayout), so
+// each keeps its own view, channels and annotation state.
+export type LayoutLeaf = { type: 'pane'; paneId: string; tabs: string[] }
 export type LayoutNode =
-  | { type: 'pane'; paneId: string }
+  | LayoutLeaf
   | {
       type: 'split'
       id: string
@@ -29,6 +34,10 @@ export type LayoutDivider = LayoutRect & {
 const MIN_LAYOUT_SIZE = 0.05
 const DIVIDER_SIZE = 6
 
+export function paneLeaf(paneId: string): LayoutLeaf {
+  return { type: 'pane', paneId, tabs: [paneId] }
+}
+
 export function replacePaneWithSplit(
   node: LayoutNode,
   paneId: string,
@@ -38,13 +47,12 @@ export function replacePaneWithSplit(
 ): LayoutNode {
   if (node.type === 'pane') {
     if (node.paneId !== paneId) return node
-    const paneIds = [paneId, ...newPaneIds]
     return {
       type: 'split',
       id: splitId,
       direction,
-      children: paneIds.map((id) => ({ type: 'pane', paneId: id })),
-      sizes: paneIds.map(() => 1),
+      children: [node, ...newPaneIds.map(paneLeaf)],
+      sizes: [1, ...newPaneIds.map(() => 1)],
     }
   }
 
@@ -57,13 +65,7 @@ export function replacePaneWithSplit(
     const replacementSize =
       nextSizes[directIndex] / (newPaneIds.length + 1)
     nextSizes[directIndex] = replacementSize
-    nextChildren.splice(
-      directIndex + 1,
-      0,
-      ...newPaneIds.map(
-        (id) => ({ type: 'pane', paneId: id }) as LayoutNode,
-      ),
-    )
+    nextChildren.splice(directIndex + 1, 0, ...newPaneIds.map(paneLeaf))
     nextSizes.splice(
       directIndex + 1,
       0,
@@ -86,12 +88,13 @@ export function replacePaneWithSplit(
   }
 }
 
+// Removes the whole split (every tab) that holds paneId.
 export function removePaneFromLayout(
   node: LayoutNode,
   paneId: string,
 ): LayoutNode | null {
   if (node.type === 'pane') {
-    return node.paneId === paneId ? null : node
+    return node.tabs.includes(paneId) ? null : node
   }
 
   const children: LayoutNode[] = []
@@ -106,24 +109,6 @@ export function removePaneFromLayout(
   if (children.length === 0) return null
   if (children.length === 1) return children[0]
   return { ...node, children, sizes }
-}
-
-export function swapLayoutPanes(
-  node: LayoutNode,
-  idA: string,
-  idB: string,
-): LayoutNode {
-  if (node.type === 'pane') {
-    if (node.paneId === idA) return { ...node, paneId: idB }
-    if (node.paneId === idB) return { ...node, paneId: idA }
-    return node
-  }
-  return {
-    ...node,
-    children: node.children.map((child) =>
-      swapLayoutPanes(child, idA, idB),
-    ),
-  }
 }
 
 export function resetLayoutSizes(node: LayoutNode): LayoutNode {
@@ -169,19 +154,121 @@ export function resizeLayoutSplit(
   }
 }
 
+// The panes in front, one per split: the ones laid out on screen.
 export function paneIdsInLayout(node: LayoutNode): string[] {
   if (node.type === 'pane') return [node.paneId]
   return node.children.flatMap(paneIdsInLayout)
 }
 
-export function reorderPanesForLayout<T extends { id: string }>(
-  panes: T[],
+export function layoutLeaves(node: LayoutNode): LayoutLeaf[] {
+  if (node.type === 'pane') return [node]
+  return node.children.flatMap(layoutLeaves)
+}
+
+// Every pane in a split, in front or not.
+export function tabIdsInLayout(node: LayoutNode): string[] {
+  return layoutLeaves(node).flatMap((leaf) => leaf.tabs)
+}
+
+export function findLeafWithTab(
   node: LayoutNode,
-): T[] {
-  const byId = new Map(panes.map((pane) => [pane.id, pane]))
-  return paneIdsInLayout(node)
-    .map((id) => byId.get(id))
-    .filter((pane): pane is T => pane !== undefined)
+  paneId: string,
+): LayoutLeaf | null {
+  return layoutLeaves(node).find((leaf) => leaf.tabs.includes(paneId)) ?? null
+}
+
+function mapLeafWithTab(
+  node: LayoutNode,
+  paneId: string,
+  update: (leaf: LayoutLeaf) => LayoutLeaf,
+): LayoutNode {
+  if (node.type === 'pane') {
+    return node.tabs.includes(paneId) ? update(node) : node
+  }
+  return {
+    ...node,
+    children: node.children.map((child) =>
+      mapLeafWithTab(child, paneId, update),
+    ),
+  }
+}
+
+export function selectTab(node: LayoutNode, paneId: string): LayoutNode {
+  return mapLeafWithTab(node, paneId, (leaf) =>
+    leaf.paneId === paneId ? leaf : { ...leaf, paneId },
+  )
+}
+
+// Inserts new tabs into the split holding `besidePaneId`, right after that
+// tab (or at `index`), and brings `front` to the front.
+export function addTabs(
+  node: LayoutNode,
+  besidePaneId: string,
+  paneIds: readonly string[],
+  front: string,
+  index?: number,
+): LayoutNode {
+  return mapLeafWithTab(node, besidePaneId, (leaf) => {
+    const tabs = [...leaf.tabs]
+    const at = Math.max(
+      0,
+      Math.min(tabs.length, index ?? tabs.indexOf(besidePaneId) + 1),
+    )
+    tabs.splice(at, 0, ...paneIds)
+    return { ...leaf, tabs, paneId: front }
+  })
+}
+
+// The tab that takes the front when `paneId` leaves its split: the next one
+// to the right, else the one to the left (as in editors).
+export function neighborTab(leaf: LayoutLeaf, paneId: string): string | null {
+  const index = leaf.tabs.indexOf(paneId)
+  return leaf.tabs[index + 1] ?? leaf.tabs[index - 1] ?? null
+}
+
+// Takes one tab out of its split. The split goes away with its last tab.
+export function removeTab(
+  node: LayoutNode,
+  paneId: string,
+): LayoutNode | null {
+  const leaf = findLeafWithTab(node, paneId)
+  if (!leaf) return node
+  if (leaf.tabs.length === 1) return removePaneFromLayout(node, paneId)
+  return mapLeafWithTab(node, paneId, (current) => ({
+    ...current,
+    tabs: current.tabs.filter((id) => id !== paneId),
+    paneId:
+      current.paneId === paneId
+        ? (neighborTab(current, paneId) as string)
+        : current.paneId,
+  }))
+}
+
+// Moves a tab into the split holding `targetPaneId` at `index` (the end by
+// default) and brings it to the front. Within one split this reorders.
+export function moveTabToSplit(
+  node: LayoutNode,
+  paneId: string,
+  targetPaneId: string,
+  index?: number,
+): LayoutNode {
+  const source = findLeafWithTab(node, paneId)
+  const target = findLeafWithTab(node, targetPaneId)
+  if (!source || !target) return node
+  if (source === target) {
+    return mapLeafWithTab(node, paneId, (leaf) => {
+      const tabs = leaf.tabs.filter((id) => id !== paneId)
+      const from = leaf.tabs.indexOf(paneId)
+      // `index` counts the dragged tab's old slot; drop it from the count.
+      let at = index ?? tabs.length
+      if (from < at) at -= 1
+      tabs.splice(Math.max(0, Math.min(tabs.length, at)), 0, paneId)
+      return { ...leaf, tabs, paneId }
+    })
+  }
+  const without = removeTab(node, paneId)
+  if (!without) return node
+  return addTabs(without, targetPaneId, [paneId], paneId, index ?? target.tabs.length)
 }
 
 export function insertPanesAtEdge(
@@ -197,11 +284,8 @@ export function insertPanesAtEdge(
 
   if (node.type === 'pane') {
     if (node.paneId !== targetId) return node
-    const children = paneIds.map((paneId) => ({
-      type: 'pane' as const,
-      paneId,
-    }))
-    const target = { type: 'pane' as const, paneId: targetId }
+    const children = paneIds.map(paneLeaf)
+    const target = node
     return {
       type: 'split',
       id: splitId,
@@ -217,10 +301,7 @@ export function insertPanesAtEdge(
   if (node.direction === direction && targetIndex !== -1) {
     const children = [...node.children]
     const sizes = [...node.sizes]
-    const inserted = paneIds.map((paneId) => ({
-      type: 'pane' as const,
-      paneId,
-    }))
+    const inserted = paneIds.map(paneLeaf)
     const insertionIndex = before ? targetIndex : targetIndex + 1
     const share = sizes[targetIndex] / (paneIds.length + 1)
     sizes[targetIndex] = share
@@ -243,18 +324,33 @@ export function insertPanesAtEdge(
   }
 }
 
-export function movePaneToEdge(
+// Moves one tab out into a new split at an edge of the split holding
+// `targetId`. That can be its own split, when it has other tabs.
+export function moveTabToEdge(
   node: LayoutNode,
   sourceId: string,
   targetId: string,
   zone: Exclude<PaneDropZone, 'center'>,
   splitId: string,
 ): LayoutNode {
-  const withoutSource = removePaneFromLayout(node, sourceId)
+  const source = findLeafWithTab(node, sourceId)
+  const target = findLeafWithTab(node, targetId)
+  if (!source || !target) return node
+  if (source === target && source.tabs.length === 1) return node
+  const withoutSource = removeTab(node, sourceId)
   if (!withoutSource) return node
+  // The target split's front tab may have changed when the source left it.
+  const remainingTarget =
+    source === target
+      ? findLeafWithTab(
+          withoutSource,
+          target.tabs.find((id) => id !== sourceId) as string,
+        )
+      : findLeafWithTab(withoutSource, targetId)
+  if (!remainingTarget) return node
   return insertPanesAtEdge(
     withoutSource,
-    targetId,
+    remainingTarget.paneId,
     [sourceId],
     zone,
     splitId,

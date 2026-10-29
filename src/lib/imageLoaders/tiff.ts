@@ -1,5 +1,10 @@
-import { loadMultiTiff, loadOmeTiff } from '@hms-dbmi/viv'
-import { GeoTIFFImage, Pool } from 'geotiff'
+import {
+  loadMultiTiff,
+  loadOmeTiff,
+  TiffPixelSource,
+} from '@hms-dbmi/viv'
+import { GeoTIFF, GeoTIFFImage, Pool } from 'geotiff'
+import { createTiffSource } from './tiffSource'
 import {
   attachLocalResourceReleases,
   registerOmeCompanion,
@@ -180,7 +185,10 @@ let savedParseFromString:
   | typeof DOMParser.prototype.parseFromString
   | null = null
 
-async function loadOmeTiffStripNs(source: File | string) {
+async function loadOmeTiffStripNs(
+  source: File | string,
+  boundedSource?: GeoTIFF,
+) {
   if (stripActive === 0) {
     const proto = DOMParser.prototype
     const original = proto.parseFromString
@@ -211,6 +219,7 @@ async function loadOmeTiffStripNs(source: File | string) {
     return await loadOmeTiff(source, {
       images: 'first',
       pool: getTilePool(),
+      source: boundedSource,
     })
   } finally {
     stripActive--
@@ -262,16 +271,48 @@ function wrapPackedRgbLevel(
   const channelAxis = labels.indexOf('c')
   if (channelAxis >= 0) shape[channelAxis] = samplesPerPixel
 
+  // Viv requests every visible channel of one tile concurrently. Packed TIFF
+  // stores all RGB samples together, so decoding separately per channel does
+  // the same work three times. Share only in-flight reads (including signal
+  // identity), then drop them immediately so this wrapper adds no tile cache.
+  const signalIds = new WeakMap<object, number>()
+  let nextSignalId = 1
+  const signalId = (signal: unknown) => {
+    if (!signal || typeof signal !== 'object') return 0
+    const existing = signalIds.get(signal)
+    if (existing) return existing
+    const id = nextSignalId++
+    signalIds.set(signal, id)
+    return id
+  }
+  const pendingTiles = new Map<string, Promise<PixelData>>()
+  const pendingRasters = new Map<string, Promise<PixelData>>()
   const readChannel = async (
     reader: (args: PixelReadArgs) => Promise<PixelData>,
+    pending: Map<string, Promise<PixelData>>,
     args: PixelReadArgs,
+    includeTile: boolean,
   ) => {
     const channel = args?.selection?.c ?? 0
-    const sourceArgs = {
-      ...args,
-      selection: { ...args?.selection, c: 0 },
+    const selection = Object.entries(args?.selection ?? {})
+      .filter(([key]) => key !== 'c')
+      .sort(([left], [right]) => left.localeCompare(right))
+    const key = JSON.stringify([
+      includeTile ? args.x : null,
+      includeTile ? args.y : null,
+      signalId(args.signal),
+      selection,
+    ])
+    let shared = pending.get(key)
+    if (!shared) {
+      const sourceArgs = {
+        ...args,
+        selection: { ...args?.selection, c: 0 },
+      }
+      shared = reader(sourceArgs).finally(() => pending.delete(key))
+      pending.set(key, shared)
     }
-    const raw = await reader(sourceArgs)
+    const raw = await shared
     return deinterleaveRgbChannel(raw, channel, samplesPerPixel)
   }
 
@@ -284,12 +325,22 @@ function wrapPackedRgbLevel(
     shape: { value: shape, enumerable: true },
     getTile: {
       value: (args: PixelReadArgs) =>
-        readChannel(level.getTile.bind(level), args),
+        readChannel(
+          level.getTile.bind(level),
+          pendingTiles,
+          args,
+          true,
+        ),
       enumerable: true,
     },
     getRaster: {
       value: (args: PixelReadArgs) =>
-        readChannel(level.getRaster.bind(level), args),
+        readChannel(
+          level.getRaster.bind(level),
+          pendingRasters,
+          args,
+          false,
+        ),
       enumerable: true,
     },
   })
@@ -500,32 +551,126 @@ async function loadCompanionSet(
   }
 }
 
+function tiffDataType(image: GeoTIFFImage): {
+  loader: 'Uint8' | 'Uint16' | 'Uint32' | 'Int8' | 'Int16' | 'Int32' | 'Float32' | 'Float64'
+  metadata: string
+} {
+  const format = Number(image.getSampleFormat(0) ?? 1)
+  const bits = Number(image.getBitsPerSample(0))
+  const prefix = format === 1 ? 'Uint' : format === 2 ? 'Int' : null
+  if (prefix && (bits === 8 || bits === 16 || bits === 32)) {
+    const loader = `${prefix}${bits}` as
+      | 'Uint8'
+      | 'Uint16'
+      | 'Uint32'
+      | 'Int8'
+      | 'Int16'
+      | 'Int32'
+    return { loader, metadata: loader.toLowerCase() }
+  }
+  if (format === 3 && (bits === 16 || bits === 32)) {
+    return { loader: 'Float32', metadata: 'float' }
+  }
+  if (format === 3 && bits === 64) {
+    return { loader: 'Float64', metadata: 'double' }
+  }
+  throw new Error(`Unsupported TIFF sample format ${format}/${bits}-bit`)
+}
+
+async function loadPlainTiffFromSource(
+  source: GeoTIFF,
+  displayName: string,
+): Promise<TiffLoadResult> {
+  const image = await source.getImage(0)
+  const dtype = tiffDataType(image)
+  const tileSize = 2 ** Math.floor(
+    Math.log2(Math.max(1, Math.min(
+      image.getTileWidth(),
+      image.getTileHeight(),
+    ))),
+  )
+  const labels: ['t', 'c', 'z', 'y', 'x'] = [
+    't', 'c', 'z', 'y', 'x',
+  ]
+  const loader = new TiffPixelSource<['t', 'c', 'z']>(
+    async () => image,
+    dtype.loader,
+    tileSize,
+    [1, 1, 1, image.getHeight(), image.getWidth()],
+    labels,
+    {
+      photometricInterpretation:
+        image.fileDirectory.PhotometricInterpretation,
+    },
+    getTilePool(),
+  )
+  return {
+    data: [loader],
+    metadata: {
+      ID: displayName,
+      Name: stripImageExtension(displayName),
+      Pixels: {
+        DimensionOrder: 'XYZCT',
+        SizeT: 1,
+        SizeC: 1,
+        SizeZ: 1,
+        SizeY: image.getHeight(),
+        SizeX: image.getWidth(),
+        Type: dtype.metadata,
+        Channels: [{ ID: 'Channel:0', Name: stripImageExtension(displayName) }],
+      },
+    },
+  }
+}
+
+function attachTiffSourceDispose(loader: unknown[], source: GeoTIFF) {
+  const disposable = loader as typeof loader & {
+    dispose?: () => void | Promise<void>
+  }
+  const previousDispose = disposable.dispose
+  Object.defineProperty(disposable, 'dispose', {
+    configurable: true,
+    async value() {
+      try {
+        await previousDispose?.call(disposable)
+      } finally {
+        await source.close()
+      }
+    },
+  })
+}
+
 export async function loadTiff(source: ImageSource) {
   const sourceArg: File | string =
     source instanceof File ? source : source.url
   const displayName = basenameFromPathish(sourceName(source))
+  const boundedSource =
+    typeof sourceArg === 'string'
+      ? await GeoTIFF.fromSource(createTiffSource(sourceArg))
+      : undefined
   try {
-    const result = normalizePackedRgbResult(
-      await loadOmeTiffStripNs(sourceArg),
+    const initialResult = normalizePackedRgbResult(
+      await loadOmeTiffStripNs(sourceArg, boundedSource),
     )
-    if (!(source instanceof File) && source.kind === 'file') {
-      return await loadCompanionSet(source, result, displayName)
+    const result =
+      !(source instanceof File) && source.kind === 'file'
+        ? await loadCompanionSet(source, initialResult, displayName)
+        : normalizeSingleCompanionFileResult(initialResult, displayName)
+    if (boundedSource) {
+      // A missing-companion fallback wraps levels into a new array but still
+      // reads this source. Array identity cannot decide whether it is retired.
+      attachTiffSourceDispose(result.data, boundedSource)
     }
-    return normalizeSingleCompanionFileResult(result, displayName)
+    return result
   } catch (omeError) {
     try {
-      if (typeof sourceArg === 'string') {
-        const result = await loadMultiTiff(
-          [[{ c: 0, t: 0, z: 0 }, sourceArg]],
-          { name: displayName, pool: getTilePool() },
+      if (boundedSource) {
+        const result = await loadPlainTiffFromSource(
+          boundedSource,
+          displayName,
         )
-        return {
-          ...result,
-          metadata: withPlainTiffChannelName(
-            result.metadata,
-            displayName,
-          ),
-        }
+        attachTiffSourceDispose(result.data, boundedSource)
+        return result
       }
       const electronFile = sourceArg as LegacyElectronFile
       if (!electronFile.path) {
@@ -534,7 +679,14 @@ export async function loadTiff(source: ImageSource) {
         )
       }
       const result = await loadMultiTiff(
-        [[{ c: 0, t: 0, z: 0 }, electronFile]],
+        [
+          [
+            { c: 0, t: 0, z: 0 },
+            // Electron 32+ removed `path` from its File type augmentation;
+            // presence was verified above, satisfy viv's legacy signature.
+            electronFile as File & { path: string },
+          ],
+        ],
         { name: displayName, pool: getTilePool() },
       )
       return {
@@ -542,6 +694,7 @@ export async function loadTiff(source: ImageSource) {
         metadata: withPlainTiffChannelName(result.metadata, displayName),
       }
     } catch (plainError) {
+      await Promise.resolve(boundedSource?.close()).catch(() => undefined)
       const detail =
         plainError instanceof Error
           ? plainError.message

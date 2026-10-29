@@ -1,0 +1,7 @@
+# Install this file with --no-deps. micro-sam's default dependency set includes
+# its Napari/Qt application and training stack; the sidecar only needs the
+# automatic-segmentation inference modules and their explicitly pinned runtime
+# dependencies from requirements-macos-arm64.txt.
+micro-sam==1.8.10
+torch-em==0.10.1
+python-elf==0.9.2
