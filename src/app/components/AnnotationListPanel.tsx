@@ -187,6 +187,7 @@ export function AnnotationListPanel(props: {
   exportError: string | null;
   importing: boolean;
   importError: string | null;
+  importNotice: string | null;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
   onDeleteAllAnnotations: () => void;
@@ -658,6 +659,11 @@ export function AnnotationListPanel(props: {
       {props.importError && (
         <p className="app-inline-error" role="alert">
           {props.importError}
+        </p>
+      )}
+      {props.importNotice && (
+        <p className="app-inline-notice" role="status">
+          {props.importNotice}
         </p>
       )}
       {props.exportError && (

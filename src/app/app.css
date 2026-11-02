@@ -1391,6 +1391,14 @@ html.app-pane-dragging .app-floating-chrome * {
   font: var(--type-label);
 }
 
+.app-inline-notice {
+  flex: none;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
 /* Info inspector --------------------------------------------------------- */
 
 .app-kv {

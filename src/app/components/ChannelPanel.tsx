@@ -231,8 +231,8 @@ export function ChannelPanel({
             <IconSearch aria-hidden="true" size={14} stroke={1.6} />
             <input
               type="search"
-              placeholder="Find a channel…"
-              aria-label="Find a channel"
+              placeholder="Find channel…"
+              aria-label="Find channel"
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => {

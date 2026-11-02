@@ -19,17 +19,21 @@ export function useAnnotationImport(
   currentSessionRef.current = imageSession
   const [annotationsImporting, setAnnotationsImporting] = useState(false)
   const [annotationImportError, setAnnotationImportError] = useState<string | null>(null)
+  const [filledHoles, setFilledHoles] = useState(0)
 
   useEffect(() => {
     setAnnotationsImporting(false)
     setAnnotationImportError(null)
+    setFilledHoles(0)
   }, [imageSession?.id])
 
-  const importAnnotationDocument = useCallback(async (file: File) => {
+  // `keepNotice` lets a multi-file drop add up the holes of all its files.
+  const importAnnotationDocument = useCallback(async (file: File, keepNotice = false) => {
     const session = imageSession
     if (!session) return false
     setAnnotationsImporting(true)
     setAnnotationImportError(null)
+    if (!keepNotice) setFilledHoles(0)
     try {
       const { data, fileName } = await readGeoJsonFeatureCollection(file)
       if (currentSessionRef.current !== session) return false
@@ -70,7 +74,9 @@ export function useAnnotationImport(
       }
       let importedCount = 0
       if (polygonSegmentations.length > 0) {
-        importedCount += importSegmentation(polygonSegmentations, fileName)
+        const segmentation = importSegmentation(polygonSegmentations, fileName)
+        importedCount += segmentation.imported
+        setFilledHoles((count) => count + segmentation.filledHoles)
       }
       if (nuclei.length > 0) {
         importWholeSlideAnnotations(nuclei)
@@ -99,10 +105,21 @@ export function useAnnotationImport(
       setAnnotationImportError('Drop GeoJSON files separately from image files.')
       return
     }
+    setFilledHoles(0)
     for (const file of files) {
-      if (!(await importAnnotationDocument(file))) break
+      if (!(await importAnnotationDocument(file, true))) break
     }
   }
 
-  return { annotationsImporting, annotationImportError, importAnnotationDocument, importDroppedFiles }
+  const annotationImportNotice = filledHoles > 0
+    ? `Filled ${filledHoles.toLocaleString()} ${filledHoles === 1 ? 'hole' : 'holes'} in imported outlines. Annotations keep only their outer edge.`
+    : null
+
+  return {
+    annotationsImporting,
+    annotationImportError,
+    annotationImportNotice,
+    importAnnotationDocument,
+    importDroppedFiles,
+  }
 }

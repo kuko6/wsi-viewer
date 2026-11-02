@@ -438,10 +438,13 @@ export function useAnnotations(session: ImageSession | null) {
   )
 
   const importSegmentation = useCallback(
-    (features: Feature<Geometry, SegmentationProperties>[], fileName: string): number => {
-      if (!session || features.length === 0) return 0
-      const items = importedSegmentationItems(features, fileName)
-      return documentStore.createAnnotations(items).length
+    (
+      features: Feature<Geometry, SegmentationProperties>[],
+      fileName: string,
+    ): { imported: number; filledHoles: number } => {
+      if (!session || features.length === 0) return { imported: 0, filledHoles: 0 }
+      const { items, filledHoles } = importedSegmentationItems(features, fileName)
+      return { imported: documentStore.createAnnotations(items).length, filledHoles }
     },
     [documentStore, session],
   )

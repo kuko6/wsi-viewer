@@ -526,8 +526,9 @@ polygon annotations** via `importedSegmentationItems`
 `nucleusGeometry` go into paired `imported-segmentation:cell|nucleus:` collections
 that keep the source properties (including `classification`), so class
 display, deletion of a cell with its nucleus, and re-export all work on the
-normal annotation document. Polygons with holes are rejected because the
-editor supports one exterior ring. In the annotation list a cell and its
+normal annotation document. The editor supports one exterior ring, so holes
+are dropped on import and the Annotations inspector reports how many were
+filled (re-export writes the filled outline). In the annotation list a cell and its
 nucleus are one row (`foldImportedRows`): the cell's row draws the nucleus
 inside its icon, and its chevron shows the nucleus as a nested row below.
 Which cell rows are expanded is pane state with the open groups

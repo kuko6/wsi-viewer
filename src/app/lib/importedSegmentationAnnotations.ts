@@ -1,4 +1,4 @@
-import type { Feature, Geometry, MultiPolygon, Polygon } from 'geojson'
+import type { Feature, Geometry, MultiPolygon, Polygon, Position } from 'geojson'
 import { annotationToFeature } from '../../lib/annotationExport'
 import type {
   AnnotationPoint,
@@ -116,14 +116,29 @@ function editableRing(ring: number[][], label: string): AnnotationPoint[] {
   return points
 }
 
-function editableParts(geometry: Geometry | undefined, label: string): AnnotationPoint[][] {
-  const polygons = geometry?.type === 'Polygon'
+function geometryPolygons(geometry: Geometry | undefined): Position[][][] | null {
+  return geometry?.type === 'Polygon'
     ? [geometry.coordinates]
     : geometry?.type === 'MultiPolygon'
       ? geometry.coordinates
       : null
-  if (!polygons?.length || polygons.some((polygon) => polygon.length !== 1)) {
-    throw new Error(`${label} must contain polygons without holes to be editable`)
+}
+
+function holeCount(geometry: Geometry | undefined): number {
+  return (geometryPolygons(geometry) ?? []).reduce(
+    (holes, polygon) => holes + Math.max(polygon.length - 1, 0),
+    0,
+  )
+}
+
+// An annotation is one exterior ring, so holes are dropped: mask tracers such
+// as rasterio's `shapes` turn a single stray pixel into an inner ring, and
+// rejecting the feature would throw away the whole file over it. The caller
+// reports the count from `holeCount`, and a re-export writes the filled outline.
+function editableParts(geometry: Geometry | undefined, label: string): AnnotationPoint[][] {
+  const polygons = geometryPolygons(geometry)
+  if (!polygons?.length || polygons.some((polygon) => polygon.length === 0)) {
+    throw new Error(`${label} must contain polygons to be editable`)
   }
   return polygons.map((polygon, index) =>
     editableRing(polygon[0], `${label} part ${index + 1}`),
@@ -139,34 +154,61 @@ function sameParts(left: AnnotationPoint[][], right: AnnotationPoint[][]): boole
   )
 }
 
+// The number in a feature id such as "cell15250" or 15250, so a row's name can
+// be looked up in the file: labels need not be contiguous, so the position in
+// the file drifts from them. Anything else (QuPath's UUIDs) is not a usable
+// name and the caller falls back to the position.
+function sourceOrdinal(id: Feature['id']): string | null {
+  const match = id == null ? null : /^(?:cell[-_ ]?)?(\d+)$/i.exec(String(id))
+  return match ? match[1] : null
+}
+
 export function importedSegmentationItems(
   features: SegmentationFeature[],
   fileName: string,
-): ImportItem[] {
+): { items: ImportItem[]; filledHoles: number } {
   const items: ImportItem[] = []
+  let filledHoles = 0
   // Filenames are display labels: separate files often share "objects.geojson".
   // Persist this namespace in exported IDs so grouping and paired deletion
   // remain stable when the annotations are exported and imported again.
   const sourceKey = `${encodeURIComponent(fileName)}:${crypto.randomUUID()}`
   const cellCollectionId = `${IMPORTED_SEGMENTATION_PREFIX}cell:${sourceKey}`
   const nucleusCollectionId = `${IMPORTED_SEGMENTATION_PREFIX}nucleus:${sourceKey}`
-  for (let index = 0; index < features.length; index++) {
-    const feature = features[index] as SegmentationFeatureWithNucleus
+  const parsed = features.map((source, index) => {
+    const feature = source as SegmentationFeatureWithNucleus
     const sourceName = feature.properties?.name
+    const ordinal = sourceOrdinal(feature.id) ?? index + 1
     const cellName = typeof sourceName === 'string' && sourceName.trim()
       ? sourceName
-      : `Cell ${index + 1}`
+      : `Cell ${ordinal}`
+    const nucleusName = `Nucleus ${ordinal}`
+    return {
+      feature,
+      cellName,
+      nucleusName,
+      cellParts: editableParts(feature.geometry, cellName),
+      nucleusParts: feature.nucleusGeometry
+        ? editableParts(feature.nucleusGeometry, nucleusName)
+        : null,
+    }
+  })
+  // Some pipelines export nucleus-only segmentations with the cell polygon
+  // copied into `nucleusGeometry`. Importing that copy would draw two
+  // outlines on top of each other and list a "nucleus" that is the cell,
+  // so only the cell is kept and the export writes the copy back. This is
+  // decided for the whole file, not per feature: in a real cell + nucleus
+  // segmentation, a nucleus whose expansion was blocked by its neighbours
+  // has a cell outline identical to it, and it is still a nucleus.
+  const nucleiCopyCells = parsed.some(({ nucleusParts }) => nucleusParts !== null) &&
+    parsed.every(({ cellParts, nucleusParts }) =>
+      nucleusParts === null || sameParts(cellParts, nucleusParts),
+    )
+  for (let index = 0; index < parsed.length; index++) {
+    const { feature, cellName, nucleusName, cellParts, nucleusParts } = parsed[index]
     const sourceFeatureId = feature.id == null ? undefined : String(feature.id)
-    const cellParts = editableParts(feature.geometry, cellName)
-    const nucleusName = `Nucleus ${index + 1}`
-    const nucleusParts = feature.nucleusGeometry
-      ? editableParts(feature.nucleusGeometry, nucleusName)
-      : null
-    // Some pipelines export nucleus-only segmentations with the cell polygon
-    // copied into `nucleusGeometry`. Importing that copy would draw two
-    // outlines on top of each other and list a "nucleus" that is the cell,
-    // so only the cell is kept and the export writes the copy back.
-    const nucleusIsCell = nucleusParts !== null && sameParts(cellParts, nucleusParts)
+    const nucleusIsCell = nucleusParts !== null && nucleiCopyCells
+    filledHoles += holeCount(feature.geometry)
     cellParts.forEach((points, part) => items.push({
       points,
       tool: 'polygon',
@@ -178,14 +220,12 @@ export function importedSegmentationItems(
         sourceProperties: {
           ...feature.properties,
           sourceFeatureId,
-          measurements: cellParts.length === 1
-            ? feature.properties?.measurements
-            : undefined,
           [NUCLEUS_IS_CELL]: nucleusIsCell || undefined,
         },
       },
     }))
     if (!nucleusParts || nucleusIsCell) continue
+    filledHoles += holeCount(feature.nucleusGeometry)
     const nucleusProperties: SegmentationProperties = {
       objectType: 'nucleus',
       classification: feature.properties?.classification,
@@ -205,7 +245,7 @@ export function importedSegmentationItems(
       },
     }))
   }
-  return items
+  return { items, filledHoles }
 }
 
 type ExportedPart = { part: number; annotation: ImageAnnotation }

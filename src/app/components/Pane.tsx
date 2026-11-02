@@ -116,7 +116,7 @@ export function Pane(props: {
     discardWholeSlideNuclei,
   } = useAnnotations(pane.session)
   const wholeSlideSegmentation = useWholeSlideSegmentation(pane.session)
-  const { annotationsImporting, annotationImportError, importAnnotationDocument, importDroppedFiles } =
+  const { annotationsImporting, annotationImportError, annotationImportNotice, importAnnotationDocument, importDroppedFiles } =
     useAnnotationImport(
       pane.session,
       { importAnnotations, importSegmentation, discardWholeSlideNuclei },
@@ -758,6 +758,7 @@ export function Pane(props: {
           onExportAnnotations={() => void exportAnnotationDocument()}
           annotationsImporting={annotationsImporting}
           annotationImportError={annotationImportError}
+          annotationImportNotice={annotationImportNotice}
           onImportAnnotations={(file) => void importAnnotationDocument(file)}
           isAnchor={props.isAnchor}
           canLink={props.canLink}

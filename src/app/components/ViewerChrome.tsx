@@ -128,6 +128,7 @@ export function ViewerChrome(props: {
   onExportAnnotations: () => void;
   annotationsImporting: boolean;
   annotationImportError: string | null;
+  annotationImportNotice: string | null;
   onImportAnnotations: (file: File) => void;
   isAnchor: boolean;
   canLink: boolean;
@@ -307,6 +308,7 @@ export function ViewerChrome(props: {
           exportError={props.annotationExportError}
           importing={props.annotationsImporting}
           importError={props.annotationImportError}
+          importNotice={props.annotationImportNotice}
           onSelectAnnotation={props.onSelectAnnotation}
           onDeleteAnnotation={props.onDeleteAnnotation}
           onDeleteAllAnnotations={props.onDeleteAllAnnotations}
