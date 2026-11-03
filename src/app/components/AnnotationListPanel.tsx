@@ -555,7 +555,7 @@ export function AnnotationListPanel(props: {
         disabled={wholeSlideControlsDisabled || wholeSlidePlan === null}
         onClick={runWholeSlide}
       >
-        <IconSparkles aria-hidden="true" size={14} stroke={1.6} />
+        <IconSparkles aria-hidden="true" size={14} />
         <span>
           {props.wholeSlideNucleusCount > 0
             ? "Replace and run again"
@@ -680,7 +680,7 @@ export function AnnotationListPanel(props: {
       {listedAnnotationCount > ANNOTATION_SEARCH_THRESHOLD && (
         <div className="app-annotation-search">
           <label className="app-search">
-            <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+            <IconSearch aria-hidden="true" size={14} />
             <input
               type="search"
               placeholder="Find an annotation…"
@@ -710,7 +710,7 @@ export function AnnotationListPanel(props: {
             disabled={searching}
             onClick={props.onCollapseAll}
           >
-            <IconFold aria-hidden="true" size={14} stroke={1.6} />
+            <IconFold aria-hidden="true" size={14} />
           </button>
         </div>
       )}
@@ -753,7 +753,7 @@ export function AnnotationListPanel(props: {
                       title="Remove group (Undo can restore it)"
                       onClick={() => confirmDeleteGroup(group)}
                     >
-                      <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+                      <IconTrash aria-hidden="true" size={14} />
                     </button>
                   )}
                 />
@@ -813,7 +813,7 @@ export function AnnotationListPanel(props: {
               title="Find every nucleus in the image as an editable group"
               onClick={() => setWholeSlideSetupOpen(true)}
             >
-              <IconSparkles aria-hidden="true" size={14} stroke={1.6} />
+              <IconSparkles aria-hidden="true" size={14} />
               <span>Segment whole image…</span>
             </button>
           )}
@@ -831,7 +831,7 @@ export function AnnotationListPanel(props: {
               disabled={props.wholeSlideSegmentation.running}
               onClick={confirmDeleteAll}
             >
-              <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+              <IconTrash aria-hidden="true" size={14} />
               <span>Delete all</span>
             </button>
           )}

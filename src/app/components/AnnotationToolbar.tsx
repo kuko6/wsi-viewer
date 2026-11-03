@@ -43,7 +43,7 @@ function ToolIcon({ icon: Icon, small = false }: {
   icon: IconComponent;
   small?: boolean;
 }) {
-  return <Icon aria-hidden="true" size={small ? 14 : 15} stroke={1.6} />;
+  return <Icon aria-hidden="true" size={small ? 14 : 15} />;
 }
 
 type AnnotationToolButtonProps = {

@@ -26,7 +26,7 @@ export function SelectField(props: {
         >
           {props.children}
         </select>
-        <IconChevronDown aria-hidden="true" size={12} stroke={1.6} />
+        <IconChevronDown aria-hidden="true" size={12} />
       </span>
       {props.hint && <small>{props.hint}</small>}
     </label>

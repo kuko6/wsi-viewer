@@ -228,7 +228,7 @@ export function ChannelPanel({
       {controls.channels.length > CHANNEL_SEARCH_THRESHOLD && (
         <div className="app-channel-search">
           <label className="app-search">
-            <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+            <IconSearch aria-hidden="true" size={14} />
             <input
               type="search"
               placeholder="Find channel…"

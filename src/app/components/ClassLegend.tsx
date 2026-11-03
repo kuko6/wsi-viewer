@@ -70,8 +70,8 @@ export function ClassLegend(props: {
           onClick={allHidden ? props.onShowAll : props.onHideAll}
         >
           {allHidden
-            ? <IconEye aria-hidden="true" size={14} stroke={1.6} />
-            : <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />}
+            ? <IconEye aria-hidden="true" size={14} />
+            : <IconEyeOff aria-hidden="true" size={14} />}
         </button>
         <button
           type="button"
@@ -82,8 +82,8 @@ export function ClassLegend(props: {
           onClick={() => props.onCollapsedChange(!props.collapsed)}
         >
           {props.collapsed
-            ? <IconChevronUp aria-hidden="true" size={14} stroke={1.6} />
-            : <IconChevronDown aria-hidden="true" size={14} stroke={1.6} />}
+            ? <IconChevronUp aria-hidden="true" size={14} />
+            : <IconChevronDown aria-hidden="true" size={14} />}
         </button>
         <button
           type="button"
@@ -92,7 +92,7 @@ export function ClassLegend(props: {
           title="Hide legend (Show class legend in the pane menu brings it back)"
           onClick={props.onClose}
         >
-          <IconX aria-hidden="true" size={14} stroke={1.6} />
+          <IconX aria-hidden="true" size={14} />
         </button>
       </header>
       {!props.collapsed && (

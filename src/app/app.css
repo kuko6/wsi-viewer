@@ -127,6 +127,7 @@
   --popover-width: 240px;
   --empty-state-width: 240px;
   --menu-min-width: 180px;
+  --submenu-min-width: 140px;
   --error-max-width: 320px;
   --notice-max-width: 440px;
   --legend-max-height: 300px;
@@ -185,12 +186,29 @@ button:disabled {
   cursor: default;
 }
 
+/* Tabler draws its stroke in its 24-unit grid, so one stroke prop painted
+   0.75px at 10px and 1.07px at 16px. Painting it in screen pixels gives
+   every icon, at every size, the 1.5px that suits 400-weight text and the
+   annotation shape glyphs (.app-annotation-swatch path). The CSS property
+   overrides the stroke-width attribute Tabler writes. */
+.tabler-icon {
+  stroke-width: 1.5;
+}
+
+.tabler-icon > * {
+  vector-effect: non-scaling-stroke;
+}
+
 /* One keyboard focus treatment for every control, inset so it never
    collides with a neighbor in lists and bars. */
 :is(button, input, select, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
+
+/* Hover-only styling sits in @media (hover: hover), so a tap on a touch
+   screen cannot latch it on. Hovers that reveal controls (the tab bar, tab
+   close, row actions) or share a rule with focus or press stay outside. */
 
 /* Workspace frame -------------------------------------------------------- */
 /* Fixed chrome: the title bar across the top and the tool rail on the right.
@@ -425,8 +443,10 @@ button:disabled {
   transition: color var(--motion-hover);
 }
 
-.app-tab:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .app-tab:hover {
+    color: var(--text);
+  }
 }
 
 .app-tab:focus-visible {
@@ -672,9 +692,11 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-icon-button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-icon-button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-raised);
+  }
 }
 
 .app-icon-button.selected {
@@ -702,8 +724,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: background-color var(--motion-hover), filter var(--motion-hover);
 }
 
-.app-button:hover:not(:disabled) {
-  background: var(--line);
+@media (hover: hover) {
+  .app-button:hover:not(:disabled) {
+    background: var(--line);
+  }
 }
 
 .app-button.primary {
@@ -713,9 +737,11 @@ html.app-pane-dragging .app-floating-chrome * {
   font: var(--type-body-strong);
 }
 
-.app-button.primary:hover:not(:disabled) {
-  background: var(--accent);
-  filter: brightness(1.08);
+@media (hover: hover) {
+  .app-button.primary:hover:not(:disabled) {
+    background: var(--accent);
+    filter: brightness(1.08);
+  }
 }
 
 .app-button.danger {
@@ -724,8 +750,10 @@ html.app-pane-dragging .app-floating-chrome * {
   background: transparent;
 }
 
-.app-button.danger:hover:not(:disabled) {
-  background: var(--danger-fill);
+@media (hover: hover) {
+  .app-button.danger:hover:not(:disabled) {
+    background: var(--danger-fill);
+  }
 }
 
 .app-button:disabled {
@@ -740,6 +768,16 @@ html.app-pane-dragging .app-floating-chrome * {
   padding: 0 var(--space-8);
 }
 
+/* A leading icon looks wider than its box: 2px less on its side reads as
+   even padding. */
+.app-button:has(> svg:first-child) {
+  padding-left: calc(var(--space-12) - 2px);
+}
+
+.app-button.compact:has(> svg:first-child) {
+  padding-left: var(--space-6);
+}
+
 .app-link {
   padding: 0;
   border: 0;
@@ -749,8 +787,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover);
 }
 
-.app-link:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  .app-link:hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 
 .app-link.accent {
@@ -823,7 +863,9 @@ html.app-pane-dragging .app-floating-chrome * {
   cursor: pointer;
 }
 
+/* The check is an emphasized mark on the accent fill: heavier than icons. */
 .app-check svg {
+  stroke-width: 2;
   visibility: hidden;
 }
 
@@ -857,6 +899,10 @@ html.app-pane-dragging .app-floating-chrome * {
   height: var(--control-sm);
   flex: none;
   overflow: hidden;
+  /* Forced colors drops box-shadow but paints this border, so the swatch
+     keeps an edge; elsewhere the color shows through it. The other
+     ring-drawn swatches below do the same. */
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   box-shadow: var(--swatch-ring);
 }
@@ -1016,6 +1062,15 @@ html.app-pane-dragging .app-floating-chrome * {
   }
 }
 
+/* Without the sweep a 30% bar reads as 30% done: fill it and pulse its
+   opacity instead, which moves nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .app-progress.indeterminate > span {
+    width: 100%;
+    animation: app-progress-pulse 1.2s ease-in-out infinite alternate;
+  }
+}
+
 /* Rows (lists and menus) -------------------------------------------------- */
 
 .app-row {
@@ -1031,8 +1086,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: background-color var(--motion-hover);
 }
 
-.app-row:hover {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-row:hover {
+    background: var(--surface-raised);
+  }
 }
 
 .app-row.is-selected {
@@ -1093,7 +1150,8 @@ html.app-pane-dragging .app-floating-chrome * {
   min-width: var(--menu-min-width);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  /* Concentric with its rows: their radius plus the inset and border. */
+  border-radius: calc(var(--radius-md) + var(--space-4) + 1px);
   color: var(--text);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
@@ -1109,8 +1167,10 @@ html.app-pane-dragging .app-floating-chrome * {
   text-align: left;
 }
 
-.app-menu .app-row:hover:not(:disabled) {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-menu .app-row:hover:not(:disabled) {
+    background: var(--surface-raised);
+  }
 }
 
 .app-menu .app-row.is-on {
@@ -1198,9 +1258,11 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-tool-rail button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-tool-rail button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-raised);
+  }
 }
 
 .app-tool-rail button.selected,
@@ -1365,17 +1427,21 @@ html.app-pane-dragging .app-floating-chrome * {
   margin-left: auto;
 }
 
-.app-tool-footer button:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  .app-tool-footer button:hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 
 .app-tool-footer button.danger {
   color: var(--danger-text);
 }
 
-.app-tool-footer button.danger:hover:not(:disabled) {
-  color: var(--danger-text);
-  text-decoration: underline;
+@media (hover: hover) {
+  .app-tool-footer button.danger:hover:not(:disabled) {
+    color: var(--danger-text);
+    text-decoration: underline;
+  }
 }
 
 .app-tool-footer button:disabled {
@@ -1490,8 +1556,10 @@ html.app-pane-dragging .app-floating-chrome * {
   white-space: nowrap;
 }
 
-.app-pane-action:hover:not(:disabled) {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-pane-action:hover:not(:disabled) {
+    background: var(--surface-raised);
+  }
 }
 
 .app-pane-action.active:not(:disabled),
@@ -1503,13 +1571,15 @@ html.app-pane-dragging .app-floating-chrome * {
   background: var(--accent-selected);
 }
 
-.app-pane-action.destructive:hover:not(:disabled),
-.app-pane-action.destructive:hover:not(:disabled) svg {
-  color: var(--danger-text);
-}
+@media (hover: hover) {
+  .app-pane-action.destructive:hover:not(:disabled),
+  .app-pane-action.destructive:hover:not(:disabled) svg {
+    color: var(--danger-text);
+  }
 
-.app-pane-action.destructive:hover:not(:disabled) {
-  background: var(--danger-fill);
+  .app-pane-action.destructive:hover:not(:disabled) {
+    background: var(--danger-fill);
+  }
 }
 
 .app-pane-action:disabled,
@@ -1524,7 +1594,8 @@ html.app-pane-dragging .app-floating-chrome * {
   max-height: calc(100vh - var(--space-16));
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  /* Concentric with its rows, as .app-menu. */
+  border-radius: calc(var(--radius-md) + var(--space-4) + 1px);
   color: var(--text);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
@@ -1541,7 +1612,7 @@ html.app-pane-dragging .app-floating-chrome * {
   padding: 0 var(--space-8);
 }
 
-/* A roll-down row's current choice, at the row's end (Segmentation's Show). */
+/* A submenu row's state, at the row's end (Segmentation's Hidden). */
 .app-pane-action .detail {
   flex: none;
   margin-left: auto;
@@ -1549,9 +1620,36 @@ html.app-pane-dragging .app-floating-chrome * {
   color: var(--text-muted);
 }
 
-/* The choices such a row rolls down, their checks under its label. */
-.app-pane-actions.context .app-pane-action.nested {
-  padding-left: calc(2 * var(--space-8) + var(--icon-sm));
+/* A submenu row's chevron closes the row, after its state if it has one. */
+.app-pane-action .chevron {
+  margin-left: auto;
+}
+
+.app-pane-action .detail + .chevron {
+  margin-left: var(--space-4);
+}
+
+/* The row stays lit while its submenu is open, as in native menus. */
+.app-pane-action.is-open {
+  background: var(--surface-raised);
+}
+
+/* The Segmentation submenu (PaneMenu), placed from script beside the context
+   menu. Fixed, so the menu's scrolling list does not clip it. That holds only
+   while no ancestor transforms: the menu's 90ms entrance `scale` would make
+   it the containing block, so keep transforms off .app-pane-context-menu
+   outside that entrance. */
+.app-pane-submenu {
+  position: fixed;
+  display: grid;
+  min-width: var(--submenu-min-width);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  /* Concentric with its rows, as .app-menu. */
+  border-radius: calc(var(--radius-md) + var(--space-4) + 1px);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
 }
 
 .app-pane-actions.context .app-menu-heading {
@@ -1606,8 +1704,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-contrast-editor > header .actions .app-link:hover:not(:disabled, [aria-pressed="true"]) {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-contrast-editor > header .actions .app-link:hover:not(:disabled, [aria-pressed="true"]) {
+    background: var(--surface-raised);
+  }
 }
 
 .app-contrast-editor .fields {
@@ -1806,6 +1906,7 @@ html.app-pane-dragging .app-floating-chrome * {
   width: var(--chip-size);
   height: var(--chip-size);
   margin-left: calc(var(--chip-overlap) * -1);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   /* The surface gap keeps neighboring chips apart; the ring keeps dark
      class colors visible. */
@@ -1839,11 +1940,14 @@ html.app-pane-dragging .app-floating-chrome * {
   background: transparent;
   font: var(--type-label);
   text-align: left;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-class-more:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-class-more:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-raised);
+  }
 }
 
 .app-class-more:disabled {
@@ -1877,8 +1981,10 @@ html.app-pane-dragging .app-floating-chrome * {
   contain-intrinsic-size: auto var(--row-height);
 }
 
-.app-annotation-list-rows li:hover {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-annotation-list-rows li:hover {
+    background: var(--surface-raised);
+  }
 }
 
 /* Imported cells: a chevron column to show the nucleus row under the cell.
@@ -1904,10 +2010,13 @@ html.app-pane-dragging .app-floating-chrome * {
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   background: transparent;
+  transition: color var(--motion-hover);
 }
 
-.app-annotation-row-toggle:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .app-annotation-row-toggle:hover {
+    color: var(--text);
+  }
 }
 
 .app-annotation-list-rows li.selected {
@@ -2006,9 +2115,11 @@ html.app-pane-dragging .app-floating-chrome * {
   visibility: visible;
 }
 
-.app-annotation-delete:hover {
-  color: var(--danger-text);
-  background: var(--danger-fill);
+@media (hover: hover) {
+  .app-annotation-delete:hover {
+    color: var(--danger-text);
+    background: var(--danger-fill);
+  }
 }
 
 /* Selected annotation measurements: a card in the focused split's
@@ -2243,8 +2354,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover);
 }
 
-.app-display-back:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .app-display-back:hover {
+    color: var(--text);
+  }
 }
 
 .app-display-settings-body {
@@ -2308,7 +2421,8 @@ html.app-pane-dragging .app-floating-chrome * {
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  /* Concentric with the segments: their radius plus padding and border. */
+  border-radius: calc(var(--radius-sm) + 2px + 1px);
   background: var(--surface-inset);
 }
 
@@ -2327,8 +2441,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-segmented button:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  .app-segmented button:hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 
 .app-segmented button[aria-pressed="true"] {
@@ -2422,14 +2538,22 @@ html.app-pane-dragging .app-floating-chrome * {
   width: var(--preset-swatch);
   height: var(--preset-swatch);
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   box-shadow: var(--swatch-ring);
 }
 
+/* The transparent outline only shows in forced colors, where the shadow
+   ring is dropped; keyboard focus keeps the focus ring instead. */
 .app-color-presets button[aria-pressed="true"],
 .app-color-presets label.selected {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+}
+
+.app-color-presets button[aria-pressed="true"]:not(:focus-visible),
+.app-color-presets label.selected:not(:has(input:focus-visible)) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
 }
 
 .app-color-presets label {
@@ -2483,8 +2607,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: background-color var(--motion-hover);
 }
 
-.app-class-row:hover {
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-class-row:hover {
+    background: var(--surface-raised);
+  }
 }
 
 .app-class-row .name {
@@ -2525,6 +2651,7 @@ html.app-pane-dragging .app-floating-chrome * {
 .app-class-swatch::before {
   width: var(--chip-size);
   height: var(--chip-size);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   background: currentColor;
   box-shadow: var(--swatch-ring);
@@ -2598,14 +2725,17 @@ html.app-pane-dragging .app-floating-chrome * {
   text-align: left;
 }
 
-.app-class-legend li button:hover .name {
-  color: var(--text);
-  text-decoration: underline;
+@media (hover: hover) {
+  .app-class-legend li button:hover .name {
+    color: var(--text);
+    text-decoration: underline;
+  }
 }
 
 .app-class-legend i {
   width: var(--chip-size);
   height: var(--chip-size);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   box-shadow: var(--swatch-ring);
 }
@@ -2615,6 +2745,7 @@ html.app-pane-dragging .app-floating-chrome * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--motion-hover);
 }
 
 .app-class-legend .count {
@@ -2645,7 +2776,9 @@ html.app-pane-dragging .app-floating-chrome * {
   padding: 0 var(--space-4);
   transform: translateX(-50%);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  /* Concentric with the tools: radius-md plus their 3px vertical inset
+     ((toolbar-height - 2px border - toolbar-item) / 2) and the border. */
+  border-radius: var(--radius-xl);
   color: var(--text);
   background: var(--surface);
   box-shadow: var(--shadow-inspector);
@@ -2669,12 +2802,14 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
-.app-annotation-toolbar :is(
-  .app-annotation-tool-button,
-  .app-annotation-list-button
-):hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface-raised);
+@media (hover: hover) {
+  .app-annotation-toolbar :is(
+    .app-annotation-tool-button,
+    .app-annotation-list-button
+  ):hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-raised);
+  }
 }
 
 .app-annotation-toolbar :is(
@@ -2695,6 +2830,11 @@ html.app-pane-dragging .app-floating-chrome * {
 ):disabled {
   color: var(--text-disabled);
   background: transparent;
+}
+
+/* Icon first, label after: 2px less on the icon side reads as even. */
+.app-annotation-toolbar .app-annotation-tool-button {
+  padding-left: var(--space-6);
 }
 
 .app-annotation-toolbar .app-annotation-list-button {
@@ -2798,19 +2938,21 @@ html.app-pane-dragging .app-floating-chrome * {
   border-left: 1px solid var(--line);
 }
 
-.app-annotation-quick-actions button:hover,
-.app-annotation-quick-color:hover {
-  color: var(--text);
-  background: var(--surface-raised);
-}
+@media (hover: hover) {
+  .app-annotation-quick-actions button:hover,
+  .app-annotation-quick-color:hover {
+    color: var(--text);
+    background: var(--surface-raised);
+  }
 
-.app-annotation-quick-actions button:hover {
-  color: var(--danger);
-}
+  .app-annotation-quick-actions button:hover {
+    color: var(--danger);
+  }
 
-/* A color set by the annotation's group only shows here (ownColor). */
-.app-annotation-quick-color:has(input:disabled):hover {
-  background: transparent;
+  /* A color set by the annotation's group only shows here (ownColor). */
+  .app-annotation-quick-color:has(input:disabled):hover {
+    background: transparent;
+  }
 }
 
 .app-annotation-quick-color input:disabled,
@@ -2821,6 +2963,7 @@ html.app-pane-dragging .app-floating-chrome * {
 .app-annotation-quick-color span {
   width: var(--control-sm);
   height: var(--control-sm);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   box-shadow: var(--swatch-ring);
 }
@@ -2846,8 +2989,10 @@ html.app-pane-dragging .app-floating-chrome * {
   transition: border-color var(--motion-hover);
 }
 
-.app-empty-state:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .app-empty-state:hover {
+    border-color: var(--accent);
+  }
 }
 
 .app-empty-state > svg {
@@ -2868,8 +3013,10 @@ html.app-pane-dragging .app-floating-chrome * {
   margin-top: var(--space-12);
 }
 
-.app-empty-state:hover .app-button.primary {
-  filter: brightness(1.08);
+@media (hover: hover) {
+  .app-empty-state:hover .app-button.primary {
+    filter: brightness(1.08);
+  }
 }
 
 .app-error {
@@ -2928,7 +3075,8 @@ html.app-pane-dragging .app-floating-chrome * {
 /* Motion ----------------------------------------------------------------- */
 /* Floating surfaces fade and rise 3px over 120ms; menus scale from 98.5% over
    90ms. Nothing animates on close. `translate` and `scale` compose with the
-   centering transforms above instead of replacing them. */
+   centering transforms above instead of replacing them. Under reduced motion
+   they only fade in. */
 
 @media (prefers-reduced-motion: no-preference) {
   .app-tool-surface,
@@ -2939,9 +3087,61 @@ html.app-pane-dragging .app-floating-chrome * {
   }
 
   .app-pane-context-menu,
+  .app-pane-submenu,
   .app-shape-menu,
   .app-annotation-quick-actions {
     animation: app-menu-enter 90ms ease-out;
+  }
+
+  /* Standalone buttons dip to 96% while pressed. Tabs (drag handles),
+     segments and the quick actions bar's joined cells stay still. Each
+     rule restates its hover transitions and adds scale. */
+  .app-button {
+    transition:
+      background-color var(--motion-hover),
+      filter var(--motion-hover),
+      scale 150ms ease-out;
+  }
+
+  .app-icon-button,
+  .app-tool-rail button,
+  .app-annotation-toolbar :is(
+    .app-annotation-tool-button,
+    .app-annotation-list-button
+  ) {
+    transition:
+      color var(--motion-hover),
+      background-color var(--motion-hover),
+      scale 150ms ease-out;
+  }
+
+  :is(
+    .app-button,
+    .app-icon-button,
+    .app-tool-rail button,
+    .app-annotation-tool-button,
+    .app-annotation-list-button
+  ):not(:disabled):active {
+    scale: 0.96;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tool-surface,
+  .app-popover,
+  .app-annotation-toolbar,
+  .app-workspace-notice,
+  .app-pane-context-menu,
+  .app-pane-submenu,
+  .app-shape-menu,
+  .app-annotation-quick-actions {
+    animation: app-fade-in 120ms ease-out;
+  }
+}
+
+@keyframes app-fade-in {
+  from {
+    opacity: 0;
   }
 }
 
@@ -2976,9 +3176,11 @@ html.app-pane-dragging .app-floating-chrome * {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before {
-    transition: none !important;
+@keyframes app-progress-pulse {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
   }
 }

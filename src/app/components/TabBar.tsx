@@ -245,7 +245,7 @@ export function TabBar(props: {
                   className="app-tab-anchor"
                   aria-label="View anchor"
                   size={12}
-                  stroke={1.6}
+                 
                 />
               )}
               <span className="name" aria-live={active ? 'polite' : undefined}>
@@ -264,7 +264,7 @@ export function TabBar(props: {
                   props.onCloseTab(tab.paneId)
                 }}
               >
-                <IconX aria-hidden="true" size={12} stroke={1.6} />
+                <IconX aria-hidden="true" size={12} />
               </button>
             </div>
           )
@@ -286,7 +286,7 @@ export function TabBar(props: {
         title={withShortcut('Open images in new tabs…', 'CmdOrCtrl+O')}
         onClick={props.onOpenImage}
       >
-        <IconPlus aria-hidden="true" size={14} stroke={1.6} />
+        <IconPlus aria-hidden="true" size={14} />
       </button>
       <button
         type="button"
@@ -297,7 +297,7 @@ export function TabBar(props: {
         title="Split menu"
         onClick={(event) => props.onOpenMenu(event.currentTarget)}
       >
-        <IconDots aria-hidden="true" size={14} stroke={1.6} />
+        <IconDots aria-hidden="true" size={14} />
       </button>
     </div>
   )

@@ -189,9 +189,9 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
           }
         >
           {props.expanded ? (
-            <IconChevronDown aria-hidden="true" size={12} stroke={1.7} />
+            <IconChevronDown aria-hidden="true" size={12} />
           ) : (
-            <IconChevronRight aria-hidden="true" size={12} stroke={1.7} />
+            <IconChevronRight aria-hidden="true" size={12} />
           )}
         </button>
       ) : (
@@ -274,7 +274,7 @@ export const AnnotationRow = memo(function AnnotationRow(props: {
         title={deleteLabel}
         onClick={() => actions.delete(annotation.id)}
       >
-        <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+        <IconTrash aria-hidden="true" size={14} />
       </button>
     </li>
   );

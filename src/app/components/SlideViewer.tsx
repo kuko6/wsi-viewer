@@ -564,7 +564,7 @@ export function SlideViewer(props: {
               props.onDeleteAnnotation(interaction.selectedAnnotation!.id)
             }
           >
-            <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+            <IconTrash aria-hidden="true" size={14} />
           </button>
         </div>
       )}

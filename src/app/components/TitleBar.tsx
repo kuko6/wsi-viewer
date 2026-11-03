@@ -37,7 +37,7 @@ function TitleBarButton(props: {
       disabled={props.disabled}
       onClick={props.onClick}
     >
-      <props.icon aria-hidden="true" size={16} stroke={1.6} />
+      <props.icon aria-hidden="true" size={16} />
     </button>
   )
 }
