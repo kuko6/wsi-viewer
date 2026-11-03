@@ -160,10 +160,10 @@ export function usePanePool(
     const requestedCount = Math.max(0, Math.floor(count))
     if (requestedCount === 0) return []
 
-    // Luma 9.2 leaves canvas observers connected after a full Deck teardown.
-    // Closed panes therefore stay mounted offscreen and are reused here. The
-    // number of WebGL contexts is bounded by the concurrent-pane high-water
-    // mark instead of growing with every split/close cycle.
+    // Closed panes stay mounted offscreen and are reused here, so opening and
+    // closing images does not churn React state. While the pool fits the
+    // workspace's live viewer budget they keep their viewer and WebGL context
+    // too, and a new pane costs no context creation.
     const paneIds: string[] = []
     const nextPanes = [...panesRef.current]
     for (let index = 0; index < panesRef.current.length; index += 1) {
@@ -391,6 +391,18 @@ export function usePanePool(
     [runtimes],
   )
 
+  // SlideViewer holds the live view locally and restores from initialViewState
+  // on mount, so a viewer about to be evicted leaves its last view there.
+  const snapshotViewStates = useCallback(
+    (paneIds: readonly string[]) => {
+      for (const paneId of paneIds) {
+        const viewState = runtimes.get(paneId)?.viewState
+        if (viewState) updatePane(paneId, { initialViewState: viewState })
+      }
+    },
+    [runtimes, updatePane],
+  )
+
   const recordViewState = useCallback(
     (paneId: string, viewState: PanZoomViewState, synchronized: boolean) => {
       const sourceRuntime = runtimes.get(paneId)
@@ -508,6 +520,7 @@ export function usePanePool(
     closePane,
     dismissError,
     registerViewportController,
+    snapshotViewStates,
     recordViewState,
     matchVisiblePanesViewTo,
   }

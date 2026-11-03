@@ -7,6 +7,7 @@ import {
   moveTabToSplit,
   paneIdsInLayout,
   paneLeaf,
+  rankPanesByRecency,
   removePaneFromLayout,
   removeTab,
   replacePaneWithSplit,
@@ -30,11 +31,16 @@ import type { ViewerTool } from './ViewerChrome'
 import { TitleBar } from './TitleBar'
 
 const MAX_VISIBLE_PANES = 4
-// Every pane, front tab or not, keeps its own mounted Viv canvas and WebGL
-// context, and Chromium starts dropping the oldest contexts past 16. Parked
-// panes are reused before new ones are made, so capping the panes in the
-// layout (images in tabs plus empty splits) also caps the pool.
-const MAX_OPEN_PANES = 8
+// Each mounted viewer owns a WebGL context, and Chromium starts dropping the
+// oldest past 16. It also holds a tile cache. Only this many panes keep one:
+// the ones on screen, then the most recently shown. An evicted tab keeps its
+// session and pane state and gets a new viewer when it comes back, so with
+// this many panes or fewer nothing ever unmounts.
+const MAX_LIVE_VIEWERS = 8
+// Images in tabs plus empty splits. Panes without a viewer are cheap, but each
+// still holds its session (byte cache, decoded bitmap, or OpenSlide handle)
+// and annotations, and a tab strip this long is the practical limit anyway.
+const MAX_OPEN_PANES = 64
 const WORKSPACE_NOTICE_DURATION_MS = 3200
 
 export function Workspace() {
@@ -65,6 +71,7 @@ export function Workspace() {
     closePane: closePaneRuntime,
     dismissError,
     registerViewportController,
+    snapshotViewStates,
     recordViewState,
     matchVisiblePanesViewTo,
   } = usePanePool(isPaneOpen, isPaneVisible)
@@ -72,6 +79,11 @@ export function Workspace() {
   panesRef.current = panes
   const [layout, setLayout] = useState<LayoutNode>(() => paneLeaf(panes[0].id))
   if (!layoutRef.current) layoutRef.current = layout
+  const paneRecencyRef = useRef([panes[0].id])
+  const [liveViewerIds, setLiveViewerIds] = useState<ReadonlySet<string>>(
+    () => new Set([panes[0].id]),
+  )
+  const liveViewerIdsRef = useRef(liveViewerIds)
   const [activePaneId, setActivePaneId] = useState(panes[0].id)
   const [openTool, setOpenTool] = useState<ViewerTool>(null)
   const [annotationListOpen, setAnnotationListOpen] = useState(false)
@@ -92,10 +104,32 @@ export function Workspace() {
   // The title bar's Open image picker; it opens into the focused split.
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const commitLayout = useCallback((next: LayoutNode) => {
-    layoutRef.current = next
-    setLayout(next)
-  }, [])
+  // Every layout change passes here, so the live set updates in the same
+  // render: a tab coming to the front is never shown without its viewer.
+  const commitLayout = useCallback(
+    (next: LayoutNode) => {
+      layoutRef.current = next
+      setLayout(next)
+
+      const ranked = rankPanesByRecency(
+        paneRecencyRef.current,
+        paneIdsInLayout(next),
+        tabIdsInLayout(next),
+        panesRef.current.map((pane) => pane.id),
+      )
+      paneRecencyRef.current = ranked
+      const live = ranked.slice(0, MAX_LIVE_VIEWERS)
+      const current = liveViewerIdsRef.current
+      const evicted = [...current].filter((id) => !live.includes(id))
+      // Divider drags commit continuously; keep the same Set for those.
+      if (evicted.length === 0 && live.length === current.size) return
+      snapshotViewStates(evicted)
+      const nextLive = new Set(live)
+      liveViewerIdsRef.current = nextLive
+      setLiveViewerIds(nextLive)
+    },
+    [snapshotViewStates],
+  )
 
   const showWorkspaceNotice = useCallback((message: string) => {
     noticeIdRef.current += 1
@@ -696,6 +730,7 @@ export function Workspace() {
         onSelectTab={showTab}
         onCloseTab={(paneId) => void closeTab(paneId)}
         onTabDrop={moveTabToIndex}
+        liveViewerIds={liveViewerIds}
         onDismissError={dismissError}
         registerViewportController={registerViewportController}
         onViewStateChange={handleViewStateChange}

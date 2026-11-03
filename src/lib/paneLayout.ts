@@ -170,6 +170,27 @@ export function tabIdsInLayout(node: LayoutNode): string[] {
   return layoutLeaves(node).flatMap((leaf) => leaf.tabs)
 }
 
+// Every pane, most recently shown first: panes on screen, then other tabs by
+// when they last were, then tabs never shown, then parked panes. The workspace
+// gives viewers to the head of this list, so tabs never shown and parked panes
+// only lose theirs once the workspace outgrows its budget.
+export function rankPanesByRecency(
+  previous: readonly string[],
+  visible: readonly string[],
+  open: readonly string[],
+  all: readonly string[],
+): string[] {
+  const openIds = new Set(open)
+  return [
+    ...new Set([
+      ...visible,
+      ...previous.filter((id) => openIds.has(id)),
+      ...open,
+      ...all,
+    ]),
+  ]
+}
+
 export function findLeafWithTab(
   node: LayoutNode,
   paneId: string,

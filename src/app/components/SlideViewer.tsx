@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react'
 import { IconTrash } from '@tabler/icons-react'
+import type { Device } from '@luma.gl/core'
 import { OrthographicViewport } from 'deck.gl'
 import {
   DETAIL_VIEW_ID,
@@ -60,9 +61,9 @@ const IMAGE_TILE_REQUEST_DEBOUNCE_MS = 50
 const ANNOTATION_NAVIGATION_SETTLE_MS = 150
 
 // Normal image close keeps the Viv/deck canvas alive and swaps this tiny
-// source in. Repeatedly destroying the canvas exercises a known luma.gl 9.2
-// observer leak; changing the image layer lets deck finalize its tile cache
-// while preserving the one long-lived WebGL context owned by this pane.
+// source in, so deck finalizes its tile cache before the loader is released
+// and the pane keeps its WebGL context for the next image. Only eviction
+// from the live set unmounts a viewer (see releaseDevice).
 const BLANK_LOADER: ImageSession['loader'] = [
   {
     shape: [1, 1, 1, 1, 1],
@@ -82,6 +83,17 @@ const BLANK_LOADER: ImageSession['loader'] = [
     }),
   },
 ]
+
+// Deck.finalize() (deck 9.3) leaves the luma device running: its CanvasObserver
+// keeps a matchMedia listener and DOM observers, which retain the device and
+// its WebGL context, and Chromium only allows 16 live contexts. An evicted
+// viewer therefore has to stop those itself and give the context back.
+// Device.destroy() would not help: it does nothing useful under the
+// _reuseDevices flag deck sets.
+function releaseDevice(device: Device) {
+  device.canvasContext?.destroy()
+  device.loseDevice()
+}
 
 const EMPTY_VIEW_STATE = {
   target: [0, 0, 0],
@@ -212,6 +224,18 @@ export function SlideViewer(props: {
   onViewStateChangeRef.current = props.onViewStateChange
   const { registerViewportController } = props
   const extensions = useMemo(() => [new ReadyColorPaletteExtension()], [])
+  const deviceRef = useRef<Device | null>(null)
+  const handleDeviceInitialized = useCallback((device: Device) => {
+    deviceRef.current = device
+  }, [])
+  // This must stay a passive effect. DeckGL finalizes in its own passive
+  // cleanup, which runs after this parent's in the same flush, so the timeout
+  // fires once deck is gone. A layout cleanup could fire first and lose the
+  // context under a Deck that is still rendering.
+  useEffect(() => () => {
+    const device = deviceRef.current
+    if (device) window.setTimeout(() => releaseDevice(device))
+  }, [])
   const settleNavigation = useCallback(() => {
     setIsNavigating(true)
     if (navigationTimerRef.current !== null) {
@@ -470,6 +494,7 @@ export function SlideViewer(props: {
         }}
         deckProps={{
           id: `app-deck-${props.paneId}`,
+          onDeviceInitialized: handleDeviceInitialized,
           // deck.gl 9.3.4+ regression (#10384): the click recognizer waits out
           // the double-click interval before firing onClick, adding a visible
           // delay to every canvas click. Recognize clicks immediately;

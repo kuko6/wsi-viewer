@@ -27,7 +27,7 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 
 - Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
   visible panes (cap worth reconsidering eventually); several images per
-  split as tabs, **8** open images in all
+  split as tabs, **64** open images in all, **8** with a live viewer
 - Channel selection incl. automatic intensity selection, an interactive sampled
   histogram editor, and reversible view-only type conversion; **max 10** active
   channels at once (Viv shader limit)
@@ -179,7 +179,8 @@ App
   mounted, laid out hidden at their split's rect (`PaneLayout`), so
   each keeps its own view, channels, display type, and annotation state, keeps
   loading at the right size, and switching is only a layout change: no
-  session is released or reopened. "Visible" panes (`paneIdsInLayout`) are
+  session is released or reopened, though a tab past the live viewer budget
+  gets a new viewer (see below). "Visible" panes (`paneIdsInLayout`) are
   the front tabs; "open" panes (`tabIdsInLayout`) include background tabs.
   The pool accepts loads and closes for open panes but syncs and matches
   views only between visible ones (a background tab keeps its view). Focus
@@ -189,18 +190,34 @@ App
   carries one pane: on a split's center it joins that split, on an edge it
   makes a new split, on a tab bar it moves to that position. The Pane menu's
   Show Next/Previous Tab (Ctrl+Tab, Ctrl+Shift+Tab) cycle the focused split.
-- The workspace is capped at **four visible splits** and **eight open panes**
-  (tabs plus empty splits): each pane keeps a WebGL context and Chromium drops
-  the oldest past 16. Opened and dropped images become tabs of the target
+  Only the front tab renders the split's tab strip (`PaneLayout` passes the
+  others none, or the tab count would be quadratic); the strip's scroll
+  position is kept in `PaneLayout` under each tab's pane id.
+- The workspace is capped at **four visible splits**, **64 open panes** (tabs
+  plus empty splits), and **eight live viewers**. A mounted viewer owns a WebGL
+  context (Chromium drops the oldest past 16) and a tile cache, so
+  `rankPanesByRecency` ranks panes in `commitLayout` and only the first
+  `MAX_LIVE_VIEWERS` get one: panes on screen, then other tabs by when they
+  were last shown, then tabs never shown, then parked panes. Eviction is LRU
+  and **drops the viewer, never the session**, because annotations and undo
+  live only in session-keyed stores. The pane keeps all its state and
+  `snapshotViewStates` saves its view for the next mount. With eight panes or
+  fewer nothing unmounts. Annotation drafts need no saving: they are discarded
+  when a pane loses focus, and only panes off screen are evicted. Automatic
+  contrast waits for a pane's first viewer (`useChannels`'s `analysisEnabled`),
+  so a large batch does not queue raster reads ahead of the front tab's tiles.
+  An evicted session still holds memory: up to 16 MB of TIFF bytes, a fully
+  decoded bitmap, an OpenSlide handle, or for OME companion sets everything read
+  so far (Viv hardcodes `cacheSize: Infinity` on that path).
+  Opened and dropped images become tabs of the target
   split (an empty split takes the first itself); sources beyond the cap have
   their native registrations released before any loading begins. Keep
   `commitLayout()` before `openSource()` for new pane IDs: the pool rejects
   sources for panes not yet in a split.
 - `usePanePool.ts` owns physical pane runtimes and async generations.
   Closed panes are **parked offscreen, not unmounted**, then reused by later
-  splits and tabs. This intentionally bounds Deck/WebGL contexts by the concurrent-pane
-  high-water mark and avoids repeatedly exercising the luma 9.2 canvas-observer
-  teardown leak.
+  splits and tabs. Within the live viewer budget they keep their viewer and
+  context, so ordinary open/close cycles never tear a Deck down.
 - `ImageSessionRegistry` owns loader arrays and uses pane IDs as an owner set.
   Mirrors acquire the same exact `ImageSession`; only the final owner disposes
   it. Never release a menu registration separately after a successful
@@ -249,8 +266,8 @@ App
   Hiding or recoloring a loaded channel must stay a uniform-only update; it
   must not remove its selection and trigger a tile reload. A new channel can
   replace only a hidden loaded slot when all ten slots are occupied.
-- `SlideViewer.tsx` keeps one Viv canvas mounted per physical pane, uses
-  `useDevicePixels={false}`, and caps the image tile cache at 64. Its view state
+- `SlideViewer.tsx` is mounted per live pane, uses
+  `useDevicePixels={false}`, and caps the image tile cache at 128. Its view state
   is local/imperative; `initialViewState` is not a general controlled prop.
 
 #### Chrome and pane interactions
@@ -543,14 +560,21 @@ WSI loaders are large and leaks are real; this code fights them deliberately:
 - `releaseLoaderArray` calls every disposer (`abort/close/destroy/dispose`) and
   empties the array, WeakSet-guarded against double-release. `ImageSession`
   disposal goes through it once the last owning pane lets go.
-- **The deck.gl teardown dance**: each physical pane keeps its viewer mounted
-  across image close (swap to `BLANK_LOADER`) to avoid a luma.gl WebGLDevice
-  resize-listener leak on full teardown, and closed panes are parked rather
-  than unmounted. Close/replace renders the blank loader first, then waits
+- **The deck.gl teardown dance**: a pane keeps its viewer mounted across image
+  close (swap to `BLANK_LOADER`), and closed panes are parked rather than
+  unmounted. Close/replace renders the blank loader first, then waits
   `afterViewerDiff()` (two `requestAnimationFrame`s, `model/retireSession.ts`)
   so deck.gl finalizes layer state through the working *finalize-on-diff* path
   before the session is released. Keep this two-phase pattern in
   `usePanePool.ts`.
+- **Evicting a viewer is the one real Deck teardown.** It skips the blank phase
+  because it releases no loader, and `LayerManager.finalize()` finalizes every
+  layer anyway. `Deck.finalize()` leaves the luma device running (its
+  `CanvasObserver` keeps a `matchMedia` listener and DOM observers, which retain
+  the context), so `SlideViewer` stops them with `canvasContext.destroy()` and
+  frees the context with `loseDevice()`. That runs in a timeout from a
+  **passive** cleanup so deck has finalized first. Each eviction logs a Chromium
+  context-lost line; that is expected.
 - Per-pane async generations invalidate in-flight loads when a newer
   load/close supersedes them.
 
