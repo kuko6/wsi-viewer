@@ -24,6 +24,8 @@ import { Pane } from './Pane'
 import type { TabBarTab } from './TabBar'
 import type { ViewerTool } from './ViewerChrome'
 
+const NO_TABS: readonly TabBarTab[] = []
+
 function describeTab(pane: PaneState): TabBarTab {
   return {
     paneId: pane.id,
@@ -99,6 +101,8 @@ export function PaneLayout(props: {
   onSelectTab: (paneId: string) => void
   onCloseTab: (paneId: string) => void
   onTabDrop: (sourceId: string, targetTabId: string, index: number) => void
+  // The panes allowed a mounted viewer (see MAX_LIVE_VIEWERS in Workspace).
+  liveViewerIds: ReadonlySet<string>
   onDismissError: (paneId: string) => void
   registerViewportController: (
     paneId: string,
@@ -116,6 +120,10 @@ export function PaneLayout(props: {
   onResetSizes: () => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  // Each split's tab strip scroll position, recorded under every tab in it:
+  // only the front pane renders the strip, so it remounts on each tab switch
+  // and has to pick up where the previous front tab's strip left off.
+  const tabScrollRef = useRef(new Map<string, number>())
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   // The container's window offset (below the title bar), so pane rects can
   // be handed to chrome that is portalled to <body>.
@@ -160,7 +168,8 @@ export function PaneLayout(props: {
   }, [containerSize, props.layout])
   // Every split's tabs. A background tab is laid out at its split's rect but
   // hidden, so it keeps loading and resizing at the right size and comes to
-  // the front without a refit.
+  // the front without a refit. Only the front tab gets the list: every pane
+  // rendering every tab of its split would make the tab count quadratic.
   const tabs = useMemo(() => {
     const paneById = new Map(props.panes.map((pane) => [pane.id, pane]))
     const frontByTab = new Map<string, string>()
@@ -227,7 +236,9 @@ export function PaneLayout(props: {
           >
             <Pane
               pane={pane}
-              tabs={tabs.tabsByFront.get(frontId ?? '') ?? []}
+              viewerLive={props.liveViewerIds.has(pane.id)}
+              tabs={front ? tabs.tabsByFront.get(pane.id) ?? NO_TABS : NO_TABS}
+              tabScroll={tabScrollRef.current}
               onSelectTab={props.onSelectTab}
               onCloseTab={props.onCloseTab}
               onTabDrop={(sourceId, index) =>

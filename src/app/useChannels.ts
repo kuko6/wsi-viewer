@@ -153,8 +153,13 @@ function analysisForSession(
   return pending
 }
 
+// analysisEnabled holds back the pixel reads below until a pane first gets a
+// viewer. Opening many images would otherwise read a raster for every channel
+// of every tab at once, and OpenSlide's single FIFO queue would keep the front
+// tab's tiles waiting behind them.
 export function useChannels(
   session: ImageSession | null,
+  analysisEnabled: boolean,
 ): ChannelControls {
   const [selections, setSelections] = useState<VivSelection[]>([])
   const [colors, setColors] = useState<Rgb[]>([])
@@ -288,7 +293,7 @@ export function useChannels(
   // source analysis through the ImageSession cache. Converted display work is
   // pane-local and aborts immediately when its mode or requested set changes.
   useEffect(() => {
-    if (!session || !displayLoader) return
+    if (!analysisEnabled || !session || !displayLoader) return
     const nextMetadata = metadataFor(session)
     const sizeC = channelCount(nextMetadata)
     const sourcePixelType = (
@@ -387,6 +392,7 @@ export function useChannels(
     }
   }, [
     analysisChannels,
+    analysisEnabled,
     displayConversionEnabled,
     displayDomainMax,
     displayIsInteger,

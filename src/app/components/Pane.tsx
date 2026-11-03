@@ -36,8 +36,14 @@ import {
 
 export function Pane(props: {
   pane: PaneState
-  // Every tab of this pane's split, this one included.
+  // Whether this pane may hold a viewer. Without one it keeps its session and
+  // all pane state, it just renders nothing and reads no pixels. Any pane on
+  // screen is live, and nothing that is lost with the viewer needs keeping: a
+  // drawing in progress is already discarded when the pane loses focus.
+  viewerLive: boolean
+  // Every tab of this pane's split when it is the front tab, otherwise empty.
   tabs: readonly TabBarTab[]
+  tabScroll: Map<string, number>
   onSelectTab: (paneId: string) => void
   onCloseTab: (paneId: string) => void
   onTabDrop: (sourceId: string, index: number) => void
@@ -87,7 +93,7 @@ export function Pane(props: {
   const [annotationExportError, setAnnotationExportError] = useState<
     string | null
   >(null)
-  const channels = useChannels(pane.session)
+  const channels = useChannels(pane.session, props.viewerLive)
   const {
     tool: annotationTool,
     setTool: setAnnotationTool,
@@ -532,6 +538,7 @@ export function Pane(props: {
     >
       <TabBar
         tabs={props.tabs}
+        scrollMemory={props.tabScroll}
         activeTabId={pane.id}
         focused={props.active}
         anchor={props.isAnchor && props.canLink}
@@ -547,45 +554,47 @@ export function Pane(props: {
         onOpenMenu={toggleTabMenu}
       />
       <main className="app-stage">
-        <SlideViewer
-          paneId={pane.id}
-          session={pane.session}
-          displayLoader={channels.displayLoader}
-          initialViewState={pane.initialViewState}
-          selections={channels.activeSelections}
-          colors={channels.activeColors}
-          contrastLimits={channels.activeContrastLimits}
-          channelsVisible={channels.activeVisible}
-          annotationTool={annotationTool}
-          annotationEditingEnabled={
-            props.active &&
-            !pane.loading &&
-            props.openTool === 'annotations'
-          }
-          smartSegmentationBusy={
-            smartSegmentationBusy || smartSegmentationGloballyBusy
-          }
-          smartSegmentationPrompt={smartSegmentation.prompt}
-          smartSegmentationError={smartSegmentation.error}
-          annotations={viewerAnnotations}
-          annotationStyleResolver={annotationDisplay.styleResolver}
-          highlightedAnnotationIds={highlightedAnnotationIds}
-          wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
-          wholeSlideSegmentationVisible={wholeSlideNucleiVisible}
-          wholeSlideSegmentationDisplay={annotationDisplay.modelGroup.display}
-          onSelectWholeSlideNucleus={selectWholeSlideNucleus}
-          selectedAnnotationId={selectedAnnotationId}
-          onCreateAnnotation={addAnnotation}
-          onSmartSegment={runSmartSegmentation}
-          onSelectAnnotation={selectAnnotationFromViewer}
-          onPreviewAnnotationPoints={previewAnnotationPoints}
-          onRestoreAnnotationGeometry={restoreAnnotationGeometry}
-          onCommitAnnotationGeometry={commitAnnotationGeometry}
-          onDeleteAnnotation={deleteAnnotation}
-          onSetAnnotationColor={setAnnotationColor}
-          registerViewportController={props.registerViewportController}
-          onViewStateChange={props.onViewStateChange}
-        />
+        {props.viewerLive && (
+          <SlideViewer
+            paneId={pane.id}
+            session={pane.session}
+            displayLoader={channels.displayLoader}
+            initialViewState={pane.initialViewState}
+            selections={channels.activeSelections}
+            colors={channels.activeColors}
+            contrastLimits={channels.activeContrastLimits}
+            channelsVisible={channels.activeVisible}
+            annotationTool={annotationTool}
+            annotationEditingEnabled={
+              props.active &&
+              !pane.loading &&
+              props.openTool === 'annotations'
+            }
+            smartSegmentationBusy={
+              smartSegmentationBusy || smartSegmentationGloballyBusy
+            }
+            smartSegmentationPrompt={smartSegmentation.prompt}
+            smartSegmentationError={smartSegmentation.error}
+            annotations={viewerAnnotations}
+            annotationStyleResolver={annotationDisplay.styleResolver}
+            highlightedAnnotationIds={highlightedAnnotationIds}
+            wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
+            wholeSlideSegmentationVisible={wholeSlideNucleiVisible}
+            wholeSlideSegmentationDisplay={annotationDisplay.modelGroup.display}
+            onSelectWholeSlideNucleus={selectWholeSlideNucleus}
+            selectedAnnotationId={selectedAnnotationId}
+            onCreateAnnotation={addAnnotation}
+            onSmartSegment={runSmartSegmentation}
+            onSelectAnnotation={selectAnnotationFromViewer}
+            onPreviewAnnotationPoints={previewAnnotationPoints}
+            onRestoreAnnotationGeometry={restoreAnnotationGeometry}
+            onCommitAnnotationGeometry={commitAnnotationGeometry}
+            onDeleteAnnotation={deleteAnnotation}
+            onSetAnnotationColor={setAnnotationColor}
+            registerViewportController={props.registerViewportController}
+            onViewStateChange={props.onViewStateChange}
+          />
+        )}
         {paneDrag.dropZone && (
           <div className="app-pane-drop-overlay" aria-hidden="true">
             <div

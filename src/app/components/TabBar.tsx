@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react'
 import { IconDots, IconPlus, IconTarget, IconX } from '@tabler/icons-react'
 import { withShortcut } from '../lib/platform'
 import { draggedTabId, isTabDrag } from '../usePaneDragAndDrop'
@@ -38,6 +44,8 @@ const NAME_TOOLTIP_DELAY_MS = 350
 // translucent until it is used (see .app-tabbar in app.css).
 export function TabBar(props: {
   tabs: readonly TabBarTab[]
+  // The strip's scroll position, kept by the layout under each tab's pane id.
+  scrollMemory: Map<string, number>
   activeTabId: string
   focused: boolean
   // Shown on the front tab only while there is something to match against.
@@ -105,6 +113,17 @@ export function TabBar(props: {
   const tabs =
     props.tabs.length > 1 ? props.tabs : props.tabs.filter((tab) => !tab.empty)
 
+  // This pane's tabs were not rendered until it came to the front, so the
+  // list starts at zero. Restore the split's position before the paint, so
+  // that switching tabs does not move the strip under the pointer.
+  const hasTabs = tabs.length > 0
+  const { activeTabId, scrollMemory } = props
+  useLayoutEffect(() => {
+    if (hasTabs && listRef.current) {
+      listRef.current.scrollLeft = scrollMemory.get(activeTabId) ?? 0
+    }
+  }, [activeTabId, hasTabs, scrollMemory])
+
   // Keep the front tab in view when it changes or tabs come and go. Only the
   // list scrolls (scrollIntoView could also shift the clipped pane).
   useEffect(() => {
@@ -135,6 +154,11 @@ export function TabBar(props: {
         className="app-tabs"
         role="tablist"
         aria-label="Images in this split"
+        onScroll={(event) => {
+          for (const tab of props.tabs) {
+            props.scrollMemory.set(tab.paneId, event.currentTarget.scrollLeft)
+          }
+        }}
         // A mouse wheel scrolls vertically; turn that into sideways scrolling
         // (trackpads already send horizontal deltas).
         onWheel={(event) => {
