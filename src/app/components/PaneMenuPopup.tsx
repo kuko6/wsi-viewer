@@ -68,25 +68,6 @@ export function PaneMenuPopup(props: {
     })
   }, [props.point])
 
-  // A roll-down row (Segmentation's Show) makes the open menu taller. Keep
-  // its bottom on screen by moving it up, rather than placing it afresh,
-  // which could flip it to the other side of the pointer.
-  useEffect(() => {
-    const menu = menuRef.current
-    if (!menu) return
-    const observer = new ResizeObserver(() => {
-      setPosition((current) => {
-        const y = Math.max(
-          MENU_GUTTER,
-          Math.min(current.y, window.innerHeight - menu.offsetHeight - MENU_GUTTER),
-        )
-        return y === current.y ? current : { ...current, y }
-      })
-    })
-    observer.observe(menu)
-    return () => observer.disconnect()
-  }, [])
-
   useEffect(() => {
     const menu = menuRef.current
     const firstEnabled = menu?.querySelector<HTMLButtonElement>(
@@ -139,9 +120,11 @@ export function PaneMenuPopup(props: {
     ) {
       return
     }
+    // The menu's own rows only: an open submenu (PaneMenu's Segmentation)
+    // sits inside the menu but moves through its items itself.
     const items = Array.from(
       event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        'button:not(:disabled)',
+        '.app-pane-actions > button:not(:disabled)',
       ),
     )
     if (items.length === 0) return

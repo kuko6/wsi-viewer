@@ -155,7 +155,7 @@ export function AnnotationMeasurementDetails({
           title="Close (opens again for the next selection)"
           onClick={onClose}
         >
-          <IconX aria-hidden="true" size={14} stroke={1.6} />
+          <IconX aria-hidden="true" size={14} />
         </button>
       </header>
       <div className="app-corner-card-body app-measurements-body">

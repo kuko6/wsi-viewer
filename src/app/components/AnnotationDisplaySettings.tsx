@@ -82,7 +82,7 @@ function ColorSetting(props: {
           title="Custom color…"
           style={customColor ? { background: rgbToHex(value) } : undefined}
         >
-          {!customColor && <IconPlus aria-hidden="true" size={10} stroke={1.8} />}
+          {!customColor && <IconPlus aria-hidden="true" size={10} />}
           <input
             type="color"
             value={rgbToHex(value)}
@@ -209,7 +209,7 @@ export function AnnotationDisplaySettings(props: {
           title="Back to annotations (Escape)"
           onClick={onBack}
         >
-          <IconChevronLeft aria-hidden="true" size={12} stroke={1.7} />
+          <IconChevronLeft aria-hidden="true" size={12} />
           Annotations
         </button>
         <div className="top">
@@ -334,7 +334,7 @@ export function AnnotationDisplaySettings(props: {
             </div>
             {view.classes.length > CLASS_SEARCH_THRESHOLD && (
               <label className="app-search app-class-search">
-                <IconSearch aria-hidden="true" size={14} stroke={1.6} />
+                <IconSearch aria-hidden="true" size={14} />
                 <input
                   type="search"
                   placeholder="Find a class…"
@@ -409,9 +409,9 @@ export function AnnotationDisplaySettings(props: {
                           : actions.setClassVisible(group.key, entry.key, hidden)}
                     >
                       {hidden ? (
-                        <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
+                        <IconEyeOff aria-hidden="true" size={14} />
                       ) : (
-                        <IconEye aria-hidden="true" size={14} stroke={1.6} />
+                        <IconEye aria-hidden="true" size={14} />
                       )}
                     </button>
                   </li>
@@ -439,9 +439,9 @@ export function AnnotationDisplaySettings(props: {
       <footer className="app-tool-footer">
         <button type="button" onClick={() => setVisible(!visible)}>
           {visible ? (
-            <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
+            <IconEyeOff aria-hidden="true" size={14} />
           ) : (
-            <IconEye aria-hidden="true" size={14} stroke={1.6} />
+            <IconEye aria-hidden="true" size={14} />
           )}
           <span>{visible ? 'Hide group' : 'Show group'}</span>
         </button>
@@ -452,7 +452,7 @@ export function AnnotationDisplaySettings(props: {
           disabled={props.deleteDisabled}
           onClick={props.onDeleteGroup}
         >
-          <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+          <IconTrash aria-hidden="true" size={14} />
           <span>
             {model
               ? 'Clear nuclei…'

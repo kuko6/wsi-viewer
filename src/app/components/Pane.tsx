@@ -164,10 +164,10 @@ export function Pane(props: {
         : null,
     [legendAvailable, legendHidden, setLegendHidden],
   )
-  // The pane menus' Segmentation section: Show and Filled for every imported
-  // segmentation in this pane at once (usually there is one), as its display
-  // settings would set them. Show only lists imports with both cells and
-  // nuclei; the others have nothing to choose.
+  // The pane menus' Segmentation submenu: Show, Filled and Hide for every
+  // imported segmentation in this pane at once (usually there is one), as
+  // its display settings and eye would set them. Show only lists imports
+  // with both cells and nuclei; the others have nothing to choose.
   const annotationGroups = annotationDisplay.groups
   const segmentationOption = useMemo(() => {
     const imported = annotationGroups.filter((view) => view.group.kind === 'imported')
@@ -177,12 +177,16 @@ export function Pane(props: {
     return {
       show: paired.length === 0 ? undefined : shows.size === 1 ? [...shows][0] : null,
       filled: imported.every((view) => view.display.style === 'filled'),
+      hidden: imported.every((view) => view.display.hidden),
       onShowChange: (show: SegmentationMode) => {
         for (const view of paired) annotationDisplayActions.updateGroup(view.group.key, { show })
       },
       onFilledChange: (filled: boolean) => {
         const style = filled ? 'filled' : 'outline'
         for (const view of imported) annotationDisplayActions.updateGroup(view.group.key, { style })
+      },
+      onHiddenChange: (hidden: boolean) => {
+        for (const view of imported) annotationDisplayActions.setGroupVisible(view.group.key, !hidden)
       },
     }
   }, [annotationDisplayActions, annotationGroups])
@@ -637,7 +641,7 @@ export function Pane(props: {
             className="app-empty-state"
             onClick={() => fileInputRef.current?.click()}
           >
-            <IconFolderOpen aria-hidden="true" size={22} stroke={1.4} />
+            <IconFolderOpen aria-hidden="true" size={22} />
             <strong>Open a microscopy image</strong>
             <span>OME-TIFF, TIFF or a scanner slide. Drop files here or choose them.</span>
             <span className="app-button primary">Choose files…</span>

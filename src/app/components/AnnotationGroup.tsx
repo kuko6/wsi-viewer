@@ -123,9 +123,9 @@ export function AnnotationGroup(props: {
         onWheel={nameTooltip.hide}
       >
         {open ? (
-          <IconChevronDown aria-hidden="true" size={12} stroke={1.7} />
+          <IconChevronDown aria-hidden="true" size={12} />
         ) : (
-          <IconChevronRight aria-hidden="true" size={12} stroke={1.7} />
+          <IconChevronRight aria-hidden="true" size={12} />
         )}
         <span className="app-group-chips" aria-hidden="true">
           {'ring' in props.chips ? (
@@ -151,9 +151,9 @@ export function AnnotationGroup(props: {
           onClick={(event: MouseEvent) => onVisibleChange(!visible, event.altKey)}
         >
           {visible ? (
-            <IconEye aria-hidden="true" size={14} stroke={1.6} />
+            <IconEye aria-hidden="true" size={14} />
           ) : (
-            <IconEyeOff aria-hidden="true" size={14} stroke={1.6} />
+            <IconEyeOff aria-hidden="true" size={14} />
           )}
         </button>
         {onOpenSettings && (
@@ -164,7 +164,7 @@ export function AnnotationGroup(props: {
             title="Display settings"
             onClick={onOpenSettings}
           >
-            <IconAdjustmentsHorizontal aria-hidden="true" size={14} stroke={1.6} />
+            <IconAdjustmentsHorizontal aria-hidden="true" size={14} />
           </button>
         )}
       </span>

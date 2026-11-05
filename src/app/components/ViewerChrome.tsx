@@ -69,7 +69,7 @@ function splitVariables(rect: ScreenRect): CSSProperties {
 
 // icon-md glyphs, the same size as the annotation toolbar's.
 function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
-  return <Icon aria-hidden="true" size={16} stroke={1.6} />;
+  return <Icon aria-hidden="true" size={16} />;
 }
 
 export function ViewerChrome(props: {

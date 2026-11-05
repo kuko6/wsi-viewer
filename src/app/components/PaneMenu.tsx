@@ -1,10 +1,18 @@
-import { useState, type ComponentType } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import type { PaneActions, SegmentationMode } from '../../types'
 import type { DisplayTypeOption } from '../lib/displayTypeOptions'
 import type { DisplayType } from '../useChannels'
 import {
+  IconPolygon,
   IconCheck,
-  IconChevronDown,
   IconChevronRight,
   IconFileImport,
   IconFolderOpen,
@@ -22,12 +30,21 @@ import {
 
 type IconComponent = ComponentType<IconProps>
 
-// The Segmentation section's Show choices, in the settings' order.
+// The Segmentation submenu's Show choices, in the settings' order. The
+// submenu names what they refer to, so the last one is just "Both".
 const SEGMENTATION_SHOW_OPTIONS: readonly { value: SegmentationMode; label: string }[] = [
   { value: 'cell', label: 'Cells' },
   { value: 'nucleus', label: 'Nuclei' },
-  { value: 'both', label: 'Cells and nuclei' },
+  { value: 'both', label: 'Both' },
 ]
+
+// How long the submenu stays open once the pointer leaves its row or the
+// submenu, so a diagonal path toward it over the rows below does not close it.
+const SUBMENU_CLOSE_DELAY_MS = 300
+// The submenu overlaps the menu's edge by this much, as native submenus do.
+const SUBMENU_OVERLAP = 4
+// The least room kept to the window's edges (PaneMenuPopup's MENU_GUTTER).
+const SUBMENU_GUTTER = 8
 
 // Keeps unchecked radio rows aligned with the checked one.
 function IconBlank(props: IconProps) {
@@ -43,12 +60,6 @@ function PaneMenuItem(props: {
   active?: boolean
   checked?: boolean
   radio?: boolean
-  // Muted text at the row's end: a roll-down row's current choice.
-  detail?: string
-  // Set on a row that rolls its choices down beneath it instead of acting.
-  expanded?: boolean
-  // One of those choices, indented under the row's label.
-  nested?: boolean
   title?: string
   onClick: () => void
 }) {
@@ -60,7 +71,6 @@ function PaneMenuItem(props: {
         'app-pane-action',
         props.destructive ? 'destructive' : '',
         props.active ? 'active' : '',
-        props.nested ? 'nested' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -80,15 +90,231 @@ function PaneMenuItem(props: {
       aria-pressed={
         !props.contextMenu && checkable ? props.checked : undefined
       }
-      aria-expanded={props.expanded}
       tabIndex={props.contextMenu ? -1 : undefined}
       title={props.title}
       onClick={props.onClick}
     >
-      <props.icon aria-hidden="true" size={14} stroke={1.6} />
+      <props.icon aria-hidden="true" size={14} />
       <span className="name">{props.label}</span>
-      {props.detail && <span className="detail">{props.detail}</span>}
     </button>
+  )
+}
+
+type SegmentationOption = {
+  show?: SegmentationMode | null
+  filled: boolean
+  hidden: boolean
+  onShowChange: (show: SegmentationMode) => void
+  onFilledChange: (filled: boolean) => void
+  onHiddenChange: (hidden: boolean) => void
+}
+
+// The context menu's Segmentation row and the submenu it opens beside the
+// menu, as a native submenu works: it opens on hover, click or Right arrow,
+// focuses its first item from the keyboard, and closes on Left arrow or
+// Escape (back to the row), when focus moves to another row, or shortly
+// after the pointer leaves it. The submenu is fixed rather than absolute so
+// the menu's scrolling list does not clip it, and it stays inside the menu's
+// element, so PaneMenuPopup treats clicks in it as clicks in the menu.
+function SegmentationSubmenu(props: {
+  segmentation: SegmentationOption
+  runAction: (action: () => void) => void
+}) {
+  const { segmentation, runAction } = props
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const closeTimerRef = useRef<number | null>(null)
+  // Set when the keyboard opened the submenu: focus its first item once placed.
+  const focusFirstRef = useRef(false)
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
+
+  const cancelClose = () => {
+    if (closeTimerRef.current === null) return
+    window.clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = null
+  }
+  const close = (focusTrigger: boolean) => {
+    cancelClose()
+    // Closing with focus inside would drop it on the body, where the menu's
+    // keys no longer reach; hand it back to the row instead.
+    if (focusTrigger || submenuRef.current?.contains(document.activeElement)) {
+      triggerRef.current?.focus()
+    }
+    setOpen(false)
+  }
+  const scheduleClose = () => {
+    cancelClose()
+    closeTimerRef.current = window.setTimeout(() => close(false), SUBMENU_CLOSE_DELAY_MS)
+  }
+  const openSubmenu = (focusFirst: boolean) => {
+    cancelClose()
+    focusFirstRef.current = focusFirst
+    if (open) {
+      if (focusFirst) submenuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+      return
+    }
+    setPosition(null)
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    const timer = closeTimerRef
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current)
+    }
+  }, [])
+
+  // Right of the menu, or left of it without room there, with the first item
+  // level with the row. Runs before paint, so the submenu never shows unplaced.
+  useLayoutEffect(() => {
+    if (!open || position) return
+    const trigger = triggerRef.current
+    const submenu = submenuRef.current
+    if (!trigger || !submenu) return
+    const row = trigger.getBoundingClientRect()
+    const menu = (trigger.closest('[role="menu"]') ?? trigger).getBoundingClientRect()
+    const box = submenu.getBoundingClientRect()
+    const firstItemOffset =
+      (submenu.firstElementChild?.getBoundingClientRect().top ?? box.top) - box.top
+    const rightSide = menu.right - SUBMENU_OVERLAP
+    const left = rightSide + box.width + SUBMENU_GUTTER <= window.innerWidth
+      ? rightSide
+      : Math.max(SUBMENU_GUTTER, menu.left + SUBMENU_OVERLAP - box.width)
+    const top = Math.max(
+      SUBMENU_GUTTER,
+      Math.min(row.top - firstItemOffset, window.innerHeight - box.height - SUBMENU_GUTTER),
+    )
+    setPosition({ left, top })
+  }, [open, position])
+
+  useEffect(() => {
+    if (!open || !position || !focusFirstRef.current) return
+    focusFirstRef.current = false
+    submenuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+  }, [open, position])
+
+  // Focus leaving both the row and the submenu (Up or Down arrow to another
+  // row) closes it.
+  const onBlur = (event: ReactFocusEvent) => {
+    const next = event.relatedTarget
+    if (
+      next instanceof Node &&
+      (triggerRef.current?.contains(next) || submenuRef.current?.contains(next))
+    ) {
+      return
+    }
+    if (open) close(false)
+  }
+
+  const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'ArrowRight') return
+    event.preventDefault()
+    event.stopPropagation()
+    openSubmenu(true)
+  }
+
+  // Up, Down, Home and End move within the submenu; the menu's own handler
+  // must not see them, or they would move through the whole menu.
+  const onSubmenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    )
+    if (items.length === 0) return
+    const current = items.indexOf(document.activeElement as HTMLButtonElement)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : event.key === 'ArrowDown'
+            ? (current + 1) % items.length
+            : (current - 1 + items.length) % items.length
+    items[next]?.focus()
+  }
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`app-pane-action${open ? ' is-open' : ''}`}
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? 'app-pane-segmentation-menu' : undefined}
+        tabIndex={-1}
+        // Only ever opens: hovering has usually opened the submenu already,
+        // so a toggle here would close it under the click that reached for it.
+        // A click from the keyboard (Enter, Space) has no pointer detail and
+        // moves focus into the submenu.
+        onClick={(event) => openSubmenu(event.detail === 0)}
+        onKeyDown={onTriggerKeyDown}
+        onBlur={onBlur}
+        onPointerEnter={() => openSubmenu(false)}
+        onPointerLeave={scheduleClose}
+      >
+        <IconPolygon aria-hidden="true" size={14} />
+        <span className="name">Segmentation</span>
+        {segmentation.hidden && <span className="detail">Hidden</span>}
+        <IconChevronRight aria-hidden="true" size={14} className="chevron" />
+      </button>
+      {open && (
+        <div
+          ref={submenuRef}
+          id="app-pane-segmentation-menu"
+          className="app-pane-submenu"
+          role="menu"
+          aria-label="Segmentation"
+          style={position ?? { visibility: 'hidden' }}
+          onKeyDown={onSubmenuKeyDown}
+          onBlur={onBlur}
+          onPointerEnter={cancelClose}
+          onPointerLeave={scheduleClose}
+        >
+          {segmentation.show !== undefined && (
+            <>
+              {SEGMENTATION_SHOW_OPTIONS.map((option) => (
+                <PaneMenuItem
+                  key={option.value}
+                  contextMenu
+                  icon={option.value === segmentation.show ? IconCheck : IconBlank}
+                  label={option.label}
+                  radio
+                  active={option.value === segmentation.show}
+                  checked={option.value === segmentation.show}
+                  onClick={() => runAction(() => segmentation.onShowChange(option.value))}
+                />
+              ))}
+              <div className="app-menu-sep" role="separator" />
+            </>
+          )}
+          <PaneMenuItem
+            contextMenu
+            icon={segmentation.filled ? IconCheck : IconBlank}
+            label="Filled"
+            checked={segmentation.filled}
+            onClick={() => runAction(() => segmentation.onFilledChange(!segmentation.filled))}
+          />
+          <PaneMenuItem
+            contextMenu
+            icon={segmentation.hidden ? IconCheck : IconBlank}
+            label="Hide"
+            checked={segmentation.hidden}
+            onClick={() => runAction(() => segmentation.onHiddenChange(!segmentation.hidden))}
+          />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -106,14 +332,10 @@ export function PaneMenu(props: {
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
   // The pane's imported segmentation, as its display settings have it: which
-  // outlines show and whether they are filled. `show` is null while several
-  // imports differ, and absent when none has both cells and nuclei.
-  segmentation?: {
-    show?: SegmentationMode | null
-    filled: boolean
-    onShowChange: (show: SegmentationMode) => void
-    onFilledChange: (filled: boolean) => void
-  } | null
+  // outlines show, whether they are filled, and whether they are hidden.
+  // `show` is null while several imports differ, and absent when none has
+  // both cells and nuclei. Only the context variant shows it, as a submenu.
+  segmentation?: SegmentationOption | null
   // GeoJSON annotations or a segmentation for this split's image; the
   // annotation list's Import does the same.
   importAnnotations?: { disabled: boolean; onImport: () => void } | null
@@ -128,10 +350,7 @@ export function PaneMenu(props: {
 }) {
   const contextMenu = props.variant === 'context'
   const classLegend = props.classLegend
-  const segmentation = props.segmentation
-  // Segmentation's Show rolls its three choices down on demand, so it takes
-  // one row of the menu until it is needed.
-  const [showChoicesOpen, setShowChoicesOpen] = useState(false)
+  const segmentation = contextMenu ? props.segmentation : null
   const displayType = props.displayType
   const importAnnotations = props.importAnnotations
   const runAction = (action: () => void) => {
@@ -232,46 +451,7 @@ export function PaneMenu(props: {
         <div className="app-menu-sep" role="separator" />
       )}
       {segmentation && (
-        <>
-          {segmentation.show !== undefined && (
-            <PaneMenuItem
-              contextMenu={contextMenu}
-              icon={showChoicesOpen ? IconChevronDown : IconChevronRight}
-              label="Show"
-              detail={SEGMENTATION_SHOW_OPTIONS.find(
-                (option) => option.value === segmentation.show,
-              )?.label ?? 'Mixed'}
-              expanded={showChoicesOpen}
-              onClick={() => setShowChoicesOpen((open) => !open)}
-            />
-          )}
-          {segmentation.show !== undefined && showChoicesOpen &&
-            SEGMENTATION_SHOW_OPTIONS.map((option) => (
-              <PaneMenuItem
-                key={option.value}
-                contextMenu={contextMenu}
-                icon={option.value === segmentation.show ? IconCheck : IconBlank}
-                label={option.label}
-                radio
-                nested
-                active={option.value === segmentation.show}
-                checked={option.value === segmentation.show}
-                onClick={() =>
-                  runAction(() => segmentation.onShowChange(option.value))
-                }
-              />
-            ))}
-          <PaneMenuItem
-            contextMenu={contextMenu}
-            icon={segmentation.filled ? IconCheck : IconBlank}
-            label="Filled"
-            active={segmentation.filled}
-            checked={segmentation.filled}
-            onClick={() =>
-              runAction(() => segmentation.onFilledChange(!segmentation.filled))
-            }
-          />
-        </>
+        <SegmentationSubmenu segmentation={segmentation} runAction={runAction} />
       )}
       {classLegend && (
         <>

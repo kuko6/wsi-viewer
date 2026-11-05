@@ -229,7 +229,7 @@ export function WholeSlideAnnotationCollection(props: {
                 props.wholeSlideNucleusCount,
               )}
           >
-            <IconTrash aria-hidden="true" size={14} stroke={1.6} />
+            <IconTrash aria-hidden="true" size={14} />
           </button>
         }
       />
@@ -259,7 +259,7 @@ export function WholeSlideAnnotationCollection(props: {
               title="Stop after the current field and keep the nuclei found so far"
               onClick={props.wholeSlideSegmentation.cancel}
             >
-              <IconPlayerStop aria-hidden="true" size={12} stroke={1.7} />
+              <IconPlayerStop aria-hidden="true" size={12} />
               <span>Stop</span>
             </button>
           </div>
@@ -287,7 +287,7 @@ export function WholeSlideAnnotationCollection(props: {
           disabled={props.controlsDisabled}
           onClick={props.onRunAgain}
         >
-          <IconRefresh aria-hidden="true" size={12} stroke={1.7} />
+          <IconRefresh aria-hidden="true" size={12} />
           <span>Run again…</span>
         </button>
       )}

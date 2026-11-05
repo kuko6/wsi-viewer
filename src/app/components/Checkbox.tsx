@@ -22,7 +22,7 @@ export function Checkbox(props: {
         onChange={props.onChange}
         onClick={props.onClick}
       />
-      <IconCheck aria-hidden="true" size={10} stroke={3} />
+      <IconCheck aria-hidden="true" size={10} />
     </span>
   )
 }
