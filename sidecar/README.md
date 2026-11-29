@@ -80,11 +80,10 @@ The default model is the microscopy-tuned micro-sam `vit_t_lm` checkpoint,
 loaded through MobileSAM. Its matching decoder drives micro-sam's automatic
 instance segmentation (AIS) label pipeline for nucleus boxes. AIS derives one
 compact instance-label image from the decoder maps instead of retaining a
-full-size SAM mask for every candidate nucleus. Encoder-only imported
-checkpoints fall back to micro-sam's Automatic Mask Generator (AMG). Imported
+full-size SAM mask for every candidate nucleus. Encoder-only
+checkpoints fall back to micro-sam's Automatic Mask Generator (AMG).
 MobileSAM/micro-sam ViT-T and SAM/micro-sam ViT-B, ViT-L, and ViT-H checkpoints
-are supported; the sidecar inspects imported files before Electron adds them
-to the model library. SAM 2, Cellpose, and checkpoints requiring custom Python
+are supported. SAM 2, Cellpose, and checkpoints requiring custom Python
 code are not supported.
 
 Model weights are intentionally not packaged. On first use, Electron asks for
@@ -93,10 +92,13 @@ pinned XXH128 checksum, and stores it plus a SHA-256 manifest under the app's
 user-data directory. Microscopy presets download and verify both the encoder
 and matching decoder.
 
-User-imported checkpoints are copied into `userData/models/custom`, hashed, and
-selected from the Smart Segment controls; the original path is not retained.
-Imported files must load through PyTorch's `weights_only=True` path. The legacy
-pickle fallback is restricted to the checksum-pinned built-in model.
+The app currently has no way to add or remove custom checkpoints. Entries
+already listed in `userData/models/custom-models.json`, with their files in
+`userData/models/custom`, still work: each file is checked against its stored
+SHA-256 on first use after launch. The worker keeps `--inspect-model` for
+identifying a checkpoint's architecture. Custom files must load through
+PyTorch's `weights_only=True` path. The legacy pickle fallback is restricted to
+the checksum-pinned built-in model.
 
 The worker keeps one model loaded and is restarted when model selection
 changes. On Apple Silicon it resets the predictor and releases the MPS cache

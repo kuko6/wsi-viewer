@@ -1,14 +1,56 @@
-# wsi-viewer
+# WSI Viewer
 
-Electron + React + Vite app for rendering whole-slide microscopy images from **local disk**.
+A desktop app for viewing and annotating large microscopy images, in brightfield (RGB) or multichannel fluorescence.
+It opens images straight from **local disk**, so there is no server, upload, or
+import step. Tiled formats load only the parts in view.
+
+Built with Electron, React, and [Viv](https://github.com/hms-dbmi/viv).
+
+## What it does
+
+### View and compare
+
+- Open images from the File menu or drop them on the window.
+- Show up to 4 images side by side in resizable splits, with tabs in each
+  split (up to 64 open images).
+- Mirror an image into a second pane to see it with different settings.
+- Match the position and zoom of several panes, or keep their movement
+  synchronized.
+
+### Adjust channels
+
+- Show up to 10 channels at once, each with its own color and limits.
+- Set contrast automatically, or by hand on a histogram.
+  display, never the file or the values used for measurements.
+
+### Annotate and measure
+
+- Draw freehand outlines, polygons, rectangles, and ellipses, then move them
+  or edit their points, with undo and redo.
+- Select an annotation to see its area, perimeter, and the minimum, maximum,
+  mean, and median of each visible channel.
+- Import and export QuPath-style GeoJSON.
+
+### Segment
+
+- **Smart Click:** click a nucleus or a clump/organoid to outline it, or drag a
+  box to outline every nucleus inside.
+- **Whole image:** find the nuclei across the entire slide.
+- Import cell and nucleus segmentations from GeoJSON, then add cell classes
+  from a CSV, TSV, or JSON file (a cell ID, a class, and optionally a color).
+- Color cells by class, and hide or highlight classes from a legend.
+
+Smart Click and whole image segmentation run on your computer and currently
+need a Mac with Apple Silicon. The model is not bundled: the app asks before
+downloading it on first use.
 
 ## Supported image formats
 
 | Format | Extensions | Notes |
 | --- | --- | --- |
-| OME-TIFF | `.ome.tif`, `.ome.tiff` | Multichannel and pyramidal images |
-| TIFF | `.tif`, `.tiff` | Plain, tiled, and pyramidal TIFF |
-| OME-Zarr | `.ome.zarr`, `.zarr` | Open the local dataset directory |
+| OME-TIFF | `.ome.tif`, `.ome.tiff` | Multichannel and pyramidal; only the first image in the file is opened |
+| TIFF | `.tif`, `.tiff` | Without OME metadata: first image and first channel only, no pyramid |
+| OME-Zarr | `.ome.zarr`, `.zarr` | Use File > Open OME-Zarr Dataset…; the folder must be a multiscale image at its top level |
 | PNG | `.png` | Non-pyramidal RGB, up to 4096 x 4096 |
 | JPEG | `.jpg`, `.jpeg` | Non-pyramidal RGB, up to 4096 x 4096 |
 | Aperio | `.svs` | Read through OpenSlide |
@@ -16,19 +58,49 @@ Electron + React + Vite app for rendering whole-slide microscopy images from **l
 | Hamamatsu | `.ndpi`, `.vms`, `.vmu` | Read through OpenSlide |
 | 3DHISTECH MIRAX | `.mrxs` | Read through OpenSlide |
 | Ventana | `.bif` | Read through OpenSlide |
-| Zeiss | `.czi` | Read through OpenSlide |
+| Zeiss | `.czi` | Read through OpenSlide; uncompressed or Zstandard only, no JPEG XR |
 | Sakura | `.svslide` | Read through OpenSlide |
-| DICOM WSI | `.dcm` | Read through OpenSlide |
+| DICOM WSI | `.dcm` | Read through OpenSlide; whole-slide DICOM only |
 | ARGOS | `.avs` | Read through OpenSlide |
 
-OpenSlide formats are exposed as an RGB pyramid; vendor-specific
-multidimensional channels are not preserved. Multi-file formats such as MRXS,
+Formats read through OpenSlide need its Python worker (see
+[Development](#development)). Support follows the bundled OpenSlide 4.0.1 and
+has not been tested with sample files of every format. They are exposed as an
+RGB pyramid; vendor-specific multidimensional channels are not preserved, so
+fluorescence slides may not open or display correctly. Multi-file formats such as MRXS,
 VMS, VMU, and DICOM require their companion files to remain next to the
 selected index file.
 
-## Run
+## Development
+
+### Requirements
+
+- Node.js 22.12 or newer.
+- For segmentation and OpenSlide formats: a Mac with Apple Silicon and
+  [uv](https://docs.astral.sh/uv/), which provides the pinned Python 3.11.9.
+  Without uv, set `PYTHON_BIN` to a matching interpreter.
+
+### Run
 
 ```bash
 npm install
+npm run build:sidecar
 npm run dev
 ```
+
+`npm run build:sidecar` builds the Python workers into `sidecar/dist/`. Run it
+once, and again after changing anything in `sidecar/`. You can skip it if you
+only need TIFF, OME-Zarr, PNG, and JPEG images without segmentation.
+
+If Electron does not start after a fresh install, its binary download may have
+been blocked. Run `node node_modules/electron/install.js` and try again.
+
+Packaging is set up for macOS on Apple Silicon. Builds are not signed with a
+Developer ID or notarized, so they are for local use only.
+
+### Further reading
+
+- [sidecar/README.md](sidecar/README.md): building and running the Python
+  workers.
+- [docs/cross-platform-deployment.md](docs/cross-platform-deployment.md): what
+  Windows and Linux support would take.

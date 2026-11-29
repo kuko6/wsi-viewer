@@ -656,7 +656,7 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
   typed linting has no TS7 support yet (no stable compiler API); it would break
   the lint gate.
 - `electron-builder.json5` now carries the real `appId`
-  (`com.jakub.wsi-viewer`) and `productName` (WSI Viewer). Its `files` config
+  (`com.japo.wsi-viewer`) and `productName` (WSI Viewer). Its `files` config
   **excludes `node_modules` entirely** — Rolldown inlines all dependencies into
   `dist/` + `dist-electron/`; shipping node_modules was ~36k files of dead
   weight. Revisit only for native modules that can't be bundled.
