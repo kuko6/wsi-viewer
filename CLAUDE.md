@@ -146,7 +146,8 @@ Native dialogs are registered directly in main. Drag-dropped files cross a
 dedicated preload API that calls `webUtils.getPathForFile(file)`; synthetic
 renderer-created `File` objects have no path and cannot register arbitrary
 filesystem locations. Registrations are tied to the originating renderer and
-released with the image loader (or immediately after GeoJSON parsing). Keep
+released with the image loader. GeoJSON and cell class files are read as
+ordinary `File`s and never registered. Keep
 raw paths out of protocol URLs and generic renderer IPC.
 
 ## Renderer architecture
@@ -552,6 +553,24 @@ Which cell rows are expanded is pane state with the open groups
 (`cellRowOpenKey` in `groupOpen`); a nucleus selected on the slide expands
 its cell's row. This applies while the group shows both; showing only cells
 or only nuclei lists those, unnested.
+
+#### Cell class files (`lib/cellClasses.ts`, `app/lib/importedCellClasses.ts`)
+
+Classes usually come after segmentation, so they can arrive in their own
+small file instead of a reclassified GeoJSON: a CSV/TSV (`cell_id,class`,
+optional color column; header names are guessed, no header means ID then
+class) or a JSON map/array. Import… and a drop accept them next to GeoJSON
+(a drop imports GeoJSON first); an imported group's display settings have
+Import classes…, which targets that group, while Import… picks the group
+whose cells the file names most. IDs match the source feature id
+leniently (`cell15250` = `15250` = `15250.0`), or the 1-based position
+("Cell N") when the GeoJSON had no ids. A match writes the normal
+`classification: { name, color }` into the cell's and nucleus's
+`sourceProperties` (`setClassifications`, one undo step), so class display,
+the legend and the QuPath-style export need nothing else. Classes are keyed
+by color, so distinct names always get distinct colors: the file's, else the
+color a class of that name already has, else a palette pick. The importing
+split switches that group to Color by Class with every class shown.
 
 ### Memory/lifecycle management (`lib/imageLifecycle.ts`)
 

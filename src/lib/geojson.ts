@@ -5,44 +5,18 @@ import type {
   SegmentationFeature,
   SegmentationProperties,
 } from '../types'
-import {
-  releaseLocalResource,
-  type LocalFileRegistration,
-} from './localResources'
 
 export function isGeoJsonFile(file: File) {
   const name = file.name.toLowerCase()
   return name.endsWith('.geojson') || name.endsWith('.json')
 }
 
-function isFeatureCollection(
+export function isFeatureCollection(
   value: unknown,
 ): value is FeatureCollection<Geometry, SegmentationProperties> {
   if (!value || typeof value !== 'object') return false
   const candidate = value as { type?: unknown; features?: unknown }
   return candidate.type === 'FeatureCollection' && Array.isArray(candidate.features)
-}
-
-// GeoJSON is small enough to read in one pass, so a native file capability can
-// be released immediately after parsing rather than living with image loaders.
-export type GeoJsonSource = File | LocalFileRegistration
-
-export async function readGeoJsonFeatureCollection(
-  source: GeoJsonSource,
-): Promise<{ data: FeatureCollection<Geometry, SegmentationProperties>; fileName: string }> {
-  try {
-    const text =
-      source instanceof File
-        ? await source.text()
-        : await (await fetch(source.url)).text()
-    const parsed = JSON.parse(text) as unknown
-    if (!isFeatureCollection(parsed)) {
-      throw new Error('GeoJSON must be a FeatureCollection')
-    }
-    return { data: parsed, fileName: source.name }
-  } finally {
-    if (!(source instanceof File)) releaseLocalResource(source.id)
-  }
 }
 
 export function partitionGeoJsonFeatures(

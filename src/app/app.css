@@ -1357,6 +1357,39 @@ html.app-pane-dragging .app-floating-chrome * {
   gap: var(--space-12);
 }
 
+/* Annotations' Import… and Export… buttons: side by side they squeeze the
+   title, so they stack in a column right of the title, file name and count,
+   about as tall as those three lines. `.top` dissolves so its title and
+   buttons become cells of the header's grid. */
+.app-tool-heading.stacked-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-12);
+}
+
+.app-tool-heading.stacked-actions > .top {
+  display: contents;
+}
+
+.app-tool-heading.stacked-actions > :not(.top),
+.app-tool-heading.stacked-actions h2 {
+  grid-column: 1;
+}
+
+.app-tool-heading.stacked-actions .links {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  flex-direction: column;
+  align-items: stretch;
+  align-self: start;
+  gap: var(--space-4);
+}
+
+/* Equal widths, icons in one column. */
+.app-tool-heading.stacked-actions .links > .app-button {
+  justify-content: flex-start;
+}
+
 /* The full file name, wrapped rather than cut. */
 .app-tool-heading .file {
   margin: var(--space-6) 0 0;
@@ -2395,6 +2428,22 @@ html.app-pane-dragging .app-floating-chrome * {
     calc(var(--setting-label-width) + var(--space-12));
   color: var(--text-muted);
   font: var(--type-caption);
+}
+
+/* Import classes…: a button sized to its label in the control column, not
+   stretched across the cell. */
+.app-setting > .app-button {
+  justify-self: start;
+}
+
+/* An import's outcome under its row: aligned with the settings, which
+   already pad the section. */
+.app-settings > .app-inline-notice {
+  padding: 0;
+}
+
+.app-settings > .app-inline-error {
+  border-radius: var(--radius-md);
 }
 
 /* A narrow window squeezes the inspector: labels go above their controls. */

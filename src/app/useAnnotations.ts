@@ -21,6 +21,8 @@ import {
   preparePolygonPoints,
 } from './lib/annotationGeometry'
 import { prepareFreehandPoints } from './lib/freehandAnnotation'
+import type { CellClassMapping } from '../lib/cellClasses'
+import { assignCellClasses, type CellClassAssignment } from './lib/importedCellClasses'
 import {
   annotationExportFeatures,
   importedSegmentationItems,
@@ -449,6 +451,22 @@ export function useAnnotations(session: ImageSession | null) {
     [documentStore, session],
   )
 
+  // Reads the document at call time, not the rendered snapshot: a file
+  // finishes loading asynchronously, after other edits may have landed.
+  const importCellClasses = useCallback(
+    (mapping: CellClassMapping, groupKey: string | null): CellClassAssignment | null => {
+      if (!session) return null
+      const assignment = assignCellClasses(
+        documentStore.getSnapshot().annotations,
+        mapping,
+        groupKey,
+      )
+      if (assignment) documentStore.setClassifications(assignment.updates)
+      return assignment
+    },
+    [documentStore, session],
+  )
+
   return {
     tool,
     setTool,
@@ -475,5 +493,6 @@ export function useAnnotations(session: ImageSession | null) {
     exportAnnotations,
     importAnnotations,
     importSegmentation,
+    importCellClasses,
   }
 }

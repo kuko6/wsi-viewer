@@ -60,6 +60,11 @@ export type AnnotationDocumentStore = {
   deleteAllAnnotations: () => void
   discardAnnotationsByCollection: (collectionId: string) => void
   renameAnnotation: (id: string, name: string) => void
+  // Sets `sourceProperties.classification` on many annotations as one undo
+  // step (cell class mapping files). Returns how many changed.
+  setClassifications: (
+    updates: ReadonlyMap<string, { name: string; color: number[] }>,
+  ) => number
   setAnnotationColor: (
     id: string,
     color: [number, number, number],
@@ -308,6 +313,33 @@ function createAnnotationDocumentStore(): AnnotationDocumentStore {
         mapAnnotation(id, (candidate) => ({ ...candidate, name: trimmed })),
         beginCommittedChange(),
       )
+    },
+
+    setClassifications: (updates) => {
+      if (updates.size === 0) return 0
+      let changed = 0
+      const annotations = state.annotations.map((annotation) => {
+        const classification = updates.get(annotation.id)
+        if (!classification) return annotation
+        const current = annotation.sourceProperties?.classification
+        if (
+          current?.name === classification.name &&
+          Array.isArray(current.color) &&
+          current.color.length === classification.color.length &&
+          current.color.every((value, index) => value === classification.color[index])
+        ) {
+          return annotation
+        }
+        changed += 1
+        // A new properties object: class keys and display features are
+        // cached per properties object (model/annotationDisplay.ts).
+        return {
+          ...annotation,
+          sourceProperties: { ...annotation.sourceProperties, classification },
+        }
+      })
+      if (changed > 0) commitState(annotations, beginCommittedChange())
+      return changed
     },
 
     setAnnotationColor: (id, color) => {

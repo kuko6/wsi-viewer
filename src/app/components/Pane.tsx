@@ -1,8 +1,7 @@
-import { useAnnotationImport } from '../useAnnotationImport'
+import { isAnnotationDataFile, useAnnotationImport } from '../useAnnotationImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconFolderOpen } from '@tabler/icons-react'
 import type { ImageSource } from '../../lib/loaders'
-import { isGeoJsonFile } from '../../lib/geojson'
 import {
   WHOLE_SLIDE_NUCLEI_COLLECTION_ID,
   type PaneDropZone,
@@ -27,7 +26,7 @@ import { ClassLegend } from './ClassLegend'
 import { AnnotationMeasurementDetails } from './AnnotationMeasurementDetails'
 import { TabBar, type TabBarTab } from './TabBar'
 import { displayTypeOptions } from '../lib/displayTypeOptions'
-import { IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
+import { ANNOTATION_FILE_ACCEPT, IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
 import type { ScreenRect } from '../model/screenRect'
 import {
   ViewerChrome,
@@ -119,15 +118,10 @@ export function Pane(props: {
     exportAnnotations,
     importAnnotations,
     importSegmentation,
+    importCellClasses,
     discardWholeSlideNuclei,
   } = useAnnotations(pane.session)
   const wholeSlideSegmentation = useWholeSlideSegmentation(pane.session)
-  const { annotationsImporting, annotationImportError, annotationImportNotice, importAnnotationDocument, importDroppedFiles } =
-    useAnnotationImport(
-      pane.session,
-      { importAnnotations, importSegmentation, discardWholeSlideNuclei },
-      wholeSlideSegmentation.importAnnotations,
-    )
   const materializedWholeSlideNuclei = useMemo(
     () =>
       annotations.filter(
@@ -154,6 +148,26 @@ export function Pane(props: {
     setLegendHidden,
     viewerAnnotations,
   } = annotationDisplay
+  const {
+    annotationsImporting,
+    annotationImportError,
+    annotationImportNotice,
+    importAnnotationDocument,
+    importCellClassFile,
+    importDroppedFiles,
+  } = useAnnotationImport(
+    pane.session,
+    { importAnnotations, importSegmentation, importCellClasses, discardWholeSlideNuclei },
+    wholeSlideSegmentation.importAnnotations,
+    // Show what a class file did: this split colors the group by class, with
+    // every class visible (hidden classes are keyed by color, and new classes
+    // may reuse an old color).
+    (groupKey) => annotationDisplayActions.updateGroup(groupKey, {
+      colorBy: 'class',
+      hidden: false,
+      hiddenClasses: new Set(),
+    }),
+  )
   const classLegendOption = useMemo(
     () =>
       legendAvailable
@@ -382,8 +396,8 @@ export function Pane(props: {
   const dropFiles = (files: FileList) => {
     const dropped = Array.from(files)
     if (dropped.length === 0) return
-    const geoJsonFiles = dropped.filter(isGeoJsonFile)
-    if (pane.session && !pane.loading && !pane.closing && geoJsonFiles.length > 0) {
+    const annotationFiles = dropped.filter(isAnnotationDataFile)
+    if (pane.session && !pane.loading && !pane.closing && annotationFiles.length > 0) {
       onOpenToolChange('annotations')
       onAnnotationListOpenChange(true)
       void importDroppedFiles(dropped)
@@ -611,7 +625,7 @@ export function Pane(props: {
           ref={geoJsonInputRef}
           className="app-file-input"
           type="file"
-          accept=".geojson,.json,application/geo+json,application/json"
+          accept={ANNOTATION_FILE_ACCEPT}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0]
             event.currentTarget.value = ''
@@ -773,6 +787,7 @@ export function Pane(props: {
           annotationImportError={annotationImportError}
           annotationImportNotice={annotationImportNotice}
           onImportAnnotations={(file) => void importAnnotationDocument(file)}
+          onImportCellClasses={(file, groupKey) => void importCellClassFile(file, groupKey)}
           isAnchor={props.isAnchor}
           canLink={props.canLink}
           synchronized={props.synchronized}

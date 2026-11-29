@@ -3,13 +3,21 @@ import { VirtualAnnotationList } from "./VirtualAnnotationList";
 import { WholeSlideAnnotationCollection } from "./WholeSlideAnnotationCollection";
 import { confirmClearWholeSlideNuclei } from "../lib/confirmClearWholeSlideNuclei";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconFold, IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
+import {
+  IconFileExport,
+  IconFileImport,
+  IconFold,
+  IconSearch,
+  IconSparkles,
+  IconTrash,
+} from "@tabler/icons-react";
 import {
   annotationNameMatches,
   annotationSearchNeedle,
   wholeSlideNucleiMatch,
 } from "../lib/annotationSearch";
 import { AnnotationDisplaySettings } from "./AnnotationDisplaySettings";
+import { ANNOTATION_FILE_ACCEPT } from "../lib/imageFileAccept";
 import { AnnotationGroup, type AnnotationGroupChips } from "./AnnotationGroup";
 import { SelectField } from "./SelectField";
 import { getUniqueSegmentationColor } from "../../lib/geojson";
@@ -199,6 +207,7 @@ export function AnnotationListPanel(props: {
   onRenameAnnotation: (id: string, name: string) => void;
   onExport: () => void;
   onImport: (file: File) => void;
+  onImportCellClasses: (file: File, groupKey: string) => void;
 }) {
   const importInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -576,6 +585,11 @@ export function AnnotationListPanel(props: {
           // Clearing the whole image nuclei cannot be undone.
           deleteDisabled={settingsView.group.kind === "model" &&
             props.wholeSlideSegmentation.running}
+          importing={props.importing}
+          importError={props.importError}
+          importNotice={props.importNotice}
+          onImportClasses={(file) =>
+            props.onImportCellClasses(file, settingsView.group.key)}
           onDeleteGroup={() => {
             const deleted = settingsView.group.kind === "model"
               ? confirmClearWholeSlideNuclei(
@@ -605,16 +619,16 @@ export function AnnotationListPanel(props: {
 
   return (
     <aside ref={panelRef} className="app-tool-panel app-annotation-panel">
-      <header className="app-tool-heading">
+      <header className="app-tool-heading stacked-actions">
         <div className="top">
           <h2 id="app-annotation-list-tools-title">Annotations</h2>
           <span className="links">
             <input
               ref={importInputRef}
               type="file"
-              accept=".geojson,.json,application/geo+json,application/json"
+              accept={ANNOTATION_FILE_ACCEPT}
               className="app-file-input"
-              aria-label="Choose GeoJSON"
+              aria-label="Choose GeoJSON or class file"
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 if (file) props.onImport(file);
@@ -623,18 +637,17 @@ export function AnnotationListPanel(props: {
             />
             <button
               type="button"
-              className="app-link"
-              aria-label="Import GeoJSON"
-              title="Import annotations or a segmentation from GeoJSON"
+              className="app-button compact"
+              title="Import annotations or a segmentation from GeoJSON, or cell classes from CSV"
               disabled={importDisabled}
               onClick={() => importInputRef.current?.click()}
             >
+              <IconFileImport aria-hidden="true" size={14} />
               {props.importing ? "Importing…" : "Import…"}
             </button>
             <button
               type="button"
-              className="app-link"
-              aria-label="Export GeoJSON"
+              className="app-button compact"
               title={
                 props.exporting
                   ? "Saving annotations"
@@ -647,6 +660,7 @@ export function AnnotationListPanel(props: {
               disabled={exportDisabled}
               onClick={props.onExport}
             >
+              <IconFileExport aria-hidden="true" size={14} />
               {props.exporting ? "Saving…" : "Export…"}
             </button>
           </span>

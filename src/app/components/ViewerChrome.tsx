@@ -130,6 +130,7 @@ export function ViewerChrome(props: {
   annotationImportError: string | null;
   annotationImportNotice: string | null;
   onImportAnnotations: (file: File) => void;
+  onImportCellClasses: (file: File, groupKey: string) => void;
   isAnchor: boolean;
   canLink: boolean;
   synchronized: boolean;
@@ -319,6 +320,7 @@ export function ViewerChrome(props: {
           onRenameAnnotation={props.onRenameAnnotation}
           onExport={props.onExportAnnotations}
           onImport={props.onImportAnnotations}
+          onImportCellClasses={props.onImportCellClasses}
         />
       </section>
     );

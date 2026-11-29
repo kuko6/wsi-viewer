@@ -3,6 +3,7 @@ import {
   IconChevronLeft,
   IconEye,
   IconEyeOff,
+  IconFileImport,
   IconPlus,
   IconSearch,
   IconTrash,
@@ -18,6 +19,7 @@ import type {
   AnnotationDisplayActions,
   AnnotationGroupView,
 } from '../useAnnotationDisplay'
+import { CELL_CLASS_FILE_ACCEPT } from '../lib/imageFileAccept'
 import { useNameTooltip } from '../useNameTooltip'
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
 import { Slider } from './Slider'
@@ -104,6 +106,12 @@ export function AnnotationDisplaySettings(props: {
   onBack: () => void
   onDeleteGroup: () => void
   deleteDisabled?: boolean
+  // Imported groups: Import classes… and its outcome, which would otherwise
+  // only show in the list this view replaces.
+  importing?: boolean
+  importError?: string | null
+  importNotice?: string | null
+  onImportClasses?: (file: File) => void
 }) {
   const { actions, onBack, view } = props
   const { display, group } = view
@@ -112,6 +120,7 @@ export function AnnotationDisplaySettings(props: {
   const visible = !display.hidden
   const setVisible = (next: boolean) => actions.setGroupVisible(group.key, next)
   const backRef = useRef<HTMLButtonElement>(null)
+  const classFileRef = useRef<HTMLInputElement>(null)
   const [classQuery, setClassQuery] = useState('')
   const [showAllClasses, setShowAllClasses] = useState(false)
   const classNameTooltip = useNameTooltip()
@@ -157,7 +166,7 @@ export function AnnotationDisplaySettings(props: {
           disabled: !view.hasClasses,
           title: view.hasClasses
             ? 'Color each cell by its classification'
-            : 'This file has no classes',
+            : 'This file has no classes. Import classes… adds them from a file.',
         },
         {
           value: 'unique',
@@ -301,6 +310,41 @@ export function AnnotationDisplaySettings(props: {
             </p>
           )}
         </div>
+        {imported && props.onImportClasses && (
+          <div className="app-settings">
+            <div className="app-setting">
+              <span>Classes</span>
+              <input
+                ref={classFileRef}
+                type="file"
+                accept={CELL_CLASS_FILE_ACCEPT}
+                className="app-file-input"
+                aria-label="Choose class file"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  if (file) props.onImportClasses?.(file)
+                }}
+              />
+              <button
+                type="button"
+                className="app-button compact"
+                title="Set each cell's class from a CSV or JSON file that lists cell IDs and class names"
+                disabled={props.importing}
+                onClick={() => classFileRef.current?.click()}
+              >
+                <IconFileImport aria-hidden="true" size={14} />
+                {props.importing ? 'Importing…' : 'Import classes…'}
+              </button>
+            </div>
+            {props.importError && (
+              <p className="app-inline-error" role="alert">{props.importError}</p>
+            )}
+            {props.importNotice && (
+              <p className="app-inline-notice" role="status">{props.importNotice}</p>
+            )}
+          </div>
+        )}
         {view.colorBy === 'class' && (
           <section className="app-class-section" aria-label="Classes">
             <div className="app-class-head">
