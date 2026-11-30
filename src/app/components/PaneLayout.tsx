@@ -125,9 +125,6 @@ export function PaneLayout(props: {
   // and has to pick up where the previous front tab's strip left off.
   const tabScrollRef = useRef(new Map<string, number>())
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
-  // The container's window offset (below the title bar), so pane rects can
-  // be handed to chrome that is portalled to <body>.
-  const [containerOrigin, setContainerOrigin] = useState({ left: 0, top: 0 })
 
   useLayoutEffect(() => {
     const element = containerRef.current
@@ -141,12 +138,6 @@ export function PaneLayout(props: {
         current.width === next.width && current.height === next.height
           ? current
           : next,
-      )
-      const bounds = element.getBoundingClientRect()
-      setContainerOrigin((current) =>
-        current.left === bounds.left && current.top === bounds.top
-          ? current
-          : { left: bounds.left, top: bounds.top },
       )
     }
     measure()
@@ -253,14 +244,6 @@ export function PaneLayout(props: {
               onOpenToolChange={props.onOpenToolChange}
               annotationListOpen={props.annotationListOpen}
               onAnnotationListOpenChange={props.onAnnotationListOpenChange}
-              screenRect={rect && !background
-                ? {
-                    left: containerOrigin.left + rect.x,
-                    top: containerOrigin.top + rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                  }
-                : null}
               isAnchor={pane.id === props.anchorPaneId}
               canLink={props.canLink}
               synchronized={props.synchronized}

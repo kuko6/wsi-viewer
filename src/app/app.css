@@ -1276,35 +1276,30 @@ html.app-pane-dragging .app-floating-chrome * {
 }
 
 /* Inspector -------------------------------------------------------------- */
-/* Every inspector is one solid card, space-12 left of the rail and below
-   the focused split's tab bar, at most reaching space-12 above its bottom
-   (or the whole split area when that split is too short). It overlays the slide and
-   never resizes the stage (that would refetch tiles). */
+/* Every inspector is one solid card, space-12 left of the rail and vertically
+   centered in the whole split area, whichever split has focus. Its dock is
+   inset equally above and below: the top inset clears the top split's tab
+   bar, and the matching bottom inset keeps the center true. It overlays the
+   slide and never resizes the stage (that would refetch tiles). */
 
 .app-floating-chrome {
   position: fixed;
   z-index: var(--z-inspector);
-  top: calc(var(--titlebar-height) + var(--space-12));
+  top: calc(var(--titlebar-height) + var(--tabbar-height) + var(--space-12));
   right: calc(var(--rail-width) + var(--space-12));
-  bottom: var(--space-12);
+  bottom: calc(var(--tabbar-height) + var(--space-12));
   display: flex;
   width: min(
     var(--inspector-width),
     calc(100vw - var(--rail-width) - var(--space-16) * 2)
   );
   flex-direction: column;
+  justify-content: center;
   pointer-events: none;
 }
 
-.app-floating-chrome.on-split {
-  top: calc(var(--split-top) + var(--tabbar-height) + var(--space-12));
-  bottom: auto;
-  height: calc(var(--split-height) - var(--tabbar-height) - var(--space-12) * 2);
-}
-
-/* The card is as tall as its content, top aligned, and grows at most to
-   space-12 from the bottom of its area; past that the body scrolls inside
-   it. Top alignment keeps the header still when the content changes size. */
+/* The card is as tall as its content, centered, and grows at most to the
+   height of its dock; past that the body scrolls inside it. */
 .app-tool-surface {
   display: flex;
   min-height: 0;

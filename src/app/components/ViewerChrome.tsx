@@ -1,6 +1,5 @@
 import {
   type ComponentType,
-  type CSSProperties,
   type ReactNode,
   useEffect,
   useRef,
@@ -29,7 +28,6 @@ import type {
   AnnotationGroupView,
 } from "../useAnnotationDisplay";
 import { AnnotationListPanel } from "./AnnotationListPanel";
-import type { ScreenRect } from "../model/screenRect";
 import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
 import { PaneMenu } from "./PaneMenu";
@@ -52,21 +50,6 @@ export type AnnotationToolbarTool =
 
 type IconComponent = ComponentType<IconProps>;
 
-// A split shorter than this leaves an inspector too little height; the
-// inspector then uses the whole area below the title bar instead.
-const MIN_SPLIT_HEIGHT_FOR_INSPECTOR = 400;
-
-// The focused split's box as CSS variables; app.css positions the
-// inspector and the annotation toolbar from them.
-function splitVariables(rect: ScreenRect): CSSProperties {
-  return {
-    "--split-left": `${rect.left}px`,
-    "--split-top": `${rect.top}px`,
-    "--split-width": `${rect.width}px`,
-    "--split-height": `${rect.height}px`,
-  } as CSSProperties;
-}
-
 // icon-md glyphs, the same size as the annotation toolbar's.
 function ToolIcon({ icon: Icon }: { icon: IconComponent }) {
   return <Icon aria-hidden="true" size={16} />;
@@ -84,7 +67,6 @@ export function ViewerChrome(props: {
   openTool: ViewerTool;
   annotationListOpen: boolean;
   onAnnotationListOpenChange: (open: boolean) => void;
-  screenRect: ScreenRect | null;
   annotationTool: AnnotationToolbarTool;
   onAnnotationToolChange: (tool: AnnotationToolbarTool) => void;
   annotations: ImageAnnotation[];
@@ -213,13 +195,6 @@ export function ViewerChrome(props: {
     props.onOpenToolChange(nextTool);
   };
   const hasImage = props.sessionId !== null;
-
-  const splitStyle = props.screenRect
-    ? splitVariables(props.screenRect)
-    : undefined;
-  const inspectorOnSplit =
-    props.screenRect !== null &&
-    props.screenRect.height >= MIN_SPLIT_HEIGHT_FOR_INSPECTOR;
 
   let inspector: ReactNode = null;
   if (openTool === "info" && hasImage) {
@@ -401,8 +376,7 @@ export function ViewerChrome(props: {
       </nav>
       {inspector && (
         <div
-          className={`app-floating-chrome${inspectorOnSplit ? " on-split" : ""}`}
-          style={inspectorOnSplit ? splitStyle : undefined}
+          className="app-floating-chrome"
           onContextMenu={(event) => {
             event.preventDefault();
             event.stopPropagation();

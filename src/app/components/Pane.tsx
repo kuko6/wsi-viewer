@@ -27,7 +27,6 @@ import { AnnotationMeasurementDetails } from './AnnotationMeasurementDetails'
 import { TabBar, type TabBarTab } from './TabBar'
 import { displayTypeOptions } from '../lib/displayTypeOptions'
 import { ANNOTATION_FILE_ACCEPT, IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
-import type { ScreenRect } from '../model/screenRect'
 import {
   ViewerChrome,
   type ViewerTool,
@@ -53,8 +52,6 @@ export function Pane(props: {
   onOpenToolChange: (tool: ViewerTool) => void
   annotationListOpen: boolean
   onAnnotationListOpenChange: (open: boolean) => void
-  // Where this split sits in the window, for chrome that floats over it.
-  screenRect: ScreenRect | null
   isAnchor: boolean
   canLink: boolean
   synchronized: boolean
@@ -743,7 +740,6 @@ export function Pane(props: {
           openTool={props.openTool}
           annotationListOpen={props.annotationListOpen}
           onAnnotationListOpenChange={props.onAnnotationListOpenChange}
-          screenRect={props.screenRect}
           annotationTool={
             annotationTool === 'smart'
               ? 'click'
