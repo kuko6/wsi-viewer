@@ -287,10 +287,9 @@ App
 - The rail strip is a workspace grid column; the active pane's
   `ViewerChrome` portals the rail buttons over it, plus the one open
   inspector (Info, Pane, Channels, Annotations) and the annotation toolbar.
-  Inspectors are positioned from the focused split's window rect
-  (`--split-*` CSS variables from `PaneLayout`) and sit 12px under its
-  tab bar, as tall as their content up to 12px above its bottom; the
-  annotation toolbar always sits at the bottom center of the whole split
+  Inspectors sit beside the rail, vertically centered in the whole split
+  area whichever split has focus, as tall as their content up to the dock's
+  equal insets above and below (tab bar plus 12px); the annotation toolbar always sits at the bottom center of the whole split
   area. The selected annotation's measurements are a separate card in the
   focused split's bottom-left corner (`AnnotationMeasurementDetails`),
   stacked above the class legend in `.app-stage-corner`, shown whenever

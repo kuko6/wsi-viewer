@@ -4,6 +4,8 @@ A desktop app for viewing and annotating large microscopy images, in brightfield
 It opens images straight from **local disk**, so there is no server, upload, or
 import step. Tiled formats load only the parts in view.
 
+![Three views of one tissue core: segmented cells colored by class, brightfield, and multichannel fluorescence](docs/images/screenshot.webp)
+
 Built with Electron, React, and [Viv](https://github.com/hms-dbmi/viv).
 
 ## What it does
