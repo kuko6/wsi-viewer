@@ -1,8 +1,7 @@
 # WSI Viewer
 
 A desktop app for viewing and annotating large microscopy images, in brightfield (RGB) or multichannel fluorescence.
-It opens images straight from **local disk**, so there is no server, upload, or
-import step. Tiled formats load only the parts in view.
+Tiled formats load only the parts in view.
 
 ![Three views of one tissue core: segmented cells colored by class, brightfield, and multichannel fluorescence](docs/images/screenshot.webp)
 
@@ -23,7 +22,6 @@ Built with Electron, React, and [Viv](https://github.com/hms-dbmi/viv).
 
 - Show up to 10 channels at once, each with its own color and limits.
 - Set contrast automatically, or by hand on a histogram.
-  display, never the file or the values used for measurements.
 
 ### Annotate and measure
 
@@ -50,9 +48,9 @@ downloading it on first use.
 
 | Format | Extensions | Notes |
 | --- | --- | --- |
-| OME-TIFF | `.ome.tif`, `.ome.tiff` | Multichannel and pyramidal; only the first image in the file is opened |
-| TIFF | `.tif`, `.tiff` | Without OME metadata: first image and first channel only, no pyramid |
-| OME-Zarr | `.ome.zarr`, `.zarr` | Use File > Open OME-Zarr Dataset…; the folder must be a multiscale image at its top level |
+| OME-TIFF | `.ome.tif`, `.ome.tiff` | Multichannel and pyramidal; only the first image in the file is opened; no Zstandard compression |
+| TIFF | `.tif`, `.tiff` | Without OME metadata: first image and first channel only, no pyramid; no Zstandard compression |
+| OME-Zarr | `.ome.zarr`, `.zarr` | Use File > Open OME-Zarr Dataset…; the folder name must end in `.zarr` and the folder must be a multiscale image at its top level; sharded datasets are not supported |
 | PNG | `.png` | Non-pyramidal RGB, up to 4096 x 4096 |
 | JPEG | `.jpg`, `.jpeg` | Non-pyramidal RGB, up to 4096 x 4096 |
 | Aperio | `.svs` | Read through OpenSlide |
@@ -64,6 +62,12 @@ downloading it on first use.
 | Sakura | `.svslide` | Read through OpenSlide |
 | DICOM WSI | `.dcm` | Read through OpenSlide; whole-slide DICOM only |
 | ARGOS | `.avs` | Read through OpenSlide |
+
+Z-stacks and time series show only their first Z plane and first timepoint.
+
+Vendor slides saved as `.tif` or `.tiff` (Philips, Trestle, and some Ventana
+slides) are read as TIFF, not through OpenSlide. Without OME metadata they open
+as a single channel with no pyramid.
 
 Formats read through OpenSlide need its Python worker (see
 [Development](#development)). Support follows the bundled OpenSlide 4.0.1 and
@@ -97,8 +101,8 @@ only need TIFF, OME-Zarr, PNG, and JPEG images without segmentation.
 If Electron does not start after a fresh install, its binary download may have
 been blocked. Run `node node_modules/electron/install.js` and try again.
 
-Packaging is set up for macOS on Apple Silicon. Builds are not signed with a
-Developer ID or notarized, so they are for local use only.
+Packaging is, as of now, set up for macOS on Apple Silicon. Builds are not signed with a
+Developer ID or notarized.
 
 ### Further reading
 
@@ -106,3 +110,8 @@ Developer ID or notarized, so they are for local use only.
   workers.
 - [docs/cross-platform-deployment.md](docs/cross-platform-deployment.md): what
   Windows and Linux support would take.
+
+## License
+
+[MIT](LICENSE). Bundled dependencies and downloaded models keep their own
+licenses.
