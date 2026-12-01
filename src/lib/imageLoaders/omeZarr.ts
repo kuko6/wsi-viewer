@@ -24,10 +24,51 @@ function hexColor(
   ]
 }
 
+type PixelReadArgs = {
+  selection?: Record<string, number>
+  [key: string]: unknown
+}
+
 type NgffLevel = {
   labels?: string[]
   shape?: number[]
   dtype?: string
+  getTile: (args: PixelReadArgs) => Promise<unknown>
+  getRaster: (args: PixelReadArgs) => Promise<unknown>
+}
+
+// The app selects `{ t, c, z }` for every image, but NGFF lets a dataset leave
+// out any of those axes (`cyx`, `czyx`, plain `yx`, ...) and Viv's Zarr indexer
+// throws on a key it has no axis for. Drop those keys at the reader, so the
+// rest of the app can keep treating every image alike.
+function wrapLevelForMissingAxes<Level extends NgffLevel>(
+  level: Level,
+): Level {
+  const labels = level.labels ?? []
+  if (['t', 'c', 'z'].every((axis) => labels.includes(axis))) {
+    return level
+  }
+  const withKnownAxes = (args: PixelReadArgs): PixelReadArgs => ({
+    ...args,
+    selection: Object.fromEntries(
+      Object.entries(args.selection ?? {}).filter(([axis]) =>
+        labels.includes(axis),
+      ),
+    ),
+  })
+  const wrapper = Object.create(level) as Level
+  Object.defineProperties(wrapper, {
+    getTile: {
+      value: (args: PixelReadArgs) => level.getTile(withKnownAxes(args)),
+      enumerable: true,
+    },
+    getRaster: {
+      value: (args: PixelReadArgs) =>
+        level.getRaster(withKnownAxes(args)),
+      enumerable: true,
+    },
+  })
+  return wrapper
 }
 
 function normalizeNgffMetadata(
@@ -58,7 +99,9 @@ function normalizeNgffMetadata(
     return index >= 0 ? shape[index] ?? fallback : fallback
   }
   const channels = root.omero?.channels ?? []
-  const sizeC = axisSize('c', Math.max(1, channels.length))
+  // Without a channel axis there is one plane, however many channels the
+  // omero block names.
+  const sizeC = axisSize('c')
   const axes = root.multiscales?.[0]?.axes ?? labels
   const scale =
     root.multiscales?.[0]?.datasets?.[0]?.coordinateTransformations
@@ -111,11 +154,14 @@ export async function loadLocalOmeZarr(
   const result = await loadOmeZarr(source.url, {
     type: 'multiscales',
   })
+  const data = result.data.map((level) =>
+    wrapLevelForMissingAxes(level as unknown as NgffLevel),
+  )
   return {
-    data: result.data,
+    data,
     metadata: normalizeNgffMetadata(
       result.metadata,
-      result.data,
+      data,
       source.name,
     ),
   }

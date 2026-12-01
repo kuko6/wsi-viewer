@@ -5,7 +5,7 @@ import { stripImageExtension } from './utils'
 // Keep this list aligned with electron/openSlide.ts. TIFF stays on Viv's
 // metadata-preserving reader; these distinct OpenSlide extensions always use
 // the native sidecar.
-const OPENSLIDE_EXTENSIONS = [
+export const OPENSLIDE_EXTENSIONS = [
   'avs',
   'bif',
   'czi',
