@@ -1,0 +1,71 @@
+# Builds the app when a version tag is pushed (set "version" in package.json,
+# then git tag v0.1.0 && git push origin v0.1.0) and attaches the installer to
+# a draft GitHub release, to be read over and published by hand. Not signed
+# with a Developer ID: the release notes tell people how to open it.
+#
+# One job per platform (the matrix). PyInstaller can't cross-compile, so each
+# platform's sidecars have to be built on that platform; for now that is
+# macOS Apple Silicon only. Windows and Linux are added here once the
+# segmentation sidecar has moved to ONNX (docs/cross-platform-deployment.md).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-15 # Apple Silicon (arm64), as the sidecars require
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: The tag must match package.json
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($version)" >&2
+            exit 1
+          fi
+
+      - run: npm ci
+      # Not lint yet: it fails on a known baseline of six no-explicit-any
+      # errors (CLAUDE.md, Commands).
+      - run: npm run typecheck
+
+      # The sidecar build provisions the pinned CPython (sidecar/.python-version)
+      # with uv. Its cache holds the torch, micro-sam and OpenSlide wheels,
+      # which are most of this job's time.
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: sidecar/requirements*.txt
+
+      - name: Build the sidecars
+        run: npm run build:sidecar
+
+      - name: Build the app
+        run: npm run dist
+
+      # An app without a valid signature is "damaged" once downloaded.
+      - name: Check the signature
+        run: codesign --verify --deep --strict --verbose=2 "release/mac-arm64/WSI Viewer.app"
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.dmg \
+            --draft --generate-notes --title "WSI Viewer ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md

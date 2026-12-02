@@ -77,6 +77,14 @@ fluorescence slides may not open or display correctly. Multi-file formats such a
 VMS, VMU, and DICOM require their companion files to remain next to the
 selected index file.
 
+## Install
+
+Download the dmg from the [latest release](https://github.com/kuko6/wsi-viewer/releases/latest)
+(Macs with Apple Silicon, macOS 14 or newer) and drag WSI Viewer to
+Applications. The app isn't signed with an Apple Developer ID, so macOS blocks
+it the first time: go to System Settings, Privacy & Security and choose
+**Open Anyway**.
+
 ## Development
 
 ### Requirements
@@ -101,15 +109,24 @@ only need TIFF, OME-Zarr, PNG, and JPEG images without segmentation.
 If Electron does not start after a fresh install, its binary download may have
 been blocked. Run `node node_modules/electron/install.js` and try again.
 
-Packaging is, as of now, set up for macOS on Apple Silicon. Builds are not signed with a
-Developer ID or notarized.
+### Package
+
+```bash
+npm run build:sidecar
+npm run dist
+```
+
+This writes a dmg for macOS on Apple Silicon to `release/`. Builds are
+ad-hoc signed, not signed with a Developer ID or notarized. Releases are built
+by GitHub Actions when a `v<version>` tag is pushed (see CLAUDE.md,
+Releases).
 
 ### Further reading
 
 - [sidecar/README.md](sidecar/README.md): building and running the Python
   workers.
-- [docs/cross-platform-deployment.md](docs/cross-platform-deployment.md): what
-  Windows and Linux support would take.
+- [docs/cross-platform-deployment.md](docs/cross-platform-deployment.md): the
+  plan for Windows and Linux releases.
 
 ## License
 

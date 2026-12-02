@@ -4,6 +4,39 @@ Notes on extending the app's packaging beyond macOS Apple Silicon to Windows and
 Linux. The renderer and main process are already cross-platform; the work is
 almost entirely in the **Python sidecar** and **CI**.
 
+## Plan (Dec 2026)
+
+Decided after comparing with outliner's packaging. The research below still
+holds; this is the order it gets done in.
+
+1. **macOS arm64 releases, sidecars as they are.** Done:
+   `.github/workflows/release.yml` builds on a version tag, ad-hoc signs,
+   checks the signature and drafts a GitHub release (CLAUDE.md, Releases).
+   The workflow is already a matrix with one entry.
+2. **Segmentation moves to ONNX** (`onnxruntime-node`, ported from outliner's
+   `src/core/segmentation`), removing the 556 MB PyTorch sidecar and every
+   CPU-vs-CUDA question below. Model choice stays: a model is an ONNX
+   *model package* (`manifest.json` plus encoder, prompt decoder and
+   optional automatic-nuclei decoder). `vit_t_lm` is bundled; `vit_b_lm` and
+   `vit_l_lm` download on consent once their exports match the PyTorch
+   masks. People's own SAM-family checkpoints go through a supported export
+   tool (from `experiment/onnx-segmentation`) that runs outside the app; the
+   app imports the resulting package. It does not run `.pth` files, since
+   that needs PyTorch inside the app. The manifest names the architecture
+   family so non-SAM models can be added later.
+3. **OpenSlide stays a Python sidecar.** It is small (44 MB) and portable:
+   `openslide-bin` publishes wheels with the native library for all three
+   OSes. Replace `build-macos-arm64.sh` with a cross-platform uv-driven
+   script that builds only `open-slide`, make `target_arch` mac-only in its
+   spec, and add `.exe` in `electron/openSlide.ts` on Windows.
+4. **Windows and Linux** join the release matrix (`windows-latest`,
+   `ubuntu-latest`), each building its own `open-slide` sidecar and
+   installer. `onnxruntime-node` is `asarUnpack`ed and trimmed to the
+   runner's platform, as in outliner.
+
+Sections 1-5 below were written for keeping PyTorch on every platform; after
+step 2 only their `open-slide` parts apply.
+
 ## TL;DR
 
 - A GitHub Actions matrix (macOS + Windows + Linux runners) is the right

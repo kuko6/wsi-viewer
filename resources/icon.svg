@@ -1,0 +1,27 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- WSI Viewer app icon: a whole-slide image as a tile pyramid. Two coarser
+       levels sit behind the full-resolution level, which shows a tissue
+       section over its tile grid. macOS template: an 824 px rounded square on
+       a 1024 px canvas. Colours are the app tokens surface-inset and
+       accent. Render with scripts/make-icon.sh. -->
+  <defs>
+    <clipPath id="plate"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <clipPath id="front"><rect x="236" y="316" width="472" height="472" rx="40"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#050506"/>
+  <g clip-path="url(#plate)">
+    <!-- coarser levels -->
+    <rect x="396" y="196" width="392" height="392" rx="36" stroke="#8ee2fa" stroke-opacity="0.28" stroke-width="18"/>
+    <rect x="316" y="256" width="432" height="432" rx="38" stroke="#8ee2fa" stroke-opacity="0.5" stroke-width="18"/>
+    <!-- full-resolution level -->
+    <rect x="236" y="316" width="472" height="472" rx="40" fill="#151517"/>
+    <g clip-path="url(#front)">
+      <path d="M330 470 C 360 380, 470 360, 540 395 C 610 430, 650 470, 630 560 C 612 640, 560 700, 470 705 C 380 710, 320 660, 312 590 C 305 530, 318 505, 330 470 Z" fill="#8ee2fa" fill-opacity="0.85"/>
+      <path d="M560 640 C 600 615, 655 630, 662 675 C 668 720, 620 745, 585 728 C 552 712, 535 660, 560 640 Z" fill="#8ee2fa" fill-opacity="0.55"/>
+      <g stroke="#050506" stroke-opacity="0.55" stroke-width="8">
+        <path d="M354 316V788M472 316V788M590 316V788M236 434H708M236 552H708M236 670H708"/>
+      </g>
+    </g>
+    <rect x="236" y="316" width="472" height="472" rx="40" stroke="#8ee2fa" stroke-width="18"/>
+  </g>
+</svg>

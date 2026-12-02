@@ -19,11 +19,16 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  // The licences of every library bundled into the renderer, shipped in the
+  // packaged app's <Resources>/licenses (electron-builder.json5).
+  build: { license: { fileName: 'licenses.md' } },
   plugins: [
     react(),
     electron({
       main: {
         entry: 'electron/main.ts',
+        // Same for the main-process bundle (dist-electron/licenses.md).
+        vite: { build: { license: { fileName: 'licenses.md' } } },
       },
       preload: {
         input: path.join(__dirname, 'electron/preload.ts'),

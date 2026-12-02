@@ -1,7 +1,9 @@
 {
   "name": "wsi-viewer",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "View and annotate large microscopy images",
+  "author": "Jakub Povinec",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -9,7 +11,11 @@
     "build": "npm run build:sidecar && tsc && vite build && electron-builder",
     "build:app": "tsc && vite build && electron-builder",
     "build:sidecar": "zsh sidecar/build-macos-arm64.sh",
+    "pack": "tsc && vite build && electron-builder --dir --mac --arm64 --publish never",
+    "dist": "tsc && vite build && electron-builder --mac dmg --arm64 --publish never",
+    "icon": "sh scripts/make-icon.sh",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {

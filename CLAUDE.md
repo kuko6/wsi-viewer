@@ -81,6 +81,10 @@ npm run dev           # Vite + Electron development
 npm run build:sidecar # uv/PyInstaller macOS arm64 Python sidecar in sidecar/dist/
 npm run build         # build sidecar → tsc → vite build → electron-builder (release/)
 npm run build:app     # tsc → vite build → electron-builder; reuses existing sidecar/dist/
+npm run pack          # unpacked release/mac-arm64/WSI Viewer.app; reuses sidecar/dist/
+npm run dist          # release/*.dmg (what CI ships); reuses sidecar/dist/
+npm run typecheck     # tsc --noEmit, the clean gate (CI runs it)
+npm run icon          # render resources/icon.svg into icon.png + icon.icns
 npm exec -- tsc --noEmit # clean TypeScript gate without packaging
 npm run lint          # eslint, --max-warnings 0 (CI-strict: warnings fail)
 ```
@@ -669,8 +673,34 @@ React 19, Electron 43, Vite 8/Rolldown, electron-builder 26. Viv declares
   install-scripts allowlist (`node_modules/electron/dist/` missing → app won't
   start even though tsc passes). Fix: `npm install-scripts approve electron`,
   or run `node install.js` inside `node_modules/electron`.
-- macOS builds are ad-hoc signed only (no Developer ID cert on this machine):
-  fine locally, real signing + notarization required before distribution.
+- macOS builds are **ad-hoc signed** (`mac.identity: "-"`,
+  `hardenedRuntime: false` in `electron-builder.json5`): there is no Developer
+  ID, so people allow each version once (Open Anyway). Never set the identity
+  to `null` or drop it: the bundle then has no valid signature and macOS calls
+  a downloaded copy "damaged". Check with
+  `codesign --verify --deep --strict "release/mac-arm64/WSI Viewer.app"`.
+  `minimumSystemVersion` is 14.0 because the sidecars' torch/SciPy/NumPy
+  wheels are `macosx_14_0_arm64`; raise it if a pinned wheel's tag rises.
+- Output is `release/` without a version subfolder, so CI and docs use fixed
+  paths. `pack`/`dist` pass `--publish never`: on a tag in CI
+  electron-builder would otherwise try to publish by itself.
+- Licences ship in `<Resources>/licenses`: `LICENSE`, the hand-kept
+  `THIRD_PARTY_NOTICES.md` (Electron, both sidecars' Python stacks, OpenSlide
+  under LGPL-2.1, the downloadable models' CC BY 4.0 credit), and the bundled
+  JS libraries' licences that Vite writes (`build.license` in
+  `vite.config.ts`, `dist/licenses.md` and `dist-electron/licenses.md`).
+  Update the notices when a sidecar dependency or a built-in model changes.
+
+### Releases
+
+Set `version` in `package.json`, commit, then push the tag `v<version>`.
+`.github/workflows/release.yml` (one matrix job, `macos-15`, Apple Silicon)
+checks the tag matches, runs `typecheck` (not `lint`, see Commands), builds
+the sidecars with uv (cached on `sidecar/requirements*.txt`), runs
+`npm run dist`, verifies the signature and drafts a GitHub release with
+`.github/release-notes.md` on top of the generated notes. Publish the draft
+by hand. Windows and Linux join the matrix only after segmentation moves to
+ONNX; the plan is in `docs/cross-platform-deployment.md`.
 
 ## Conventions
 

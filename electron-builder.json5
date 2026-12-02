@@ -4,8 +4,11 @@
   "appId": "com.japo.wsi-viewer",
   "asar": true,
   "productName": "WSI Viewer",
+  // No version subfolder: CI and the docs find the build at a fixed path
+  // (release/mac-arm64/WSI Viewer.app, release/*.dmg). Wipe release/ before
+  // repackaging after toolchain changes (see CLAUDE.md).
   "directories": {
-    "output": "release/${version}"
+    "output": "release"
   },
   // The renderer and main bundles are fully self-contained (Rolldown inlines
   // all dependencies into dist/ and dist-electron/), so the default
@@ -31,9 +34,32 @@
       "filter": [
         "**/*"
       ]
-    }
+    },
+    // What the app is made of and under which licences, in
+    // <Resources>/licenses. THIRD_PARTY_NOTICES.md is kept by hand (Electron,
+    // the Python sidecars, OpenSlide, the downloadable models); the bundled JS
+    // libraries' licences are written by Vite (build.license in vite.config.ts).
+    { "from": "LICENSE", "to": "licenses/LICENSE.txt" },
+    { "from": "THIRD_PARTY_NOTICES.md", "to": "licenses/THIRD_PARTY_NOTICES.md" },
+    { "from": "dist/licenses.md", "to": "licenses/renderer.md" },
+    { "from": "dist-electron/licenses.md", "to": "licenses/main.md" }
   ],
   "mac": {
+    "icon": "resources/icon.icns",
+    "category": "public.app-category.medical",
+    // Electron alone runs on macOS 12, but the sidecars' torch, SciPy and
+    // NumPy wheels are built for macOS 14 (macosx_14_0_arm64), so older
+    // systems would open the app and then fail when a sidecar starts.
+    "minimumSystemVersion": "14.0",
+    // Ad-hoc signed: there is no Apple Developer ID yet, so macOS asks people
+    // to allow each version once (System Settings, Privacy & Security, Open
+    // Anyway). Never leave the identity unset or null: the bundle then has no
+    // valid signature and macOS calls a downloaded copy "damaged", with no way
+    // to open it. Library validation (part of the hardened runtime) refuses
+    // ad-hoc signed frameworks and the PyInstaller sidecars' dylibs, so it
+    // stays off until there is a Developer ID and notarization.
+    "identity": "-",
+    "hardenedRuntime": false,
     "target": [
       {
         "target": "dmg",
