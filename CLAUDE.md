@@ -359,9 +359,11 @@ App
   into class subgroups in the list; a ClassLegend shows for the most recently
   styled class-colored group. It folds to its header (pane state in
   `Pane`) and can hide or show every class at once (`hideAllClasses`
-  / `showAllClasses`), as the settings' Classes section can. Hovering or
-  focusing a legend row picks its class out on the slide
-  (`highlightedIds` in `useAnnotationLayers`): every other annotation
+  / `showAllClasses`), as the settings' Classes section can. Double clicking
+  a row shows only that class (`isolateClass`, judged from the state before
+  the double click's first click, which already toggled it). Hovering or
+  focusing a legend row picks its class out on the slide, a hidden class
+  too (`highlighted` in `useAnnotationLayers`): every other annotation
   fades through the layers' `opacity`, a uniform that rebuilds no
   attributes, and one small layer redraws just that class. Keep it that way;
   restyling tens of thousands of cells per hover would stall. The whole image nuclei are a `'model'` group

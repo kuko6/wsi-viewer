@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   IconChevronDown,
   IconChevronUp,
@@ -16,7 +16,10 @@ import {
 // measurements card) saying which color means which class, so a slide on a
 // shared screen or in a screenshot explains itself.
 // Clicking a row toggles that class, like its eye in the display settings;
-// pointing at a row (or focusing it) picks its class out on the slide.
+// double clicking it (or ⌥ clicking) shows only that class, or every class
+// again when it already was the only one shown;
+// pointing at a row (or focusing it) picks its class out on the slide,
+// even a hidden class, so its cells can be found without showing them.
 // The header folds the list away (it stays a one-line card) and can hide or
 // show every class at once.
 export function ClassLegend(props: {
@@ -26,6 +29,8 @@ export function ClassLegend(props: {
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
   onToggleClass: (classKey: string, visible: boolean, isolate: boolean) => void
+  // Show only this class, judged from `hiddenBefore` (see isolateClass).
+  onIsolateClass: (classKey: string, hiddenBefore: ReadonlySet<string>) => void
   // The class under the pointer or keyboard focus, null when none is.
   onHoverClass: (classKey: string | null) => void
   onShowAll: () => void
@@ -33,6 +38,16 @@ export function ClassLegend(props: {
   onClose: () => void
 }) {
   const { collapsed, onHoverClass } = props
+  // The hidden classes before a row's latest single click. A double click
+  // arrives as that click and then a second one (event.detail 2); the first
+  // has already toggled the class, so the isolate must be judged from the
+  // state before it, or double clicking the only shown class could never
+  // bring the rest back. Acting on the second click, rather than waiting
+  // out the double click interval, keeps a single click instant.
+  const lastClickRef = useRef<{
+    classKey: string
+    hiddenBefore: ReadonlySet<string>
+  } | null>(null)
   // Rows that go away under the pointer (folding the list, closing the
   // legend) never fire mouseleave, so the highlight ends with them.
   useEffect(() => {
@@ -59,7 +74,7 @@ export function ClassLegend(props: {
           title={props.collapsed ? 'Show the classes' : 'Fold the classes away'}
           onClick={() => props.onCollapsedChange(!props.collapsed)}
         >
-          <h2 title={props.groupLabel}>{props.groupLabel}</h2>
+          <h2 title="Class legend">Class Legend</h2>
           <p>{summary}</p>
         </button>
         <button
@@ -106,9 +121,25 @@ export function ClassLegend(props: {
                   type="button"
                   className={hidden ? 'is-hidden' : undefined}
                   aria-pressed={!hidden}
-                  title={`${hidden ? 'Show' : 'Hide'} ${entry.name} (⌥ click to show only this class)`}
-                  onClick={(event) =>
-                    props.onToggleClass(entry.key, hidden, event.altKey)}
+                  title={`${hidden ? 'Show' : 'Hide'} ${entry.name} (double click to show only this class)`}
+                  onClick={(event) => {
+                    // Keyboard activation reports detail 0: a plain toggle.
+                    if (event.detail === 2 && !event.altKey) {
+                      const last = lastClickRef.current
+                      lastClickRef.current = null
+                      if (last?.classKey === entry.key) {
+                        props.onIsolateClass(entry.key, last.hiddenBefore)
+                      }
+                      return
+                    }
+                    // A third click and beyond would only flip it again.
+                    if (event.detail > 2) return
+                    lastClickRef.current = {
+                      classKey: entry.key,
+                      hiddenBefore: props.display.hiddenClasses,
+                    }
+                    props.onToggleClass(entry.key, hidden, event.altKey)
+                  }}
                   onMouseEnter={() => onHoverClass(entry.key)}
                   onMouseLeave={() => onHoverClass(null)}
                   onFocus={() => onHoverClass(entry.key)}

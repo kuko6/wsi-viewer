@@ -56,9 +56,16 @@ export type AnnotationDisplayActions = {
   updateGroup: (groupKey: string, patch: Partial<AnnotationGroupDisplay>) => void
   setGroupVisible: (groupKey: string, visible: boolean) => void
   setClassVisible: (groupKey: string, classKey: string, visible: boolean) => void
-  // ⌥ click on a class eye: show only that class, or everything again when it
-  // already is the only visible one (the layers-panel convention).
-  isolateClass: (groupKey: string, classKey: string) => void
+  // ⌥ click on a class eye (or a double click in the legend): show only that
+  // class, or everything again when it already is the only visible one (the
+  // layers-panel convention). `judgedFrom` is the hidden set to make that
+  // call on, when it is not the current one: a double click's first click
+  // has already toggled the class.
+  isolateClass: (
+    groupKey: string,
+    classKey: string,
+    judgedFrom?: ReadonlySet<string>,
+  ) => void
   showAllClasses: (groupKey: string) => void
   hideAllClasses: (groupKey: string) => void
   setClassColor: (groupKey: string, classKey: string, color: Rgb) => void
@@ -450,14 +457,15 @@ export function useAnnotationDisplay(args: {
         else hiddenClasses.add(classKey)
         return { hiddenClasses }
       }, false),
-    isolateClass: (groupKey, classKey) =>
+    isolateClass: (groupKey, classKey, judgedFrom) =>
       patchGroup(groupKey, (display) => {
+        const hidden = judgedFrom ?? display.hiddenClasses
         const view = groupsRef.current.find((entry) => entry.group.key === groupKey)
         const others = (view?.classes ?? [])
           .map((entry) => entry.key)
           .filter((key) => key !== classKey)
-        const alreadyIsolated = !display.hiddenClasses.has(classKey) &&
-          others.every((key) => display.hiddenClasses.has(key))
+        const alreadyIsolated = !hidden.has(classKey) &&
+          others.every((key) => hidden.has(key))
         return { hiddenClasses: new Set(alreadyIsolated ? [] : others) }
       }, false),
     showAllClasses: (groupKey) =>

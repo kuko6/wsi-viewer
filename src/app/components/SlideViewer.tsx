@@ -176,8 +176,8 @@ export function SlideViewer(props: {
   annotations: ImageAnnotation[]
   annotationStyleResolver: AnnotationStyleResolver
   // Annotations to pick out while every other one fades (a hovered class in
-  // the class legend); null draws all of them alike.
-  highlightedAnnotationIds: ReadonlySet<string> | null
+  // the class legend, hidden or not); null draws all of them alike.
+  highlightedAnnotations: readonly ImageAnnotation[] | null
   wholeSlideSegmentationChunks: readonly WholeSlideSegmentationChunk[]
   wholeSlideSegmentationVisible: boolean
   // The whole image nuclei group's display settings (style, opacity, color).
@@ -384,7 +384,7 @@ export function SlideViewer(props: {
   const annotationLayers = useAnnotationLayers({
     annotations: props.annotations,
     styleResolver: props.annotationStyleResolver,
-    highlightedIds: props.highlightedAnnotationIds,
+    highlighted: props.highlightedAnnotations,
     zoom,
     isNavigating,
     selectedAnnotationId: props.selectedAnnotationId,

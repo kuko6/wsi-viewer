@@ -139,8 +139,9 @@ export function useAnnotationLayers(args: {
   // means the settings changed; document edits keep the same one.
   styleResolver: AnnotationStyleResolver
   // Annotations drawn at full strength over the rest, which fade; null when
-  // nothing is picked out.
-  highlightedIds: ReadonlySet<string> | null
+  // nothing is picked out. They need not be in `annotations`: a hidden
+  // class's members are drawn here alone while its legend row is hovered.
+  highlighted: readonly ImageAnnotation[] | null
   zoom: number
   isNavigating: boolean
   selectedAnnotationId: string | null
@@ -200,7 +201,7 @@ export function useAnnotationLayers(args: {
     draftTool,
     editingEnabled,
     hasImage,
-    highlightedIds,
+    highlighted,
     insertionHandle,
     polygonHoverPoint,
     selectedAnnotation,
@@ -215,7 +216,9 @@ export function useAnnotationLayers(args: {
   )
   const annotationChunkCacheRef = useRef<AnnotationPath[][]>([])
   const fillChunkCacheRef = useRef<ImageAnnotation[][]>([])
-  const annotationPaths = useMemo<AnnotationPath[]>(
+  // The paths in order, and the same entries by annotation id (the next
+  // render's cache, also read when highlighting).
+  const { annotationPaths, annotationPathById } = useMemo(
     () => {
       const previous = annotationPathCacheRef.current
       const next = new Map<string, AnnotationPathCacheEntry>()
@@ -247,7 +250,7 @@ export function useAnnotationLayers(args: {
         return entry.path
       })
       annotationPathCacheRef.current = next
-      return paths
+      return { annotationPaths: paths, annotationPathById: next }
     },
     [annotations, styleResolver],
   )
@@ -302,7 +305,7 @@ export function useAnnotationLayers(args: {
   // Fading is the layers' `opacity`, a uniform: it rebuilds no geometry or
   // colors, so hovering through the legend stays cheap with tens of
   // thousands of cells. Only the picked-out annotations are drawn again.
-  const dimmedOpacity = highlightedIds ? HIGHLIGHT_DIMMED_OPACITY : 1
+  const dimmedOpacity = highlighted ? HIGHLIGHT_DIMMED_OPACITY : 1
 
   // Only the selected annotation gets an invisible filled picking surface.
   // This makes dragging anywhere inside the region move it without returning
@@ -404,21 +407,29 @@ export function useAnnotationLayers(args: {
   // The picked-out annotations over the faded rest: outlines at full
   // strength and a little wider, or, zoomed out to dots, their dots. Both
   // stay built while highlighting and only swap visibility, like the
-  // layers they sit on, so navigating does not rebuild them.
-  const highlightPaths = useMemo(
-    () => highlightedIds
-      ? annotationPaths.filter((path) => highlightedIds.has(path.id))
-      : [],
-    [annotationPaths, highlightedIds],
-  )
+  // layers they sit on, so navigating does not rebuild them. A shown
+  // annotation reuses its cached closed path; a hidden one (not in the
+  // cache) gets one built for the hover.
+  const highlightPaths = useMemo<AnnotationPath[]>(() => {
+    if (!highlighted) return []
+    return highlighted.map((annotation) => {
+      const cached = annotationPathById.get(annotation.id)
+      if (cached && cached.points === annotation.points) return cached.path
+      return {
+        id: annotation.id,
+        path: [...annotation.points, annotation.points[0]],
+        style: styleResolver(annotation),
+      }
+    })
+  }, [annotationPathById, highlighted, styleResolver])
+  // Dots only matter when the slide is drawn as dots, which needs an
+  // overview of the shown annotations.
   const highlightDots = useMemo(
-    () => highlightedIds && overview
-      ? annotations.filter((annotation) => highlightedIds.has(annotation.id))
-      : [],
-    [annotations, highlightedIds, overview],
+    () => highlighted && overview ? highlighted : [],
+    [highlighted, overview],
   )
   const highlightLayers = useMemo<Layer[]>(() => {
-    if (!hasImage || !highlightedIds) return []
+    if (!hasImage || !highlighted) return []
     const layers: Layer[] = [
       new PathLayer<AnnotationPath>({
         id: `app-path-annotation-highlight-#${DETAIL_VIEW_ID}#`,
@@ -462,7 +473,7 @@ export function useAnnotationLayers(args: {
     hasImage,
     highlightDots,
     highlightPaths,
-    highlightedIds,
+    highlighted,
     styleResolver,
     useDots,
   ])

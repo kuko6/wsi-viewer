@@ -15,7 +15,11 @@ import { useChannels } from '../useChannels'
 import { usePaneDragAndDrop } from '../usePaneDragAndDrop'
 import { useWholeSlideSegmentation } from '../useWholeSlideSegmentation'
 import { useAnnotationDisplay } from '../useAnnotationDisplay'
-import { annotationClassKey, annotationGroupKey } from '../model/annotationDisplay'
+import {
+  annotationClassKey,
+  annotationGroupKey,
+  annotationVisibleInDisplay,
+} from '../model/annotationDisplay'
 import {
   useSmartSegmentation,
   type SmartSegmentationPrompt,
@@ -485,22 +489,24 @@ export function Pane(props: {
   // The legend row under the pointer or keyboard focus: its class stands out
   // on the slide while every other annotation fades.
   const [legendHoverClass, setLegendHoverClass] = useState<string | null>(null)
-  const highlightedAnnotationIds = useMemo(() => {
+  const highlightedAnnotations = useMemo(() => {
     if (!legendHoverClass || !showLegend || !legendGroup) return null
     const groupKey = legendGroup.group.key
-    const ids = new Set<string>()
-    for (const annotation of viewerAnnotations) {
-      if (
-        annotationGroupKey(annotation) === groupKey &&
-        annotationClassKey(annotation) === legendHoverClass
-      ) {
-        ids.add(annotation.id)
-      }
-    }
-    // A hidden class has nothing on the slide: fading the rest for it would
-    // only hide what is still shown.
-    return ids.size > 0 ? ids : null
-  }, [legendGroup, legendHoverClass, showLegend, viewerAnnotations])
+    // Drawn from every annotation, not only the shown ones, so pointing at a
+    // hidden class still shows where its cells are (a peek, like hovering a
+    // shown one). The group's other filters (Cells/Nuclei) still apply.
+    const display = legendGroup.display.hiddenClasses.has(legendHoverClass)
+      ? { ...legendGroup.display, hiddenClasses: new Set<string>() }
+      : legendGroup.display
+    const members = annotations.filter((annotation) =>
+      annotationGroupKey(annotation) === groupKey &&
+      annotationClassKey(annotation) === legendHoverClass &&
+      annotationVisibleInDisplay(annotation, display),
+    )
+    // An empty class (e.g. every member filtered out by Cells/Nuclei) has
+    // nothing to pick out: fading the rest for it would only hide them.
+    return members.length > 0 ? members : null
+  }, [annotations, legendGroup, legendHoverClass, showLegend])
 
   const displayTypeChoices = useMemo(
     () => displayTypeOptions(channels.sourcePixelType),
@@ -592,7 +598,7 @@ export function Pane(props: {
             smartSegmentationError={smartSegmentation.error}
             annotations={viewerAnnotations}
             annotationStyleResolver={annotationDisplay.styleResolver}
-            highlightedAnnotationIds={highlightedAnnotationIds}
+            highlightedAnnotations={highlightedAnnotations}
             wholeSlideSegmentationChunks={wholeSlideSegmentation.chunks}
             wholeSlideSegmentationVisible={wholeSlideNucleiVisible}
             wholeSlideSegmentationDisplay={annotationDisplay.modelGroup.display}
@@ -687,6 +693,13 @@ export function Pane(props: {
                         classKey,
                         visible,
                       )
+                }
+                onIsolateClass={(classKey, hiddenBefore) =>
+                  annotationDisplayActions.isolateClass(
+                    legendGroup.group.key,
+                    classKey,
+                    hiddenBefore,
+                  )
                 }
                 onHoverClass={setLegendHoverClass}
                 collapsed={legendCollapsed}
