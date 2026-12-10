@@ -197,7 +197,7 @@ App
   last tab closes the split too, except the last split, which stays empty. A dragged tab
   carries one pane: on a split's center it joins that split, on an edge it
   makes a new split, on a tab bar it moves to that position. The Pane menu's
-  Show Next/Previous Tab (Ctrl+Tab, Ctrl+Shift+Tab) cycle the focused split.
+  Show Next/Previous Tab (Cmd/Ctrl+Shift+] and [) cycle the focused split.
   **Maximize** (Pane menu, split menu, right click, a tab's double click,
   Cmd/Ctrl+Shift+Enter) makes one split fill the split area: its leaf
   carries `maximized` (`setMaximizedSplit`), and `PaneLayout`

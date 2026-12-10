@@ -531,14 +531,17 @@ function buildMenu() {
       },
       { type: "separator" },
       {
+        // Cmd+Shift+] / [ as in Safari and Terminal. With a modifier, so
+        // the brackets still type in text fields: a menu accelerator takes
+        // its key before the page sees it.
         label: "Show Next Tab",
-        accelerator: "Ctrl+Tab",
+        accelerator: "CmdOrCtrl+Shift+]",
         enabled: menuState.canSwitchTabs,
         click: () => win?.webContents.send("menu:next-tab"),
       },
       {
         label: "Show Previous Tab",
-        accelerator: "Ctrl+Shift+Tab",
+        accelerator: "CmdOrCtrl+Shift+[",
         enabled: menuState.canSwitchTabs,
         click: () => win?.webContents.send("menu:previous-tab"),
       },
