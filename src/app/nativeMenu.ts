@@ -1,4 +1,5 @@
 import type { LocalResourceRegistration } from '../lib/localResources'
+import type { PaneCommandState } from './model/paneCommands'
 
 type MenuHandlers = {
   openImages: (sources: LocalResourceRegistration[]) => void
@@ -12,39 +13,26 @@ type MenuHandlers = {
   matchToAnchor: () => void
   toggleSync: () => void
   toggleMaximized: () => void
+  toggleFloating: () => void
   closePane: () => void
 }
 
-export type MenuState = {
-  hasImage: boolean
+// The focused pane's commands (model/paneCommands.ts, which the pane menus
+// read too) plus its split's tab commands. electron/main.ts rebuilds the
+// menu from it (RendererMenuState there).
+export type MenuState = PaneCommandState & {
+  // The active tab can close: it has an image, or it is one of several tabs.
   canCloseTab: boolean
+  // The active split has more than one tab.
   canSwitchTabs: boolean
-  canMirror: boolean
-  canClosePane: boolean
-  canMaximize: boolean
-  maximized: boolean
-  canLink: boolean
-  synchronized: boolean
-  activeIsAnchor: boolean
 }
 
 let lastReportedMenuState: MenuState | null = null
 
-function menuStatesEqual(
-  a: MenuState,
-  b: MenuState,
-): boolean {
-  return (
-    a.hasImage === b.hasImage &&
-    a.canCloseTab === b.canCloseTab &&
-    a.canSwitchTabs === b.canSwitchTabs &&
-    a.canMirror === b.canMirror &&
-    a.canClosePane === b.canClosePane &&
-    a.canMaximize === b.canMaximize &&
-    a.maximized === b.maximized &&
-    a.canLink === b.canLink &&
-    a.synchronized === b.synchronized &&
-    a.activeIsAnchor === b.activeIsAnchor
+// Every field is a flag, so field by field is all equality needs.
+function menuStatesEqual(a: MenuState, b: MenuState): boolean {
+  return (Object.keys(a) as (keyof MenuState)[]).every(
+    (key) => a[key] === b[key],
   )
 }
 
@@ -61,6 +49,7 @@ const MENU_EVENTS = [
   'menu:match-to-anchor',
   'menu:toggle-sync',
   'menu:toggle-maximize',
+  'menu:toggle-float',
   'menu:close-pane',
 ] as const
 
@@ -82,6 +71,7 @@ const MENU_EVENT_HANDLERS: Record<
   'menu:match-to-anchor': (h) => h.matchToAnchor(),
   'menu:toggle-sync': (h) => h.toggleSync(),
   'menu:toggle-maximize': (h) => h.toggleMaximized(),
+  'menu:toggle-float': (h) => h.toggleFloating(),
   'menu:close-pane': (h) => h.closePane(),
 }
 

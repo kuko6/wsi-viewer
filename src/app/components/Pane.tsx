@@ -29,6 +29,8 @@ import { PaneMenuPopup } from './PaneMenuPopup'
 import { ClassLegend } from './ClassLegend'
 import { AnnotationMeasurementDetails } from './AnnotationMeasurementDetails'
 import { TabBar, type TabBarTab } from './TabBar'
+import { FloatingTitleBar } from './FloatingTitleBar'
+import type { PaneCommandState } from '../model/paneCommands'
 import { displayTypeOptions } from '../lib/displayTypeOptions'
 import { ANNOTATION_FILE_ACCEPT, IMAGE_FILE_ACCEPT } from '../lib/imageFileAccept'
 import {
@@ -56,13 +58,8 @@ export function Pane(props: {
   onOpenToolChange: (tool: ViewerTool) => void
   annotationListOpen: boolean
   onAnnotationListOpenChange: (open: boolean) => void
-  isAnchor: boolean
-  canLink: boolean
-  synchronized: boolean
-  canClosePane: boolean
-  // This split fills the split area / there are other splits to cover.
-  maximized: boolean
-  canMaximize: boolean
+  // What its menus may do (anchor, linking, maximize, floating, close).
+  commands: PaneCommandState
   paneActions: Omit<PaneActions, 'openImage'>
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
   onDismissError: () => void
@@ -337,6 +334,7 @@ export function Pane(props: {
   }, [deleteAllAnnotations, wholeSlideSegmentation])
   const paneDrag = usePaneDragAndDrop({
     tabCount: props.tabs.length,
+    acceptsTabs: !props.commands.floating,
     onPaneDrop: props.onPaneDrop,
   })
   // One action bundle for the chrome and context menu. openImage comes from
@@ -397,17 +395,25 @@ export function Pane(props: {
     if (selected.length > 0) props.onOpenSources(selected)
   }
 
+  // Annotation files dropped on an open image import into it. Anything else
+  // opens as images, except in a floating window: it holds one image, and
+  // image files would have to cross the preload's native file registration
+  // from another window's DOM, which is untried.
   const dropFiles = (files: FileList) => {
     const dropped = Array.from(files)
     if (dropped.length === 0) return
-    const annotationFiles = dropped.filter(isAnnotationDataFile)
-    if (pane.session && !pane.loading && !pane.closing && annotationFiles.length > 0) {
+    if (
+      pane.session &&
+      !pane.loading &&
+      !pane.closing &&
+      dropped.some(isAnnotationDataFile)
+    ) {
       onOpenToolChange('annotations')
       onAnnotationListOpenChange(true)
       void importDroppedFiles(dropped)
       return
     }
-    props.onOpenSources(dropped)
+    if (!props.commands.floating) props.onOpenSources(dropped)
   }
 
   const closeContextMenu = useCallback((restoreFocus = false) => {
@@ -560,26 +566,35 @@ export function Pane(props: {
         dropFiles(event.dataTransfer.files)
       }}
     >
-      <TabBar
-        tabs={props.tabs}
-        scrollMemory={props.tabScroll}
-        activeTabId={pane.id}
-        focused={props.active}
-        anchor={props.isAnchor && props.canLink}
-        draggingTabId={paneDrag.draggingTabId}
-        menuOpen={tabMenu !== null}
-        onSelectTab={props.onSelectTab}
-        onCloseTab={props.onCloseTab}
-        onTabDragStart={paneDrag.onTabDragStart}
-        onTabDragEnd={paneDrag.onTabDragEnd}
-        onTabDrop={props.onTabDrop}
-        onTabsDragOver={paneDrag.clearDropTarget}
-        onOpenImage={actions.openImage}
-        onOpenMenu={toggleTabMenu}
-        maximized={props.maximized}
-        canMaximize={props.canMaximize}
-        onToggleMaximized={actions.toggleMaximized}
-      />
+      {props.commands.floating ? (
+        <FloatingTitleBar
+          name={pane.session?.fileName ?? ''}
+          menuOpen={tabMenu !== null}
+          onOpenMenu={toggleTabMenu}
+          onDock={actions.toggleFloating}
+        />
+      ) : (
+        <TabBar
+          tabs={props.tabs}
+          scrollMemory={props.tabScroll}
+          activeTabId={pane.id}
+          focused={props.active}
+          anchor={props.commands.isAnchor && props.commands.canLink}
+          draggingTabId={paneDrag.draggingTabId}
+          menuOpen={tabMenu !== null}
+          onSelectTab={props.onSelectTab}
+          onCloseTab={props.onCloseTab}
+          onTabDragStart={paneDrag.onTabDragStart}
+          onTabDragEnd={paneDrag.onTabDragEnd}
+          onTabDrop={props.onTabDrop}
+          onTabsDragOver={paneDrag.clearDropTarget}
+          onOpenImage={actions.openImage}
+          onOpenMenu={toggleTabMenu}
+          maximized={props.commands.maximized}
+          canMaximize={props.commands.canMaximize}
+          onToggleMaximized={actions.toggleMaximized}
+        />
+      )}
       <main className="app-stage">
         {props.viewerLive && (
           <SlideViewer
@@ -803,26 +818,14 @@ export function Pane(props: {
           annotationImportNotice={annotationImportNotice}
           onImportAnnotations={(file) => void importAnnotationDocument(file)}
           onImportCellClasses={(file, groupKey) => void importCellClassFile(file, groupKey)}
-          isAnchor={props.isAnchor}
-          canLink={props.canLink}
-          synchronized={props.synchronized}
-          canClosePane={props.canClosePane}
-          maximized={props.maximized}
-          canMaximize={props.canMaximize}
+          commands={props.commands}
           onOpenToolChange={props.onOpenToolChange}
           actions={actions}
         />
         {contextMenuPoint && (
           <PaneMenuPopup
             point={contextMenuPoint}
-            loading={pane.loading}
-            hasImage={pane.session !== null}
-            isAnchor={props.isAnchor}
-            canLink={props.canLink}
-            synchronized={props.synchronized}
-            canClosePane={props.canClosePane}
-            maximized={props.maximized}
-            canMaximize={props.canMaximize}
+            commands={props.commands}
             classLegend={classLegendOption}
             segmentation={segmentationOption}
             importAnnotations={importAnnotationsOption}
@@ -835,14 +838,7 @@ export function Pane(props: {
             point={tabMenu.point}
             trigger={tabMenu.trigger}
             label="Split menu"
-            loading={pane.loading}
-            hasImage={pane.session !== null}
-            isAnchor={props.isAnchor}
-            canLink={props.canLink}
-            synchronized={props.synchronized}
-            canClosePane={props.canClosePane}
-            maximized={props.maximized}
-            canMaximize={props.canMaximize}
+            commands={props.commands}
             classLegend={classLegendOption}
             segmentation={segmentationOption}
             displayType={pane.session && !pane.loading

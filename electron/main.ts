@@ -280,32 +280,39 @@ function releaseLocalResourcesForOwner(ownerId: number) {
 // src/app/nativeMenu.ts). The menu is rebuilt from this object every time
 // it changes so checkmarks and enabled/disabled states stay in sync. Fields
 // describe the *active* pane, except canClosePane.
+// The renderer's MenuState (src/app/nativeMenu.ts): the focused pane's
+// commands, as its own pane menus see them, plus its split's tab commands.
 type RendererMenuState = {
   hasImage: boolean;
-  // The active tab can close: it has an image, or it is one of several tabs.
-  canCloseTab: boolean;
-  // The active split has more than one tab.
-  canSwitchTabs: boolean;
+  loading: boolean;
+  isAnchor: boolean;
+  canLink: boolean;
+  synchronized: boolean;
   canClosePane: boolean;
   // There are other splits to cover / the active split covers them.
   canMaximize: boolean;
   maximized: boolean;
-  canMirror: boolean;
-  canLink: boolean;
-  synchronized: boolean;
-  activeIsAnchor: boolean;
+  // The active pane can move into a window of its own / is in one.
+  canFloat: boolean;
+  floating: boolean;
+  // The active tab can close: it has an image, or it is one of several tabs.
+  canCloseTab: boolean;
+  // The active split has more than one tab.
+  canSwitchTabs: boolean;
 };
 let menuState: RendererMenuState = {
   hasImage: false,
-  canCloseTab: false,
-  canSwitchTabs: false,
+  loading: false,
+  isAnchor: false,
+  canLink: false,
+  synchronized: false,
   canClosePane: false,
   canMaximize: false,
   maximized: false,
-  canMirror: false,
-  canLink: false,
-  synchronized: false,
-  activeIsAnchor: false,
+  canFloat: false,
+  floating: false,
+  canCloseTab: false,
+  canSwitchTabs: false,
 };
 
 const IMAGE_FILTERS = [{
@@ -502,7 +509,7 @@ function buildMenu() {
       {
         label: "Mirror to New Pane",
         accelerator: "CmdOrCtrl+Shift+M",
-        enabled: menuState.canMirror,
+        enabled: menuState.hasImage,
         click: () => win?.webContents.send("menu:mirror"),
       },
       {
@@ -514,6 +521,13 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+Shift+Enter",
         enabled: menuState.maximized || menuState.canMaximize,
         click: () => win?.webContents.send("menu:toggle-maximize"),
+      },
+      {
+        label: "Float in New Window",
+        type: "checkbox",
+        checked: menuState.floating,
+        enabled: menuState.floating || menuState.canFloat,
+        click: () => win?.webContents.send("menu:toggle-float"),
       },
       { type: "separator" },
       {
@@ -530,10 +544,10 @@ function buildMenu() {
       },
       { type: "separator" },
       {
-        label: menuState.activeIsAnchor
+        label: menuState.isAnchor
           ? "Active Pane Is View Anchor"
           : "Set Active Pane as View Anchor",
-        enabled: menuState.hasImage && !menuState.activeIsAnchor,
+        enabled: menuState.hasImage && !menuState.isAnchor,
         click: () => win?.webContents.send("menu:set-sync-anchor"),
       },
       {
@@ -561,6 +575,9 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// Must match src/app/lib/floatingWindow.ts.
+const FLOATING_WINDOW_NAME_PREFIX = "wsi-floating-pane-";
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1200,
@@ -583,7 +600,48 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      // Floating panes render in child windows but run on this window's
+      // JavaScript, timers and animation frames. Throttled frames here would
+      // freeze every floating window while the main one is minimized or
+      // hidden behind them.
+      backgroundThrottling: false,
     },
+  });
+
+  // The renderer opens exactly one kind of window: an about:blank child for
+  // a floating pane (src/app/lib/floatingWindow.ts), which it fills and
+  // scripts itself. Nothing else may open a window.
+  const parent = win;
+  parent.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== "about:blank" || !frameName.startsWith(FLOATING_WINDOW_NAME_PREFIX)) {
+      return { action: "deny" };
+    }
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        minWidth: 320,
+        minHeight: 240,
+        autoHideMenuBar: true,
+        // The same inset title bar as the main window (createWindow); the
+        // renderer draws the bar itself.
+        ...(process.platform === "darwin"
+          ? {
+              titleBarStyle: "hiddenInset" as const,
+              trafficLightPosition: { x: 12, y: 9 },
+            }
+          : {}),
+      },
+    };
+  });
+  parent.webContents.on("did-create-window", (child) => {
+    child.webContents.on("will-navigate", (event) => event.preventDefault());
+    // A floating pane runs in the main window's renderer; without it the
+    // child would show a pane nobody drives any more.
+    const closeChild = () => {
+      if (!child.isDestroyed()) child.close();
+    };
+    parent.once("closed", closeChild);
+    child.once("closed", () => parent.off("closed", closeChild));
   });
 
   win.webContents.on("will-navigate", (event) => {

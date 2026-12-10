@@ -38,6 +38,31 @@ function insertionIndex(event: DragEvent<HTMLElement>): number {
   return index < 0 ? tabs.length : index
 }
 
+// The `…` button that opens a split's menu: at the end of its tab bar, or in
+// a floating window's title bar, which has no tabs.
+export function SplitMenuButton(props: {
+  className?: string
+  iconSize: number
+  open: boolean
+  onOpen: (anchor: HTMLElement) => void
+}) {
+  return (
+    <button
+      type="button"
+      className={['app-icon-button', props.className, props.open ? 'selected' : '']
+        .filter(Boolean)
+        .join(' ')}
+      aria-label="Split menu"
+      aria-haspopup="menu"
+      aria-expanded={props.open}
+      title="Split menu"
+      onClick={(event) => props.onOpen(event.currentTarget)}
+    >
+      <IconDots aria-hidden="true" size={props.iconSize} />
+    </button>
+  )
+}
+
 // How long the pointer rests on a tab before its full name shows.
 const NAME_TOOLTIP_DELAY_MS = 350
 
@@ -309,25 +334,22 @@ export function TabBar(props: {
       {props.maximized && (
         <button
           type="button"
-          className="app-icon-button app-tabbar-restore"
+          // Highlighted like a pressed toggle: the split is maximized.
+          className="app-icon-button app-tabbar-restore selected"
           aria-label="Restore Pane"
+          aria-pressed="true"
           title={withShortcut('Restore Pane', MAXIMIZE_PANE_ACCELERATOR)}
           onClick={props.onToggleMaximized}
         >
           <IconMaximize aria-hidden="true" size={14} />
         </button>
       )}
-      <button
-        type="button"
-        className={`app-icon-button app-tabbar-more${props.menuOpen ? ' selected' : ''}`}
-        aria-label="Split menu"
-        aria-haspopup="menu"
-        aria-expanded={props.menuOpen}
-        title="Split menu"
-        onClick={(event) => props.onOpenMenu(event.currentTarget)}
-      >
-        <IconDots aria-hidden="true" size={14} />
-      </button>
+      <SplitMenuButton
+        className="app-tabbar-more"
+        iconSize={14}
+        open={props.menuOpen}
+        onOpen={props.onOpenMenu}
+      />
     </div>
   )
 }

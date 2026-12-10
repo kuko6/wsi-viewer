@@ -8,7 +8,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { PaneActions } from '../../types'
+import type { PaneCommandState } from '../model/paneCommands'
 import { PaneMenu } from './PaneMenu'
+import { usePaneWindow } from '../paneWindow'
 
 type MenuPoint = { x: number; y: number }
 
@@ -21,14 +23,7 @@ const MENU_GUTTER = 8
 // click elsewhere, blur or resize.
 export function PaneMenuPopup(props: {
   point: MenuPoint
-  loading: boolean
-  hasImage: boolean
-  isAnchor: boolean
-  canLink: boolean
-  synchronized: boolean
-  canClosePane: boolean
-  maximized: boolean
-  canMaximize: boolean
+  commands: PaneCommandState
   classLegend: { visible: boolean; onToggle: () => void } | null
   segmentation?: ComponentProps<typeof PaneMenu>['segmentation']
   displayType?: ComponentProps<typeof PaneMenu>['displayType']
@@ -41,6 +36,9 @@ export function PaneMenuPopup(props: {
   actions: PaneActions
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  // The pane's window: the main one, or the floating window it is in.
+  const paneWindow = usePaneWindow()
+  const paneDocument = paneWindow.document
   const [position, setPosition] = useState(props.point)
   const { onClose, trigger } = props
 
@@ -51,24 +49,24 @@ export function PaneMenuPopup(props: {
     const width = menu.offsetWidth
     const height = menu.offsetHeight
     const preferredX =
-      props.point.x + width + gutter <= window.innerWidth
+      props.point.x + width + gutter <= paneWindow.innerWidth
         ? props.point.x
         : props.point.x - width
     const preferredY =
-      props.point.y + height + gutter <= window.innerHeight
+      props.point.y + height + gutter <= paneWindow.innerHeight
         ? props.point.y
         : props.point.y - height
     setPosition({
       x: Math.max(
         gutter,
-        Math.min(preferredX, window.innerWidth - width - gutter),
+        Math.min(preferredX, paneWindow.innerWidth - width - gutter),
       ),
       y: Math.max(
         gutter,
-        Math.min(preferredY, window.innerHeight - height - gutter),
+        Math.min(preferredY, paneWindow.innerHeight - height - gutter),
       ),
     })
-  }, [props.point])
+  }, [paneWindow, props.point])
 
   useEffect(() => {
     const menu = menuRef.current
@@ -93,21 +91,21 @@ export function PaneMenuPopup(props: {
       onClose(true)
     }
     const onWindowChange = () => onClose()
-    document.addEventListener('pointerdown', onDocumentPointerDown, true)
-    document.addEventListener('keydown', onDocumentKeyDown)
-    window.addEventListener('blur', onWindowChange)
-    window.addEventListener('resize', onWindowChange)
+    paneDocument.addEventListener('pointerdown', onDocumentPointerDown, true)
+    paneDocument.addEventListener('keydown', onDocumentKeyDown)
+    paneWindow.addEventListener('blur', onWindowChange)
+    paneWindow.addEventListener('resize', onWindowChange)
     return () => {
-      document.removeEventListener(
+      paneDocument.removeEventListener(
         'pointerdown',
         onDocumentPointerDown,
         true,
       )
-      document.removeEventListener('keydown', onDocumentKeyDown)
-      window.removeEventListener('blur', onWindowChange)
-      window.removeEventListener('resize', onWindowChange)
+      paneDocument.removeEventListener('keydown', onDocumentKeyDown)
+      paneWindow.removeEventListener('blur', onWindowChange)
+      paneWindow.removeEventListener('resize', onWindowChange)
     }
-  }, [onClose, trigger])
+  }, [onClose, paneDocument, paneWindow, trigger])
 
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Tab') {
@@ -132,7 +130,7 @@ export function PaneMenuPopup(props: {
     if (items.length === 0) return
     event.preventDefault()
     const currentIndex = items.indexOf(
-      document.activeElement as HTMLButtonElement,
+      paneDocument.activeElement as HTMLButtonElement,
     )
     const nextIndex =
       event.key === 'Home'
@@ -160,14 +158,7 @@ export function PaneMenuPopup(props: {
     >
       <PaneMenu
         variant="context"
-        loading={props.loading}
-        hasImage={props.hasImage}
-        isAnchor={props.isAnchor}
-        canLink={props.canLink}
-        synchronized={props.synchronized}
-        canClosePane={props.canClosePane}
-        maximized={props.maximized}
-        canMaximize={props.canMaximize}
+        commands={props.commands}
         classLegend={props.classLegend}
         segmentation={props.segmentation}
         displayType={props.displayType}
@@ -176,6 +167,6 @@ export function PaneMenuPopup(props: {
         actions={props.actions}
       />
     </div>,
-    document.body,
+    paneDocument.body,
   )
 }

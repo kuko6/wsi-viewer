@@ -15,6 +15,7 @@ export type PaneActions = {
   matchToAnchor: () => void
   toggleSynchronized: () => void
   toggleMaximized: () => void
+  toggleFloating: () => void
   closePane: () => void
 }
 

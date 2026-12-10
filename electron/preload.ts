@@ -14,6 +14,7 @@ const RECEIVE_CHANNELS = new Set([
   'menu:set-sync-anchor',
   'menu:split-below',
   'menu:split-right',
+  'menu:toggle-float',
   'menu:toggle-maximize',
   'menu:toggle-sync',
   'smart-segmentation:status',

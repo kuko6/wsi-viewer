@@ -10,6 +10,8 @@ import {
 import type { PaneActions, SegmentationMode } from '../../types'
 import type { DisplayTypeOption } from '../lib/displayTypeOptions'
 import type { DisplayType } from '../useChannels'
+import type { PaneCommandState } from '../model/paneCommands'
+import { usePaneWindow } from '../paneWindow'
 import {
   IconPolygon,
   IconCheck,
@@ -21,6 +23,8 @@ import {
   IconLayoutRows,
   IconLink,
   IconListDetails,
+  IconPictureInPictureOff,
+  IconPictureInPictureOn,
   IconSquareX,
   IconTarget,
   IconZoomCheck,
@@ -122,6 +126,8 @@ function SegmentationSubmenu(props: {
   runAction: (action: () => void) => void
 }) {
   const { segmentation, runAction } = props
+  // The pane's window: the main one, or the floating window it is in.
+  const paneWindow = usePaneWindow()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
   const closeTimerRef = useRef<number | null>(null)
@@ -139,7 +145,7 @@ function SegmentationSubmenu(props: {
     cancelClose()
     // Closing with focus inside would drop it on the body, where the menu's
     // keys no longer reach; hand it back to the row instead.
-    if (focusTrigger || submenuRef.current?.contains(document.activeElement)) {
+    if (focusTrigger || submenuRef.current?.contains(paneWindow.document.activeElement)) {
       triggerRef.current?.focus()
     }
     setOpen(false)
@@ -179,15 +185,15 @@ function SegmentationSubmenu(props: {
     const firstItemOffset =
       (submenu.firstElementChild?.getBoundingClientRect().top ?? box.top) - box.top
     const rightSide = menu.right - SUBMENU_OVERLAP
-    const left = rightSide + box.width + SUBMENU_GUTTER <= window.innerWidth
+    const left = rightSide + box.width + SUBMENU_GUTTER <= paneWindow.innerWidth
       ? rightSide
       : Math.max(SUBMENU_GUTTER, menu.left + SUBMENU_OVERLAP - box.width)
     const top = Math.max(
       SUBMENU_GUTTER,
-      Math.min(row.top - firstItemOffset, window.innerHeight - box.height - SUBMENU_GUTTER),
+      Math.min(row.top - firstItemOffset, paneWindow.innerHeight - box.height - SUBMENU_GUTTER),
     )
     setPosition({ left, top })
-  }, [open, position])
+  }, [open, paneWindow, position])
 
   useEffect(() => {
     if (!open || !position || !focusFirstRef.current) return
@@ -231,7 +237,7 @@ function SegmentationSubmenu(props: {
       event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
     )
     if (items.length === 0) return
-    const current = items.indexOf(document.activeElement as HTMLButtonElement)
+    const current = items.indexOf(paneWindow.document.activeElement as HTMLButtonElement)
     const next =
       event.key === 'Home'
         ? 0
@@ -324,15 +330,7 @@ function SegmentationSubmenu(props: {
 // PaneMenuPopup) on right click and from the tab bar's split menu.
 export function PaneMenu(props: {
   variant: 'drawer' | 'context'
-  loading: boolean
-  hasImage: boolean
-  isAnchor: boolean
-  canLink: boolean
-  synchronized: boolean
-  canClosePane: boolean
-  // This split fills the split area; canMaximize while there are others.
-  maximized: boolean
-  canMaximize: boolean
+  commands: PaneCommandState
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
   // The pane's imported segmentation, as its display settings have it: which
@@ -353,6 +351,7 @@ export function PaneMenu(props: {
   actions: PaneActions
 }) {
   const contextMenu = props.variant === 'context'
+  const { commands } = props
   const classLegend = props.classLegend
   const segmentation = contextMenu ? props.segmentation : null
   const displayType = props.displayType
@@ -375,14 +374,15 @@ export function PaneMenu(props: {
         contextMenu={contextMenu}
         icon={IconFolderOpen}
         label="Open image…"
-        disabled={props.loading}
+        // A floating window holds one image (see Pane's dropFiles).
+        disabled={commands.loading || commands.floating}
         onClick={() => runAction(props.actions.openImage)}
       />
       <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconX}
         label="Close image"
-        disabled={!props.hasImage}
+        disabled={!commands.hasImage}
         onClick={() => runAction(props.actions.closeImage)}
       />
       {importAnnotations && (
@@ -415,22 +415,22 @@ export function PaneMenu(props: {
         contextMenu={contextMenu}
         icon={IconSquareHalf}
         label="Mirror pane"
-        disabled={!props.hasImage}
+        disabled={!commands.hasImage}
         onClick={() => runAction(props.actions.mirror)}
       />
       <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconMaximize}
         label="Maximize pane"
-        disabled={!props.maximized && !props.canMaximize}
+        disabled={!commands.maximized && !commands.canMaximize}
         // A toggle like Synchronize movement: on, it reads in accent and is
         // checked; the inspector stays open so the change shows beside it.
-        active={props.maximized}
-        checked={props.maximized}
+        active={commands.maximized}
+        checked={commands.maximized}
         title={
-          props.maximized
+          commands.maximized
             ? 'Show every split again'
-            : props.canMaximize
+            : commands.canMaximize
               ? 'Fill the window with this split; the others stay as they are'
               : 'Split the window to maximize one pane'
         }
@@ -440,14 +440,31 @@ export function PaneMenu(props: {
             : props.actions.toggleMaximized
         }
       />
+      <PaneMenuItem
+        contextMenu={contextMenu}
+        // On floats the image out; Off, shown while it floats, brings it back.
+        icon={commands.floating ? IconPictureInPictureOff : IconPictureInPictureOn}
+        label="Float in new window"
+        disabled={!commands.floating && !commands.canFloat}
+        active={commands.floating}
+        checked={commands.floating}
+        title={
+          commands.floating
+            ? 'Put this image back into the main window'
+            : commands.canFloat
+              ? 'Move this image into a window of its own'
+              : 'Open an image to float it in a new window'
+        }
+        onClick={() => runAction(props.actions.toggleFloating)}
+      />
       <div className="app-menu-sep" role="separator" />
       <PaneMenuItem
         contextMenu={contextMenu}
         icon={IconTarget}
-        label={props.isAnchor ? 'View anchor' : 'Set as view anchor'}
-        disabled={!props.hasImage}
-        active={props.isAnchor}
-        checked={props.isAnchor}
+        label={commands.isAnchor ? 'View anchor' : 'Set as view anchor'}
+        disabled={!commands.hasImage}
+        active={commands.isAnchor}
+        checked={commands.isAnchor}
         title="Use this pane as the source for one-shot view matching"
         onClick={() => runAction(props.actions.setAnchor)}
       />
@@ -455,7 +472,7 @@ export function PaneMenu(props: {
         contextMenu={contextMenu}
         icon={IconZoomCheck}
         label="Match view to anchor"
-        disabled={!props.canLink}
+        disabled={!commands.canLink}
         title="Match the anchor position and zoom while preserving each pane's rotation"
         onClick={() => runAction(props.actions.matchToAnchor)}
       />
@@ -463,9 +480,9 @@ export function PaneMenu(props: {
         contextMenu={contextMenu}
         icon={IconLink}
         label="Synchronize movement"
-        disabled={!props.canLink}
-        active={props.synchronized}
-        checked={props.synchronized}
+        disabled={!commands.canLink}
+        active={commands.synchronized}
+        checked={commands.synchronized}
         title="Move and zoom panes together while preserving their offsets"
         onClick={
           contextMenu
@@ -525,7 +542,7 @@ export function PaneMenu(props: {
         contextMenu={contextMenu}
         icon={IconSquareX}
         label="Close pane"
-        disabled={!props.canClosePane}
+        disabled={!commands.canClosePane}
         destructive
         onClick={() => runAction(props.actions.closePane)}
       />
