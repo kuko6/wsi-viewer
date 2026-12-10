@@ -27,6 +27,8 @@ export function PaneMenuPopup(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
+  maximized: boolean
+  canMaximize: boolean
   classLegend: { visible: boolean; onToggle: () => void } | null
   segmentation?: ComponentProps<typeof PaneMenu>['segmentation']
   displayType?: ComponentProps<typeof PaneMenu>['displayType']
@@ -164,6 +166,8 @@ export function PaneMenuPopup(props: {
         canLink={props.canLink}
         synchronized={props.synchronized}
         canClosePane={props.canClosePane}
+        maximized={props.maximized}
+        canMaximize={props.canMaximize}
         classLegend={props.classLegend}
         segmentation={props.segmentation}
         displayType={props.displayType}

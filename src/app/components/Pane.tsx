@@ -60,6 +60,9 @@ export function Pane(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
+  // This split fills the split area / there are other splits to cover.
+  maximized: boolean
+  canMaximize: boolean
   paneActions: Omit<PaneActions, 'openImage'>
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
   onDismissError: () => void
@@ -573,6 +576,9 @@ export function Pane(props: {
         onTabsDragOver={paneDrag.clearDropTarget}
         onOpenImage={actions.openImage}
         onOpenMenu={toggleTabMenu}
+        maximized={props.maximized}
+        canMaximize={props.canMaximize}
+        onToggleMaximized={actions.toggleMaximized}
       />
       <main className="app-stage">
         {props.viewerLive && (
@@ -801,6 +807,8 @@ export function Pane(props: {
           canLink={props.canLink}
           synchronized={props.synchronized}
           canClosePane={props.canClosePane}
+          maximized={props.maximized}
+          canMaximize={props.canMaximize}
           onOpenToolChange={props.onOpenToolChange}
           actions={actions}
         />
@@ -813,6 +821,8 @@ export function Pane(props: {
             canLink={props.canLink}
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
+            maximized={props.maximized}
+            canMaximize={props.canMaximize}
             classLegend={classLegendOption}
             segmentation={segmentationOption}
             importAnnotations={importAnnotationsOption}
@@ -831,6 +841,8 @@ export function Pane(props: {
             canLink={props.canLink}
             synchronized={props.synchronized}
             canClosePane={props.canClosePane}
+            maximized={props.maximized}
+            canMaximize={props.canMaximize}
             classLegend={classLegendOption}
             segmentation={segmentationOption}
             displayType={pane.session && !pane.loading

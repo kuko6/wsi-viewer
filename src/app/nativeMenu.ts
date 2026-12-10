@@ -11,6 +11,7 @@ type MenuHandlers = {
   setAnchor: () => void
   matchToAnchor: () => void
   toggleSync: () => void
+  toggleMaximized: () => void
   closePane: () => void
 }
 
@@ -20,6 +21,8 @@ export type MenuState = {
   canSwitchTabs: boolean
   canMirror: boolean
   canClosePane: boolean
+  canMaximize: boolean
+  maximized: boolean
   canLink: boolean
   synchronized: boolean
   activeIsAnchor: boolean
@@ -37,6 +40,8 @@ function menuStatesEqual(
     a.canSwitchTabs === b.canSwitchTabs &&
     a.canMirror === b.canMirror &&
     a.canClosePane === b.canClosePane &&
+    a.canMaximize === b.canMaximize &&
+    a.maximized === b.maximized &&
     a.canLink === b.canLink &&
     a.synchronized === b.synchronized &&
     a.activeIsAnchor === b.activeIsAnchor
@@ -55,6 +60,7 @@ const MENU_EVENTS = [
   'menu:set-sync-anchor',
   'menu:match-to-anchor',
   'menu:toggle-sync',
+  'menu:toggle-maximize',
   'menu:close-pane',
 ] as const
 
@@ -75,6 +81,7 @@ const MENU_EVENT_HANDLERS: Record<
   'menu:set-sync-anchor': (h) => h.setAnchor(),
   'menu:match-to-anchor': (h) => h.matchToAnchor(),
   'menu:toggle-sync': (h) => h.toggleSync(),
+  'menu:toggle-maximize': (h) => h.toggleMaximized(),
   'menu:close-pane': (h) => h.closePane(),
 }
 

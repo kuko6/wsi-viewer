@@ -13,6 +13,7 @@ import type { DisplayType } from '../useChannels'
 import {
   IconPolygon,
   IconCheck,
+  IconMaximize,
   IconChevronRight,
   IconFileImport,
   IconFolderOpen,
@@ -329,6 +330,9 @@ export function PaneMenu(props: {
   canLink: boolean
   synchronized: boolean
   canClosePane: boolean
+  // This split fills the split area; canMaximize while there are others.
+  maximized: boolean
+  canMaximize: boolean
   // Present while a visible group is colored by class in this pane.
   classLegend?: { visible: boolean; onToggle: () => void } | null
   // The pane's imported segmentation, as its display settings have it: which
@@ -413,6 +417,28 @@ export function PaneMenu(props: {
         label="Mirror pane"
         disabled={!props.hasImage}
         onClick={() => runAction(props.actions.mirror)}
+      />
+      <PaneMenuItem
+        contextMenu={contextMenu}
+        icon={IconMaximize}
+        label="Maximize pane"
+        disabled={!props.maximized && !props.canMaximize}
+        // A toggle like Synchronize movement: on, it reads in accent and is
+        // checked; the inspector stays open so the change shows beside it.
+        active={props.maximized}
+        checked={props.maximized}
+        title={
+          props.maximized
+            ? 'Show every split again'
+            : props.canMaximize
+              ? 'Fill the window with this split; the others stay as they are'
+              : 'Split the window to maximize one pane'
+        }
+        onClick={
+          contextMenu
+            ? () => runAction(props.actions.toggleMaximized)
+            : props.actions.toggleMaximized
+        }
       />
       <div className="app-menu-sep" role="separator" />
       <PaneMenuItem

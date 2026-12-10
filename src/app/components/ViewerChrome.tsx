@@ -117,6 +117,8 @@ export function ViewerChrome(props: {
   canLink: boolean;
   synchronized: boolean;
   canClosePane: boolean;
+  maximized: boolean;
+  canMaximize: boolean;
   onOpenToolChange: (tool: ViewerTool) => void;
   actions: PaneActions;
 }) {
@@ -230,6 +232,8 @@ export function ViewerChrome(props: {
           canLink={props.canLink}
           synchronized={props.synchronized}
           canClosePane={props.canClosePane}
+          maximized={props.maximized}
+          canMaximize={props.canMaximize}
           classLegend={props.classLegend}
           onRequestClose={() => props.onOpenToolChange(null)}
           actions={props.actions}

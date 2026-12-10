@@ -9,6 +9,7 @@ import type { ImageSource } from '../../lib/loaders'
 import type { PaneDropZone } from '../../types'
 import {
   buildLayoutGeometry,
+  findLeafWithTab,
   layoutLeaves,
   type LayoutDirection,
   type LayoutDivider,
@@ -74,6 +75,8 @@ function PaneDivider(props: {
 export function PaneLayout(props: {
   panes: PaneState[]
   layout: LayoutNode
+  // A tab of the split that fills the whole area, or null (see Workspace).
+  maximizedPaneId: string | null
   activePaneId: string
   onActivate: (paneId: string) => void
   onOpenSources: (paneId: string, sources: ImageSource[]) => void
@@ -91,6 +94,7 @@ export function PaneLayout(props: {
     setAnchor: (paneId: string) => void
     matchToAnchor: () => void
     toggleSynchronized: () => void
+    toggleMaximized: (paneId: string) => void
     closePane: (paneId: string) => void
   }
   onPaneDrop: (
@@ -146,17 +150,24 @@ export function PaneLayout(props: {
     return () => observer.disconnect()
   }, [])
 
+  const maximizedFrontId = props.maximizedPaneId
+    ? findLeafWithTab(props.layout, props.maximizedPaneId)?.paneId ?? null
+    : null
+  // A maximized split takes the whole area. The splits it covers keep their
+  // own rects, hidden like background tabs, so their viewers are not resized
+  // (no refit, no tile refetch) and restoring is only a layout change. The
+  // dividers go: there is nothing to resize while one split fills the area.
   const geometry = useMemo(() => {
     const paneRects = new Map<string, LayoutRect>()
     const dividers: LayoutDivider[] = []
-    buildLayoutGeometry(
-      props.layout,
-      { x: 0, y: 0, ...containerSize },
-      paneRects,
-      dividers,
-    )
-    return { paneRects, dividers }
-  }, [containerSize, props.layout])
+    const area = { x: 0, y: 0, ...containerSize }
+    buildLayoutGeometry(props.layout, area, paneRects, dividers)
+    if (maximizedFrontId && paneRects.has(maximizedFrontId)) {
+      paneRects.set(maximizedFrontId, area)
+      return { paneRects, dividers: [], covering: maximizedFrontId }
+    }
+    return { paneRects, dividers, covering: null }
+  }, [containerSize, maximizedFrontId, props.layout])
   // Every split's tabs. A background tab is laid out at its split's rect but
   // hidden, so it keeps loading and resizing at the right size and comes to
   // the front without a refit. Only the front tab gets the list: every pane
@@ -191,7 +202,7 @@ export function PaneLayout(props: {
   return (
     <div
       ref={containerRef}
-      className={`app-pane-layout${geometry.paneRects.size > 1 ? ' multiple' : ''}`}
+      className={`app-pane-layout${geometry.paneRects.size > 1 && !geometry.covering ? ' multiple' : ''}`}
     >
       {orderedPanes.map((pane) => {
         const frontId = tabs.frontByTab.get(pane.id)
@@ -199,7 +210,9 @@ export function PaneLayout(props: {
         const background = frontId !== undefined && !front
         const rect = frontId ? geometry.paneRects.get(frontId) : undefined
         const parked = !rect
-        const hidden = parked || background
+        const covered =
+          geometry.covering !== null && frontId !== geometry.covering
+        const hidden = parked || background || covered
         return (
           <div
             key={pane.id}
@@ -207,6 +220,7 @@ export function PaneLayout(props: {
               'app-pane-position',
               parked ? 'parked' : '',
               background ? 'background' : '',
+              covered && !parked ? 'covered' : '',
               pane.closing ? 'closing' : '',
               !hidden && pane.id === props.activePaneId ? 'active' : '',
             ]
@@ -248,6 +262,8 @@ export function PaneLayout(props: {
               canLink={props.canLink}
               synchronized={props.synchronized}
               canClosePane={geometry.paneRects.size > 1}
+              maximized={front && geometry.covering === pane.id}
+              canMaximize={geometry.paneRects.size > 1}
               paneActions={{
                 closeImage: () =>
                   props.paneActionCallbacks.closeImage(pane.id),
@@ -260,6 +276,8 @@ export function PaneLayout(props: {
                 matchToAnchor: props.paneActionCallbacks.matchToAnchor,
                 toggleSynchronized:
                   props.paneActionCallbacks.toggleSynchronized,
+                toggleMaximized: () =>
+                  props.paneActionCallbacks.toggleMaximized(pane.id),
                 closePane: () => props.paneActionCallbacks.closePane(pane.id),
               }}
               onPaneDrop={(sourceId, zone) =>

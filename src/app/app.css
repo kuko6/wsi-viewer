@@ -306,12 +306,14 @@ button:disabled {
   overflow: hidden;
 }
 
-/* A background tab sits at its split's rect, hidden (PaneLayout).
+/* A background tab sits at its split's rect, hidden (PaneLayout), and so
+   do the splits a maximized split covers.
    Descendants can turn `visibility` back on (a tab's close button does), so
    opacity hides them for good; the element is also `inert`, which no
    descendant can undo, so nothing in it takes clicks or focus. */
 .app-pane-position.parked,
 .app-pane-position.background,
+.app-pane-position.covered,
 .app-pane-position.closing {
   visibility: hidden;
   opacity: 0;
@@ -572,6 +574,17 @@ button:disabled {
 .app-tabbar-more {
   margin-right: var(--space-4);
   margin-left: auto;
+}
+
+/* Shown only while the split is maximized, so the way back is where the
+   split's other controls are. */
+.app-tabbar-restore {
+  align-self: center;
+  margin-left: auto;
+}
+
+.app-tabbar-restore + .app-tabbar-more {
+  margin-left: var(--space-2);
 }
 
 .app-pane-drop-overlay {

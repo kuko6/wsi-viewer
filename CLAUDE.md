@@ -25,7 +25,7 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 
 ### Currently implemented
 
-- Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
+- Panes: splitting, mirroring, maximizing, "vscode-style" reordering — capped at **4**
   visible panes (cap worth reconsidering eventually); several images per
   split as tabs, **64** open images in all, **8** with a live viewer
 - Channel selection incl. automatic intensity selection, an interactive sampled
@@ -191,6 +191,15 @@ App
   carries one pane: on a split's center it joins that split, on an edge it
   makes a new split, on a tab bar it moves to that position. The Pane menu's
   Show Next/Previous Tab (Ctrl+Tab, Ctrl+Shift+Tab) cycle the focused split.
+  **Maximize** (Pane menu, split menu, right click, a tab's double click,
+  Cmd/Ctrl+Shift+Enter) makes one split fill the split area:
+  `Workspace` keeps its front tab id in `maximizedPaneId`, and `PaneLayout`
+  gives that split the whole area while the others stay at their own rects,
+  hidden (`.covered`) and still "visible" to the pool, so they keep their
+  viewers, views, sizes and sync and restoring is instant. Dividers hide
+  while maximized; a Restore button shows in that split's tab bar.
+  `followMaximizedSplit` (in `commitLayout`) keeps it maximized through tab
+  switches and closes, and restores when a split is added or removed.
   Only the front tab renders the split's tab strip (`PaneLayout` passes the
   others none, or the tab count would be quadratic); the strip's scroll
   position is kept in `PaneLayout` under each tab's pane id.

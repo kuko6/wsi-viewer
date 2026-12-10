@@ -3,6 +3,8 @@ import type { ImageSource } from '../../lib/loaders'
 import {
   addTabs,
   findLeafWithTab,
+  followMaximizedSplit,
+  layoutLeaves,
   moveTabToEdge,
   moveTabToSplit,
   paneIdsInLayout,
@@ -89,6 +91,11 @@ export function Workspace() {
   const [annotationListOpen, setAnnotationListOpen] = useState(false)
   const [anchorPaneId, setAnchorPaneId] = useState(panes[0].id)
   const [synchronized, setSynchronized] = useState(false)
+  // The split filling the whole split area, named by its front tab, or null.
+  // The others stay laid out at their own rects behind it (PaneLayout), so
+  // they keep their viewers, views and sizes and restoring is instant.
+  const [maximizedPaneId, setMaximizedPaneId] = useState<string | null>(null)
+  const maximizedPaneIdRef = useRef(maximizedPaneId)
   const [workspaceNotice, setWorkspaceNotice] = useState<{
     id: number
     message: string
@@ -108,8 +115,18 @@ export function Workspace() {
   // render: a tab coming to the front is never shown without its viewer.
   const commitLayout = useCallback(
     (next: LayoutNode) => {
+      const previous = layoutRef.current
       layoutRef.current = next
       setLayout(next)
+
+      const maximized = maximizedPaneIdRef.current
+      if (maximized && previous) {
+        const followed = followMaximizedSplit(previous, next, maximized)
+        if (followed !== maximized) {
+          maximizedPaneIdRef.current = followed
+          setMaximizedPaneId(followed)
+        }
+      }
 
       const ranked = rankPanesByRecency(
         paneRecencyRef.current,
@@ -230,6 +247,28 @@ export function Workspace() {
       showTab(leaf.tabs[(index + step + count) % count])
     },
     [showTab],
+  )
+
+  // Maximizes the split holding paneId, or restores the layout when that
+  // split is the maximized one. A lone split has nothing to cover.
+  const toggleMaximized = useCallback(
+    (paneId: string) => {
+      const current = layoutRef.current
+      const leaf = current ? findLeafWithTab(current, paneId) : null
+      if (!current || !leaf || !canUsePane(paneId)) return
+      const maximized = maximizedPaneIdRef.current
+      const next =
+        maximized && leaf.tabs.includes(maximized)
+          ? null
+          : layoutLeaves(current).length > 1
+            ? leaf.paneId
+            : null
+      maximizedPaneIdRef.current = next
+      setMaximizedPaneId(next)
+      // The covered splits cannot hold focus.
+      if (next) activatePane(next)
+    },
+    [activatePane, canUsePane],
   )
 
   const splitPane = useCallback(
@@ -552,6 +591,7 @@ export function Workspace() {
       setAnchor: () => setAnchorPaneId(activePaneIdRef.current),
       matchToAnchor: () => matchVisiblePanesViewTo(anchorPaneId),
       toggleSync: () => setSynchronized((current) => !current),
+      toggleMaximized: () => toggleMaximized(activePaneIdRef.current),
       closePane: () => void closePane(activePaneIdRef.current),
     })
   }, [
@@ -563,6 +603,7 @@ export function Workspace() {
     mirrorPane,
     openSources,
     splitPane,
+    toggleMaximized,
   ])
 
   const visiblePaneIds = useMemo(() => paneIdsInLayout(layout), [layout])
@@ -588,6 +629,10 @@ export function Workspace() {
     [activePaneId, layout],
   )
   const activeHasError = activePane?.error != null
+  const splitCount = visiblePaneIds.length
+  const activeMaximized =
+    maximizedPaneId !== null &&
+    findLeafWithTab(layout, activePaneId)?.tabs.includes(maximizedPaneId) === true
   useEffect(() => {
     const hasImage = activePane?.session != null && !activePane.closing
     reportMenuState({
@@ -596,6 +641,8 @@ export function Workspace() {
       canSwitchTabs: activeTabCount > 1,
       canMirror: hasImage,
       canClosePane: availablePaneCount > 1,
+      canMaximize: splitCount > 1,
+      maximized: activeMaximized,
       canLink,
       synchronized,
       activeIsAnchor: activePane?.id === anchorPaneId,
@@ -605,10 +652,12 @@ export function Workspace() {
     activePane?.session,
     activePane?.id,
     activeHasError,
+    activeMaximized,
     activeTabCount,
     anchorPaneId,
     availablePaneCount,
     canLink,
+    splitCount,
     synchronized,
   ])
 
@@ -706,6 +755,7 @@ export function Workspace() {
       <PaneLayout
         panes={panes}
         layout={layout}
+        maximizedPaneId={maximizedPaneId}
         activePaneId={activePaneId}
         onActivate={activatePane}
         onOpenSources={openSources}
@@ -724,6 +774,7 @@ export function Workspace() {
           matchToAnchor,
           toggleSynchronized: () =>
             setSynchronized((current) => !current),
+          toggleMaximized,
           closePane: (paneId) => void closePane(paneId),
         }}
         onPaneDrop={moveTab}

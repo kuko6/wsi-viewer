@@ -287,6 +287,9 @@ type RendererMenuState = {
   // The active split has more than one tab.
   canSwitchTabs: boolean;
   canClosePane: boolean;
+  // There are other splits to cover / the active split covers them.
+  canMaximize: boolean;
+  maximized: boolean;
   canMirror: boolean;
   canLink: boolean;
   synchronized: boolean;
@@ -297,6 +300,8 @@ let menuState: RendererMenuState = {
   canCloseTab: false,
   canSwitchTabs: false,
   canClosePane: false,
+  canMaximize: false,
+  maximized: false,
   canMirror: false,
   canLink: false,
   synchronized: false,
@@ -499,6 +504,16 @@ function buildMenu() {
         accelerator: "CmdOrCtrl+Shift+M",
         enabled: menuState.canMirror,
         click: () => win?.webContents.send("menu:mirror"),
+      },
+      {
+        // The renderer's tab bar quotes this accelerator
+        // (MAXIMIZE_PANE_ACCELERATOR in src/app/lib/platform.ts).
+        label: "Maximize Pane",
+        type: "checkbox",
+        checked: menuState.maximized,
+        accelerator: "CmdOrCtrl+Shift+Enter",
+        enabled: menuState.maximized || menuState.canMaximize,
+        click: () => win?.webContents.send("menu:toggle-maximize"),
       },
       { type: "separator" },
       {

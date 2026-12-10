@@ -198,6 +198,27 @@ export function findLeafWithTab(
   return layoutLeaves(node).find((leaf) => leaf.tabs.includes(paneId)) ?? null
 }
 
+// The maximized split across a layout change, named by its front tab, or
+// null when the change should restore the layout. A split is known only by
+// its tabs, so this follows any of them that is still there: switching or
+// closing tabs keeps the split maximized. Adding or removing a split
+// restores, since a new split would otherwise open out of sight and a closed
+// one leaves a different layout to look at.
+export function followMaximizedSplit(
+  previous: LayoutNode,
+  next: LayoutNode,
+  maximizedPaneId: string,
+): string | null {
+  if (layoutLeaves(next).length !== layoutLeaves(previous).length) return null
+  const leaf = findLeafWithTab(previous, maximizedPaneId)
+  if (!leaf) return null
+  for (const id of [maximizedPaneId, ...leaf.tabs]) {
+    const nextLeaf = findLeafWithTab(next, id)
+    if (nextLeaf) return nextLeaf.paneId
+  }
+  return null
+}
+
 function mapLeafWithTab(
   node: LayoutNode,
   paneId: string,

@@ -5,8 +5,14 @@ import {
   useState,
   type DragEvent,
 } from 'react'
-import { IconDots, IconPlus, IconTarget, IconX } from '@tabler/icons-react'
-import { withShortcut } from '../lib/platform'
+import {
+  IconDots,
+  IconMaximize,
+  IconPlus,
+  IconTarget,
+  IconX,
+} from '@tabler/icons-react'
+import { MAXIMIZE_PANE_ACCELERATOR, withShortcut } from '../lib/platform'
 import { draggedTabId, isTabDrag } from '../usePaneDragAndDrop'
 
 export type TabBarTab = {
@@ -62,6 +68,11 @@ export function TabBar(props: {
   onTabsDragOver: () => void
   onOpenImage: () => void
   onOpenMenu: (anchor: HTMLElement) => void
+  // The split fills the split area; a tab's double click toggles that, as
+  // in code editors, while there are other splits to cover.
+  maximized: boolean
+  canMaximize: boolean
+  onToggleMaximized: () => void
 }) {
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -222,6 +233,13 @@ export function TabBar(props: {
               onMouseLeave={hideNameTooltip}
               onMouseDown={hideNameTooltip}
               onClick={() => props.onSelectTab(tab.paneId)}
+              onDoubleClick={(event) => {
+                // Not from the close button: closing twice is no toggle.
+                if ((event.target as Element).closest('button')) return
+                if (props.maximized || props.canMaximize) {
+                  props.onToggleMaximized()
+                }
+              }}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget) return
                 if (event.key !== 'Enter' && event.key !== ' ') return
@@ -288,6 +306,17 @@ export function TabBar(props: {
       >
         <IconPlus aria-hidden="true" size={14} />
       </button>
+      {props.maximized && (
+        <button
+          type="button"
+          className="app-icon-button app-tabbar-restore"
+          aria-label="Restore Pane"
+          title={withShortcut('Restore Pane', MAXIMIZE_PANE_ACCELERATOR)}
+          onClick={props.onToggleMaximized}
+        >
+          <IconMaximize aria-hidden="true" size={14} />
+        </button>
+      )}
       <button
         type="button"
         className={`app-icon-button app-tabbar-more${props.menuOpen ? ' selected' : ''}`}
