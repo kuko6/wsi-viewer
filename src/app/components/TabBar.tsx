@@ -5,8 +5,14 @@ import {
   useState,
   type DragEvent,
 } from 'react'
-import { IconDots, IconPlus, IconTarget, IconX } from '@tabler/icons-react'
-import { withShortcut } from '../lib/platform'
+import {
+  IconDots,
+  IconMaximize,
+  IconPlus,
+  IconTarget,
+  IconX,
+} from '@tabler/icons-react'
+import { MAXIMIZE_PANE_ACCELERATOR, withShortcut } from '../lib/platform'
 import { draggedTabId, isTabDrag } from '../usePaneDragAndDrop'
 
 export type TabBarTab = {
@@ -30,6 +36,31 @@ function insertionIndex(event: DragEvent<HTMLElement>): number {
     return event.clientX < bounds.left + bounds.width / 2
   })
   return index < 0 ? tabs.length : index
+}
+
+// The `…` button that opens a split's menu: at the end of its tab bar, or in
+// a floating window's title bar, which has no tabs.
+export function SplitMenuButton(props: {
+  className?: string
+  iconSize: number
+  open: boolean
+  onOpen: (anchor: HTMLElement) => void
+}) {
+  return (
+    <button
+      type="button"
+      className={['app-icon-button', props.className, props.open ? 'selected' : '']
+        .filter(Boolean)
+        .join(' ')}
+      aria-label="Split menu"
+      aria-haspopup="menu"
+      aria-expanded={props.open}
+      title="Split menu"
+      onClick={(event) => props.onOpen(event.currentTarget)}
+    >
+      <IconDots aria-hidden="true" size={props.iconSize} />
+    </button>
+  )
 }
 
 // How long the pointer rests on a tab before its full name shows.
@@ -62,6 +93,11 @@ export function TabBar(props: {
   onTabsDragOver: () => void
   onOpenImage: () => void
   onOpenMenu: (anchor: HTMLElement) => void
+  // The split fills the split area; a tab's double click toggles that, as
+  // in code editors, while there are other splits to cover.
+  maximized: boolean
+  canMaximize: boolean
+  onToggleMaximized: () => void
 }) {
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -222,6 +258,13 @@ export function TabBar(props: {
               onMouseLeave={hideNameTooltip}
               onMouseDown={hideNameTooltip}
               onClick={() => props.onSelectTab(tab.paneId)}
+              onDoubleClick={(event) => {
+                // Not from the close button: closing twice is no toggle.
+                if ((event.target as Element).closest('button')) return
+                if (props.maximized || props.canMaximize) {
+                  props.onToggleMaximized()
+                }
+              }}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget) return
                 if (event.key !== 'Enter' && event.key !== ' ') return
@@ -288,17 +331,25 @@ export function TabBar(props: {
       >
         <IconPlus aria-hidden="true" size={14} />
       </button>
-      <button
-        type="button"
-        className={`app-icon-button app-tabbar-more${props.menuOpen ? ' selected' : ''}`}
-        aria-label="Split menu"
-        aria-haspopup="menu"
-        aria-expanded={props.menuOpen}
-        title="Split menu"
-        onClick={(event) => props.onOpenMenu(event.currentTarget)}
-      >
-        <IconDots aria-hidden="true" size={14} />
-      </button>
+      {props.maximized && (
+        <button
+          type="button"
+          // Highlighted like a pressed toggle: the split is maximized.
+          className="app-icon-button app-tabbar-restore selected"
+          aria-label="Restore Pane"
+          aria-pressed="true"
+          title={withShortcut('Restore Pane', MAXIMIZE_PANE_ACCELERATOR)}
+          onClick={props.onToggleMaximized}
+        >
+          <IconMaximize aria-hidden="true" size={14} />
+        </button>
+      )}
+      <SplitMenuButton
+        className="app-tabbar-more"
+        iconSize={14}
+        open={props.menuOpen}
+        onOpen={props.onOpenMenu}
+      />
     </div>
   )
 }

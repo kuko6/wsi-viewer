@@ -38,11 +38,15 @@ function dropZoneAt(event: DragEvent): PaneDropZone {
 
 export function usePaneDragAndDrop({
   tabCount,
+  acceptsTabs,
   onPaneDrop: movePane,
 }: {
   // Tabs in this split. Its own tab can go to one of its edges (a new split)
   // only when another tab stays behind; its center is never a target.
   tabCount: number
+  // False in a floating window, which holds one image: a tab dragged over
+  // it shows no drop zones and cannot be dropped.
+  acceptsTabs: boolean
   onPaneDrop: (sourceId: string, zone: PaneDropZone) => void
 }) {
   const [dropZone, setDropZone] = useState<PaneDropZone | null>(null)
@@ -72,6 +76,9 @@ export function usePaneDragAndDrop({
   const onPaneDragOver = useCallback(
     (event: DragEvent): boolean => {
       if (!isTabDrag(event)) return false
+      // Handled, but not accepted: without preventDefault the drop is
+      // refused and the cursor says so.
+      if (!acceptsTabs) return true
       event.preventDefault()
       event.dataTransfer.dropEffect = 'move'
       const zone = dropZoneAt(event)
@@ -82,7 +89,7 @@ export function usePaneDragAndDrop({
       }
       return true
     },
-    [clearDropTarget, isDragSource, tabCount],
+    [acceptsTabs, clearDropTarget, isDragSource, tabCount],
   )
 
   const onPaneDragLeave = useCallback(
@@ -102,6 +109,7 @@ export function usePaneDragAndDrop({
     (event: DragEvent): boolean => {
       const sourceId = draggedTabId(event)
       if (!sourceId) return false
+      if (!acceptsTabs) return true
       event.preventDefault()
       const zone = dropZoneAt(event)
       clearDropTarget()
@@ -109,7 +117,7 @@ export function usePaneDragAndDrop({
       movePane(sourceId, zone)
       return true
     },
-    [clearDropTarget, movePane],
+    [acceptsTabs, clearDropTarget, movePane],
   )
 
   const onTabDragStart = useCallback(

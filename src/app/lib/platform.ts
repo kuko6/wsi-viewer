@@ -18,10 +18,15 @@ export function shortcutLabel(accelerator: string): string {
   const modifiers = keys.slice(0, -1).sort(
     (left, right) => order.indexOf(left) - order.indexOf(right),
   )
-  return [...modifiers.map((key) => symbols[key] ?? key), keys[keys.length - 1]].join('')
+  const key = keys[keys.length - 1]
+  return [...modifiers.map((modifier) => symbols[modifier] ?? modifier), key === 'Enter' ? '↩' : key].join('')
 }
 
 // "Split Right (⌘\)" for a tooltip.
 export function withShortcut(label: string, accelerator?: string): string {
   return accelerator ? `${label} (${shortcutLabel(accelerator)})` : label
 }
+
+// Pane > Maximize Pane in electron/main.ts; the tab bar's Restore button
+// quotes it.
+export const MAXIMIZE_PANE_ACCELERATOR = 'CmdOrCtrl+Shift+Enter'

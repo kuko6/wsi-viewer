@@ -12,3 +12,9 @@ export type PaneState = {
   error: string | null
   closing: boolean
 }
+
+// A pane with nothing in it: no image, none on its way, no error to show.
+// An empty split's own pane gives way to an image arriving in that split.
+export function isEmptyPane(pane: PaneState): boolean {
+  return !pane.session && !pane.loading && pane.error === null
+}

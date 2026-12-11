@@ -21,6 +21,7 @@ import {
   validAnnotationPoint,
 } from './lib/annotationPointer'
 import { useAnnotationEditing } from './useAnnotationEditing'
+import { isTextEntry } from './lib/dom'
 
 type ScreenPoint = [number, number]
 
@@ -290,15 +291,6 @@ export function useAnnotationInteraction(args: {
       return
     }
 
-    const isEditableTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false
-      return (
-        target.isContentEditable ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
-      )
-    }
     const stopTemporaryPan = () => {
       temporaryPanRef.current = false
       setTemporaryPan(false)
@@ -309,7 +301,7 @@ export function useAnnotationInteraction(args: {
         event.repeat ||
         drawingRef.current ||
         editing.geometryEditing ||
-        isEditableTarget(event.target)
+        isTextEntry(event.target)
       ) {
         return
       }
@@ -370,12 +362,8 @@ export function useAnnotationInteraction(args: {
 
   useEffect(() => {
     if (annotationTool !== 'polygon') return
-    const isTextInput = (target: EventTarget | null) =>
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
     const handlePolygonKeyDown = (event: KeyboardEvent) => {
-      if (isTextInput(event.target)) return
+      if (isTextEntry(event.target)) return
       if (event.key === 'Enter' && draftRef.current.length >= 3) {
         event.preventDefault()
         event.stopPropagation()

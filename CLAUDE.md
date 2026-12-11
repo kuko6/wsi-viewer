@@ -25,7 +25,8 @@ packaging) and much smaller (~550 MB of the packaged app is bundled Python).
 
 ### Currently implemented
 
-- Panes: splitting, mirroring, "vscode-style" reordering — capped at **4**
+- Panes: splitting, mirroring, maximizing, floating into a window of their
+  own, "vscode-style" reordering — capped at **4**
   visible panes (cap worth reconsidering eventually); several images per
   split as tabs, **64** open images in all, **8** with a live viewer
 - Channel selection incl. automatic intensity selection, an interactive sampled
@@ -122,9 +123,12 @@ renderer state (is an image loaded? can panes link? is this pane the anchor?).
   per item in `MENU_EVENT_HANDLERS`).
 - **renderer → main**: `Workspace` reports the active pane's state via
   `reportMenuState`, sent as `menu:state`; main rebuilds the whole
-  menu from that object (`RendererMenuState` in `electron/main.ts`).
-- `reportMenuState` **deduplicates** content-equal states. Preserve
-  this when adding fields (extend `menuStatesEqual`): effects re-run
+  menu from that object (`RendererMenuState` in `electron/main.ts`). That
+  state is the pane's `PaneCommandState` (`model/paneCommands.ts`, which the
+  pane menus, tab bar and Pane inspector read too, so they cannot disagree)
+  plus its split's tab commands. A new pane command goes there once.
+- `reportMenuState` **deduplicates** content-equal states (`menuStatesEqual`
+  compares every field, all flags; keep them flags): effects re-run
   with fresh objects, and rebuilding the macOS menu every frame makes the
   menubar visibly blink.
 - Keep the standard Edit menu (`role: "editMenu"`): on macOS, Cmd+A/C/V/X/Z
@@ -170,10 +174,13 @@ App
 
 #### Pane, image-session, and layout ownership
 
-- `Workspace.tsx` owns the logical `LayoutNode`, active pane, view
-  anchor, delta synchronization, and the one floating tool selection. It reuses
-  the pure transforms in `lib/paneLayout.ts` for split, resize, tabs, and
-  edge docking. Never make the viewer canvas draggable because that would
+- `Workspace.tsx` owns the logical `WorkspaceLayout`
+  (`lib/workspaceLayout.ts`: the main window's `LayoutNode` tree plus the
+  floating panes), active pane, view anchor, delta synchronization, and the
+  one floating tool selection. It reuses the pure transforms in
+  `lib/paneLayout.ts` and `lib/workspaceLayout.ts` for split, resize, tabs,
+  edge docking, maximizing and floating; every change goes through one
+  `commitLayout`. Never make the viewer canvas draggable because that would
   steal Viv pan gestures; tabs are the drag handles.
 - **Tabs are panes.** A layout leaf is one split: `tabs` lists its panes (one
   image each) in order and `paneId` is the one in front. Background tabs stay
@@ -190,7 +197,55 @@ App
   last tab closes the split too, except the last split, which stays empty. A dragged tab
   carries one pane: on a split's center it joins that split, on an edge it
   makes a new split, on a tab bar it moves to that position. The Pane menu's
-  Show Next/Previous Tab (Ctrl+Tab, Ctrl+Shift+Tab) cycle the focused split.
+  Show Next/Previous Tab (Cmd/Ctrl+Shift+] and [) cycle the focused split.
+  **Maximize** (Pane menu, split menu, right click, a tab's double click,
+  Cmd/Ctrl+Shift+Enter) makes one split fill the split area: its leaf
+  carries `maximized` (`setMaximizedSplit`), and `PaneLayout`
+  gives that split the whole area while the others stay at their own rects,
+  hidden (`covered` placement) and still "visible" to the pool, so they keep
+  their viewers, views, sizes and sync and restoring is instant. Dividers
+  hide while maximized; a Restore button shows in that split's tab bar.
+  Tab changes copy the leaf, so it stays maximized through tab switches and
+  closes; `keepMaximizedSplit` (in `commitLayout`) restores when a split is
+  added or removed.
+  **Floating** (Float in New Window, in the same menus) moves one pane into
+  an `about:blank` child window opened with `window.open`
+  (`lib/floatingWindow.ts`; `electron/main.ts` allows only those, by frame
+  name, and closes them with the main window). The child shares this
+  renderer's JavaScript, so nothing is copied or reopened: every pane renders
+  through a `PaneHost` portal into a host element that sits in its layout
+  slot (`PaneSlot` in `PaneLayout`) or in the floating window, and moving the
+  host keeps the pane's React state. The viewer is dropped and remounted
+  around a move (the eviction path, view snapshotted first) because a deck
+  canvas must not change documents. A floating pane is a one-tab leaf in
+  the layout's `floating` list, so `openPaneIds`/`shownPaneIds` count it
+  like a split's front tab: the pool keeps it open and visible, with a live
+  viewer and sync, and closing it is the ordinary `closePane`. Actions from
+  it that need a split (split, mirror, open) go to the main window's
+  focused split (`mainSplitFor`). `useFloatingWindows` owns only the OS
+  windows: a pane floats by opening its window, then adopting it in the same
+  step as the layout commit, and a window whose pane no longer floats closes
+  itself. Their inspectors and toolbar stay in the main window. Pane code in
+  a floating window must not assume the global `window`/`document` (use
+  `usePaneWindow`; `instanceof` works, see below). Every window
+  has its own DOM classes and layout, so `lib/crossWindowDom.ts` (installed
+  in `main.tsx`) patches two things for all libraries: DOM `instanceof`
+  checks also accept objects from registered floating windows (luma's
+  `canvas instanceof HTMLCanvasElement` otherwise fails, and it keeps a
+  stretched 300x150 drawing buffer), and the global
+  `ResizeObserver`/`IntersectionObserver` observe each element from its
+  own window (luma sizes deck's drawing buffer with them).
+  A floating window holds one image, so it has no tab strip and refuses tab
+  drops: its pane draws a `FloatingTitleBar` instead, with the split menu,
+  the window's title, and on macOS the image name in the same hidden inset
+  title bar as the main window. The image loaders'
+  `instanceof File` is why a floating window opens no images itself (opens
+  go to the main window's focused split). Keys and blur/drag ends the
+  floating window does not handle are replayed on the main window, where the
+  shortcuts listen. Closing the window docks the pane back as a tab;
+  closing its image closes the window. The main window runs with
+  `backgroundThrottling: false` so floating windows keep animating while it
+  is hidden.
   Only the front tab renders the split's tab strip (`PaneLayout` passes the
   others none, or the tab count would be quadratic); the strip's scroll
   position is kept in `PaneLayout` under each tab's pane id.

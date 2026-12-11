@@ -32,6 +32,8 @@ import { ChannelPanel } from "./ChannelPanel";
 import { InfoPanel } from "./InfoPanel";
 import { PaneMenu } from "./PaneMenu";
 import { AnnotationToolbar } from "./AnnotationToolbar";
+import { isTextEntry } from "../lib/dom";
+import type { PaneCommandState } from "../model/paneCommands";
 
 export type ViewerTool =
   | "pane"
@@ -113,10 +115,7 @@ export function ViewerChrome(props: {
   annotationImportNotice: string | null;
   onImportAnnotations: (file: File) => void;
   onImportCellClasses: (file: File, groupKey: string) => void;
-  isAnchor: boolean;
-  canLink: boolean;
-  synchronized: boolean;
-  canClosePane: boolean;
+  commands: PaneCommandState;
   onOpenToolChange: (tool: ViewerTool) => void;
   actions: PaneActions;
 }) {
@@ -135,11 +134,7 @@ export function ViewerChrome(props: {
     if (!active || !openTool) return;
 
     const onDocumentKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      const editingText =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && target.isContentEditable);
+      const editingText = isTextEntry(event.target);
       if (openTool === "annotations" && !editingText) {
         const key = event.key.toLowerCase();
         const modifier = event.metaKey || event.ctrlKey;
@@ -224,12 +219,7 @@ export function ViewerChrome(props: {
         </header>
         <PaneMenu
           variant="drawer"
-          loading={props.loading}
-          hasImage={hasImage}
-          isAnchor={props.isAnchor}
-          canLink={props.canLink}
-          synchronized={props.synchronized}
-          canClosePane={props.canClosePane}
+          commands={props.commands}
           classLegend={props.classLegend}
           onRequestClose={() => props.onOpenToolChange(null)}
           actions={props.actions}

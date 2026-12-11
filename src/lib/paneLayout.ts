@@ -4,8 +4,14 @@ export type LayoutDirection = 'row' | 'column'
 // A leaf is one split on screen. `tabs` lists every pane (one image each) in
 // that split, in tab order; `paneId` is the tab in front, the only one laid
 // out visibly. The others stay mounted but hidden (see PaneLayout), so
-// each keeps its own view, channels and annotation state.
-export type LayoutLeaf = { type: 'pane'; paneId: string; tabs: string[] }
+// each keeps its own view, channels and annotation state. `maximized` marks
+// the one split filling the whole split area (setMaximizedSplit).
+export type LayoutLeaf = {
+  type: 'pane'
+  paneId: string
+  tabs: string[]
+  maximized?: boolean
+}
 export type LayoutNode =
   | LayoutLeaf
   | {
@@ -214,6 +220,50 @@ function mapLeafWithTab(
   }
 }
 
+function mapLeaves(
+  node: LayoutNode,
+  update: (leaf: LayoutLeaf) => LayoutLeaf,
+): LayoutNode {
+  if (node.type === 'pane') return update(node)
+  return {
+    ...node,
+    children: node.children.map((child) => mapLeaves(child, update)),
+  }
+}
+
+export function maximizedSplit(node: LayoutNode): LayoutLeaf | null {
+  return layoutLeaves(node).find((leaf) => leaf.maximized) ?? null
+}
+
+// Maximizes the split holding paneId, or restores the layout (null).
+export function setMaximizedSplit(
+  node: LayoutNode,
+  paneId: string | null,
+): LayoutNode {
+  return mapLeaves(node, (leaf) => {
+    const maximized = paneId !== null && leaf.tabs.includes(paneId)
+    return maximized === Boolean(leaf.maximized) ? leaf : { ...leaf, maximized }
+  })
+}
+
+// The flag is on the split's leaf, which every tab change copies, so a
+// maximized split stays maximized while its tabs switch, move or close.
+// Adding or removing a split restores the layout: a new split would
+// otherwise open out of sight, and a closed one leaves a different layout
+// to look at.
+export function keepMaximizedSplit(
+  previous: LayoutNode,
+  next: LayoutNode,
+): LayoutNode {
+  if (
+    !maximizedSplit(next) ||
+    layoutLeaves(next).length === layoutLeaves(previous).length
+  ) {
+    return next
+  }
+  return setMaximizedSplit(next, null)
+}
+
 export function selectTab(node: LayoutNode, paneId: string): LayoutNode {
   return mapLeafWithTab(node, paneId, (leaf) =>
     leaf.paneId === paneId ? leaf : { ...leaf, paneId },
@@ -238,6 +288,23 @@ export function addTabs(
     tabs.splice(at, 0, ...paneIds)
     return { ...leaf, tabs, paneId: front }
   })
+}
+
+// The split that takes focus when the one fronted by `paneId` closes: the
+// next in layout order, else the previous, skipping splits closing too.
+export function neighborSplit(
+  node: LayoutNode,
+  paneId: string,
+  closing: ReadonlySet<string>,
+): string | null {
+  const splits = paneIdsInLayout(node)
+  const index = splits.indexOf(paneId)
+  const open = (id: string) => !closing.has(id)
+  return (
+    splits.slice(index + 1).find(open) ??
+    splits.slice(0, index).reverse().find(open) ??
+    null
+  )
 }
 
 // The tab that takes the front when `paneId` leaves its split: the next one
